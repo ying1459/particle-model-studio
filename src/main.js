@@ -3987,6 +3987,17 @@ const particleMaterial = new THREE.ShaderMaterial({
       return (a + b + c + d) * 0.25;
     }
 
+    float particleizeSpatialHash(vec3 p) {
+      return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    }
+
+    float particleizeSpatialOrder(vec3 p) {
+      float verticalOrder = clamp(p.y * 0.24 + 0.5, 0.0, 1.0);
+      float radial = clamp(length(p.xz) * 0.18, 0.0, 1.0);
+      float band = particleizeSpatialHash(floor(p * 7.0));
+      return clamp(verticalOrder * 0.7 + radial * 0.12 + band * 0.18 - 0.04, 0.0, 1.0);
+    }
+
     // Analytic divergence-free flow. Neighbouring particles stay together as
     // ribbons and vortices instead of receiving unrelated random impulses.
     vec3 curlFlow(vec3 p, float t) {
@@ -4117,8 +4128,10 @@ const particleMaterial = new THREE.ShaderMaterial({
       morphDirection = normalize(morphDirection);
       float directionalOrder = clamp(dot(normalize(position + vec3(0.0001)), morphDirection) * 0.28 + 0.5, 0.0, 1.0);
       float morphOrder = clamp(aGrowthOrder * 0.48 + directionalOrder * 0.24 + aSeed * 0.22 + aMix * 0.06, 0.0, 1.0);
-      float particleizeOrder = clamp(aGrowthOrder * 0.72 + directionalOrder * 0.1 + aMix * 0.08 + aSeed * 0.1 - 0.035, 0.0, 1.0);
-      float particleizeWidth = 0.18;
+      // The solid shader uses the same position-based order. Keeping both sides
+      // on one field prevents the converting surface from looking doubled or offset.
+      float particleizeOrder = particleizeSpatialOrder(position);
+      float particleizeWidth = 0.16;
       float particleizeLocal = (particleize - particleizeOrder + particleizeWidth) / max(particleizeWidth * 2.0, 0.001);
       float particleizeReveal = particleize >= 0.999 ? 1.0 : smoothstep(0.0, 1.0, clamp(particleizeLocal, 0.0, 1.0));
       float particleizeHead = smoothstep(0.12, 0.42, particleizeLocal) * (1.0 - smoothstep(0.62, 0.95, particleizeLocal));
@@ -4226,8 +4239,6 @@ const particleMaterial = new THREE.ShaderMaterial({
       p += mix(field, tdFlowField, modernFlow) * uNoise * arrive * 0.08 *
         mix(1.0, modernShapeActivity, modernFlow);
       p += aNormal * pulse * arrive * uNoise * 0.028 * mix(1.0, modernShapeActivity, modernFlow);
-      p += normalize(aNormal * 0.85 + aOffset * 0.34 + field * 0.16) *
-        particleizeHead * (0.018 + uNoise * 0.035 + uSpread * 0.018);
 
       float legacyDirectionalOrder = smoothstep(-1.4, 1.4, dot(position, dissolveDirection));
       float normalizedDirectionalOrder = smoothstep(-0.92, 0.92, dot(boundsPosition, dissolveDirection));
@@ -4367,7 +4378,10 @@ const particleMaterial = new THREE.ShaderMaterial({
         energyStyle * mix(1.2, 2.8, 1.0 - flowCharacter));
 
       float radius = length(p.xz);
-      float angle = uSwirl * (0.22 * radius + 0.16 * sin(uTime * 0.65 + aSeed * 6.28318));
+      // Creator defaults may carry noise/swirl shaping values. They should not
+      // move a plain model-to-particle conversion until spread or dissolve is active.
+      float angle = uSwirl * mix(1.0, modernShapeActivity, modernFlow) *
+        (0.22 * radius + 0.16 * sin(uTime * 0.65 + aSeed * 6.28318));
       p.xz = rotate2d(angle) * p.xz;
       p = mix(p, morphPosition, morphMode);
       float particleizeMotion = particleize >= 0.999
@@ -5264,6 +5278,7 @@ const modelAnimation = {
   source: null,
   mixer: null,
   visibleMixer: null,
+  visiblePoseBindings: [],
   clips: [],
   clipIndex: 0,
   clip: null,
@@ -5394,6 +5409,7 @@ function configureModelAnimation(source, options = {}) {
   modelAnimation.source = source;
   modelAnimation.visibleMixer = null;
   modelAnimation.visibleAction = null;
+  modelAnimation.visiblePoseBindings = [];
   modelAnimation.clips = clips;
   modelAnimation.lastPoseTime = Number.NaN;
   modelAnimation.lastGeometryMode = '';
@@ -5449,15 +5465,103 @@ function prepareModelAnimationAction(action) {
 function setupVisibleModelAnimation(root) {
   modelAnimation.visibleMixer = null;
   modelAnimation.visibleAction = null;
-  if (!root || !modelAnimation.clip) {
+  modelAnimation.visiblePoseBindings = [];
+  if (!root || !modelAnimation.source) {
     return;
   }
 
-  modelAnimation.visibleMixer = new THREE.AnimationMixer(root);
-  modelAnimation.visibleAction = modelAnimation.visibleMixer.clipAction(modelAnimation.clip);
-  prepareModelAnimationAction(modelAnimation.visibleAction);
-  modelAnimation.visibleMixer.setTime(getModelAnimationSeconds(0, false));
-  root.updateMatrixWorld(true);
+  const pairNodes = (sourceNode, visibleNode) => {
+    if (!sourceNode || !visibleNode) {
+      return;
+    }
+    modelAnimation.visiblePoseBindings.push({ source: sourceNode, target: visibleNode });
+    sourceNode.children.forEach((sourceChild, index) => {
+      pairNodes(sourceChild, visibleNode.children[index]);
+    });
+  };
+  pairNodes(modelAnimation.source, root);
+  syncVisibleModelPoseFromSource();
+}
+
+function syncVisibleModelPoseFromSource() {
+  if (!modelAnimation.visiblePoseBindings.length) {
+    return;
+  }
+
+  modelAnimation.visiblePoseBindings.forEach(({ source, target }) => {
+    target.position.copy(source.position);
+    target.quaternion.copy(source.quaternion);
+    target.scale.copy(source.scale);
+    target.matrixAutoUpdate = source.matrixAutoUpdate;
+    if (!source.matrixAutoUpdate) {
+      target.matrix.copy(source.matrix);
+    }
+    if (Array.isArray(source.morphTargetInfluences) && Array.isArray(target.morphTargetInfluences)) {
+      const count = Math.min(source.morphTargetInfluences.length, target.morphTargetInfluences.length);
+      for (let index = 0; index < count; index += 1) {
+        target.morphTargetInfluences[index] = source.morphTargetInfluences[index];
+      }
+    }
+    target.matrixWorldNeedsUpdate = true;
+  });
+
+  visibleModelRoot?.updateMatrixWorld(true);
+  visibleModelRoot?.traverse((node) => {
+    node.skeleton?.update?.();
+  });
+}
+
+function getVisiblePoseSyncDebug() {
+  let maxPositionError = 0;
+  let maxQuaternionError = 0;
+  let maxScaleError = 0;
+  let maxMorphError = 0;
+  let hierarchyMismatches = 0;
+  const quaternionDistance = (source, target) => {
+    const direct = Math.hypot(
+      source.x - target.x,
+      source.y - target.y,
+      source.z - target.z,
+      source.w - target.w
+    );
+    const negated = Math.hypot(
+      source.x + target.x,
+      source.y + target.y,
+      source.z + target.z,
+      source.w + target.w
+    );
+    return Math.min(direct, negated);
+  };
+
+  modelAnimation.visiblePoseBindings.forEach(({ source, target }) => {
+    if (source.name !== target.name || source.type !== target.type) {
+      hierarchyMismatches += 1;
+    }
+    maxPositionError = Math.max(maxPositionError, source.position.distanceTo(target.position));
+    maxQuaternionError = Math.max(maxQuaternionError, quaternionDistance(source.quaternion, target.quaternion));
+    maxScaleError = Math.max(maxScaleError, source.scale.distanceTo(target.scale));
+    if (Array.isArray(source.morphTargetInfluences) && Array.isArray(target.morphTargetInfluences)) {
+      const count = Math.min(source.morphTargetInfluences.length, target.morphTargetInfluences.length);
+      for (let index = 0; index < count; index += 1) {
+        maxMorphError = Math.max(
+          maxMorphError,
+          Math.abs(source.morphTargetInfluences[index] - target.morphTargetInfluences[index])
+        );
+      }
+    }
+  });
+
+  const count = modelAnimation.visiblePoseBindings.length;
+  return {
+    ok: count > 0 && hierarchyMismatches === 0 && maxPositionError < 1e-6 &&
+      maxQuaternionError < 1e-6 && maxScaleError < 1e-6 && maxMorphError < 1e-6,
+    count,
+    hierarchyMismatches,
+    maxPositionError,
+    maxQuaternionError,
+    maxScaleError,
+    maxMorphError
+  };
 }
 
 function setModelAnimationClip(index) {
@@ -5530,9 +5634,8 @@ function applyModelAnimationPose(timeSeconds = getModelAnimationSeconds(0, false
   }
 
   modelAnimation.mixer?.setTime(poseTime);
-  modelAnimation.visibleMixer?.setTime(poseTime);
   modelAnimation.source.updateMatrixWorld(true);
-  visibleModelRoot?.updateMatrixWorld(true);
+  syncVisibleModelPoseFromSource();
   modelAnimation.poseVersion += 1;
   if (updateGeometry) {
     updateAnimatedParticleGeometries(geometryMode, { forceNormals: force || exportSettings.hideUi });
@@ -9034,6 +9137,10 @@ function createParticleGeometryUnseeded(root, count) {
   particleGeometry.userData.capacity = finalCount;
   particleGeometry.userData.adaptiveCapacity = finalCount;
   particleGeometry.userData.hasMorphTarget = morphTarget.ready;
+  particleGeometry.userData.modelNormalization = {
+    center: center.toArray(),
+    scale
+  };
   if (captureAnimationBindings) {
     particleGeometry.userData.animationBindings = createAnimationBindings({
       meshes,
@@ -9406,7 +9513,14 @@ function computeModelNormalization(root) {
 
 function rebuildVisibleModel(source) {
   removeVisibleModel();
-  const { center, scale } = computeModelNormalization(source);
+  const sampledNormalization = particles?.geometry?.userData?.modelNormalization;
+  const sampledCenter = Array.isArray(sampledNormalization?.center) && sampledNormalization.center.length >= 3
+    ? new THREE.Vector3().fromArray(sampledNormalization.center)
+    : null;
+  const sampledScale = Number(sampledNormalization?.scale);
+  const { center, scale } = sampledCenter && Number.isFinite(sampledScale) && sampledScale > 0
+    ? { center: sampledCenter, scale: sampledScale }
+    : computeModelNormalization(source);
   const wrapper = new THREE.Group();
   wrapper.name = 'Visible Emission Model';
   wrapper.renderOrder = 8;
@@ -9468,6 +9582,7 @@ function removeVisibleModel() {
   visibleModelRoot = null;
   modelAnimation.visibleMixer = null;
   modelAnimation.visibleAction = null;
+  modelAnimation.visiblePoseBindings = [];
 }
 
 function acquireSafeDisplayTexture(sourceTexture) {
@@ -10041,28 +10156,10 @@ function createSamplingGeometryForMesh(mesh, useCurrentPose = false) {
   if (useCurrentPose) {
     const position = geometry.attributes.position;
     const vertex = new THREE.Vector3();
-    const morphInfluences = Array.isArray(mesh.morphTargetInfluences) ? mesh.morphTargetInfluences : null;
-    const previousMorphInfluences = morphInfluences &&
-      sourceGeometry.morphAttributes?.position?.length
-      ? morphInfluences.slice()
-      : null;
-
-    if (previousMorphInfluences) {
-      morphInfluences.fill(1);
-    }
-
     mesh.skeleton?.update?.();
-    try {
-      for (let index = 0; index < position.count; index += 1) {
-        getSourceVertexWorldPosition(mesh, sourceVertexIndices[index], vertex);
-        position.setXYZ(index, vertex.x, vertex.y, vertex.z);
-      }
-    } finally {
-      if (previousMorphInfluences) {
-        previousMorphInfluences.forEach((value, index) => {
-          morphInfluences[index] = value;
-        });
-      }
+    for (let index = 0; index < position.count; index += 1) {
+      getSourceVertexWorldPosition(mesh, sourceVertexIndices[index], vertex);
+      position.setXYZ(index, vertex.x, vertex.y, vertex.z);
     }
     position.needsUpdate = true;
   } else {
@@ -10094,7 +10191,11 @@ function collectSampleMeshes(root, options = {}) {
       return;
     }
 
-    const sampling = createSamplingGeometryForMesh(node, captureAnimationBindings || node.isSkinnedMesh);
+    const hasPositionMorphTargets = Boolean(node.geometry.morphAttributes?.position?.length);
+    const sampling = createSamplingGeometryForMesh(
+      node,
+      captureAnimationBindings || node.isSkinnedMesh || hasPositionMorphTargets
+    );
     if (!sampling) {
       return;
     }
@@ -19731,6 +19832,40 @@ function measurePointGeometryBounds(geometry) {
   };
 }
 
+function measurePointObjectBox(object) {
+  const bounds = measurePointGeometryBounds(object?.geometry);
+  if (!bounds) {
+    return null;
+  }
+  object.updateWorldMatrix(true, false);
+  return new THREE.Box3(
+    new THREE.Vector3().fromArray(bounds.min),
+    new THREE.Vector3().fromArray(bounds.max)
+  ).applyMatrix4(object.matrixWorld);
+}
+
+function measureDeformedModelBox(root) {
+  if (!root) {
+    return null;
+  }
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const vertex = new THREE.Vector3();
+  root.traverse((node) => {
+    const position = node.geometry?.attributes?.position;
+    if (!node.isMesh || node.userData.generatedSolidCap || !position?.count) {
+      return;
+    }
+    node.skeleton?.update?.();
+    const stride = Math.max(1, Math.floor(position.count / 12000));
+    for (let index = 0; index < position.count; index += stride) {
+      getSourceVertexWorldPosition(node, index, vertex);
+      box.expandByPoint(vertex);
+    }
+  });
+  return box.isEmpty() ? null : box;
+}
+
 function rotationSnapshot(object) {
   return object
     ? [object.rotation.x, object.rotation.y, object.rotation.z].map((value) => Number(value.toFixed(6)))
@@ -19867,6 +20002,7 @@ window.particleStudio = {
     speed: state.modelAnimSpeed,
     duration: modelAnimation.duration,
     poseVersion: modelAnimation.poseVersion,
+    poseSync: getVisiblePoseSyncDebug(),
     hasParticleBindings: Boolean(particles?.geometry?.userData?.animationBindings),
     hasEmissionBindings: Boolean(emissionParticles?.geometry?.userData?.animationBindings)
   }),
@@ -20222,8 +20358,8 @@ window.particleStudio = {
     return result;
   },
   getParticleizeAlignmentDebug: () => {
-    const particleBox = particles ? new THREE.Box3().setFromObject(particles) : null;
-    const solidBox = visibleModelRoot ? new THREE.Box3().setFromObject(visibleModelRoot) : null;
+    const particleBox = measurePointObjectBox(particles);
+    const solidBox = measureDeformedModelBox(visibleModelRoot);
     if (!particleBox || !solidBox || particleBox.isEmpty() || solidBox.isEmpty()) {
       return { ok: false };
     }

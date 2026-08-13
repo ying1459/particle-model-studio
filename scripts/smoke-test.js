@@ -147,6 +147,10 @@ try {
   if (!particleizeAlignment.ok) {
     throw new Error(`Particleize solid model and particles are not aligned: ${JSON.stringify(particleizeAlignment)}`);
   }
+  const particleizeAnimation = await page.evaluate(() => window.particleStudio.getModelAnimation());
+  if (particleizeAnimation.poseSync?.count > 0 && !particleizeAnimation.poseSync.ok) {
+    throw new Error(`Particleize solid pose is not synchronized: ${JSON.stringify(particleizeAnimation.poseSync)}`);
+  }
   const handControlCheck = await page.evaluate(async () => {
     const readValue = (id) => Number(document.querySelector(id)?.value || 0);
     const before = {
