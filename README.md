@@ -34,11 +34,15 @@
 
 ## 实机效果
 
-![Particle Model Studio 1.0.22 实机粒子效果](docs/images/promo-poster.jpg)
+![Particle Model Studio 1.0.23 实机粒子效果](docs/images/promo-poster.jpg)
 
 [▶ 观看 1.0.21 宣传片](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.21/Particle-Model-Studio-1.0.21-Promo-1080p.mp4) · [⬇ 下载最新版](https://github.com/ying1459/particle-model-studio/releases/latest) · [🗺 开发路线](docs/TOUCHDESIGNER_PARITY_ROADMAP.md)
 
-> 当前版本：**1.0.22** · Windows x64 · 本地运行 · 工程文件可自包含保存
+> 当前版本：**1.0.23** · Windows x64 · 本地运行 · 工程文件可自包含保存
+
+### 1.0.23 粒子转换对齐修复
+
+模型转成粒子时，实体和粒子现在共用同一采样中心、缩放与空间转换前沿；骨骼动画和 Morph Target 也直接同步当前姿态。未启用扩散或消散时，默认噪波与涡旋不会再把转换中的粒子推离模型表面。
 
 ### 1.0.22 逸散入口修复
 
@@ -114,7 +118,7 @@ Creator 模式默认使用确定性解析流场，不会偷偷启动 GPU Feedbac
 
 包含完整编辑器、模型粒子、图片点云、Gaussian Splat 查看、图谱、动画与视频导出。解压即用，不包含 Apple SHARP 的 Python 运行时和模型权重。
 
-[直接下载 Particle Model Studio 1.0.22 Lite](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.22/Particle-Model-Studio-1.0.22-Windows-x64-Lite.zip)
+[直接下载 Particle Model Studio 1.0.23 Lite](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.23/Particle-Model-Studio-1.0.23-Windows-x64-Lite.zip)
 
 ### SHARP 高质量单图重建
 
