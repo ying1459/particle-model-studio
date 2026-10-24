@@ -1,7 +1,7 @@
 {
   "name": "particle-model-studio",
-  "version": "1.0.23",
-  "description": "Fast desktop particle studio with creator presets, a Chinese node graph, GPU feedback, camera animation, glow, depth of field, and video export.",
+  "version": "1.0.24",
+  "description": "Real-time 3D particle studio with coherent dissolve flows, Chinese node graph, animation and export workspaces, and local CLI/MCP AI control.",
   "author": "ying1459",
   "license": "MIT",
   "private": true,
@@ -29,7 +29,8 @@
     "mcp": "node automation/mcp-server.js",
     "test:automation": "node --test scripts/studio-automation-test.js && npm run build && node scripts/studio-automation-runtime-test.js",
     "test:dissolve": "npm run build && node scripts/dissolve-visual-test.js",
-    "test:workspace": "npm run build && node scripts/workspace-shell-test.js"
+    "test:workspace": "npm run build && node scripts/workspace-shell-test.js",
+    "dist:win:release": "npm run build:icon && npm run build && electron-builder --win nsis zip --x64 --publish never"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.35",
@@ -92,6 +93,13 @@
           ]
         }
       ]
+    },
+    "artifactName": "Particle-Model-Studio-${version}-Windows-${arch}-Lite.${ext}",
+    "nsis": {
+      "artifactName": "Particle-Model-Studio-${version}-Windows-${arch}-Setup.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
     }
   }
 }

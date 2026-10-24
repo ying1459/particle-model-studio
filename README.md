@@ -11,9 +11,9 @@
 
 ## 它是什么
 
-**Particle Model Studio 是一款面向视觉创作者的实时 3D 粒子软件。** 它不要求你先学会 TouchDesigner 的节点体系：导入模型、选择风格、调整几个直观参数，就能得到消散、逸散、流丝、烟尘、辉光、景深和镜头动画；需要更深控制时，再进入全中文 Graph。
+**Particle Model Studio 是一款支持 AI 操控的实时 3D 粒子工作室。** 导入模型即可制作连续流丝消散、逸散、烟尘、辉光与景深；通过动画和输出工作区完成关键帧编排及 PNG / MOV / MP4 导出。想快速创作可使用一键风格，需要深入调整可进入中文节点图谱，也可以通过本地 CLI / MCP 让 AI 查询场景、修改参数、控制相机并获取画面反馈。
 
-> 我们要替代的是复杂的制作流程，不是照搬 TD 的操作方式。Creator 负责快速出片，Graph 负责无限扩展。
+> Creator 负责快速创作，Graph 提供节点组合，CLI / MCP 连接 AI 工作流；无需先搭建完整的节点系统。
 
 ![Particle Model Studio 从模型到成片的四步工作流](docs/images/workflow-overview.png)
 
@@ -21,10 +21,11 @@
 
 | 你要做什么 | 在软件里怎么做 | 得到什么 |
 | --- | --- | --- |
-| 快速做模型粒子效果 | 导入模型 → 选择三套风格之一 → 调整五个主要参数 | 可直接预览和导出的 TD 风格粒子镜头 |
+| 快速做模型粒子效果 | 导入模型 → 选择三套风格之一 → 消散页一键预览 | 连续流丝、风化烟尘或能量爆散镜头 |
 | 做模型逸散与局部破碎 | 点击右侧“逸散”，调整数量、距离、风向、湍流和破碎范围 | 模型本体与逸散颗粒连续衔接 |
 | 做镜头与后期 | 设置相机、光圈景深、Deep Glow 风格辉光和关键帧 | 视口、相机预览、静帧与视频保持一致 |
 | 搭复杂粒子系统 | 进入中文 Graph，组合发射、生命周期、力场、吸引、碰撞与反馈 | 可复用、可旁路、可诊断的高级效果链 |
+| 让 AI 协助调效果 | 连接本地 CLI / MCP → 查询场景 → 修改参数 → 返回 PNG | 可检查、可撤销、可保存的 AI 辅助创作流程 |
 
 ## 粒子逸散图解
 
@@ -38,16 +39,16 @@
 
 [▶ 观看 1.0.21 宣传片](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.21/Particle-Model-Studio-1.0.21-Promo-1080p.mp4) · [⬇ 下载最新版](https://github.com/ying1459/particle-model-studio/releases/latest) · [🗺 开发路线](docs/TOUCHDESIGNER_PARITY_ROADMAP.md)
 
-> 当前版本：**1.0.23** · Windows x64 · 本地运行 · 工程文件可自包含保存
+> 当前版本：**1.0.24** · Windows x64 · 安装版 / 免安装版 · 本地 CLI / MCP · 工程文件可自包含保存
 
-### 开发版：消散工作台 + AI 控制
+### 1.0.24：消散工作台 + AI 控制
 
 - 消散页新增一键预览、暂停/继续、完整形态，拖丝参数不再藏在生长页。
 - 新的连续 curl 流场推进、生命周期渐隐与独立柔和尾迹层。[实现与验证](docs/DISSOLVE_V2.md)
 - 新增本地 CLI 和 stdio MCP：场景查询、参数修改、风格、相机、模型导入、工程保存/打开与 PNG 图像反馈。[接入说明](docs/AI_AUTOMATION.md)
-- 新功能需要运行当前源码构建；上方旧版发布链接与宣传图不代表本次开发版效果。
+- 新功能已包含在 1.0.24；上方宣传片和下方标注旧版本的截图保留为历史展示，不代表本版界面和消散效果。[完整更新说明](docs/releases/v1.0.24.md)
 
-### 开发版：菜单、动画 / 输出工作区与背面显示
+### 1.0.24：菜单、动画 / 输出工作区与背面显示
 
 - 顶部“文件 / 编辑 / 渲染 / 窗口 / 帮助”现在是真实菜单：打开、保存、另存、追加导入、撤销、模型复制 / 删除、PNG / 视频输出、面板切换和使用指南。支持方向键、Esc、焦点恢复；图谱撤销使用图谱历史，图谱重做仅在图谱中启用。
 - “动画”集中提供首尾帧、前后关键帧、帧号跳转、相机 / 消散 K 帧、轨道计数；画面聚焦时 Space 播放 / 暂停，Home / End 跳到首尾。参数、相机和视频共用原有时间轴。
@@ -56,8 +57,8 @@
 - 实体模型和非选中模型快照统一双面显示，修复薄面从背面消失；这不是补造模型中原本不存在的几何面。
 - 视频导出固定从时间轴首帧开始，避免播放头停在结尾时整段静止；模型显隐关键帧现在同步更新实体材质。导出状态显示素材准备、已渲染 / 总帧数、编码阶段和具体错误信息。
 - 自定义图谱随视频输出传入独立渲染窗口，避免导出时退回 Creator 效果；回归会解码实际 MP4 / MOV 检查画面，而非只检查文件是否生成。
-- 回归：`npm run test:workspace`，涵盖真实工程另存 / 打开、菜单 PNG 下载、工作区交互及单面 OBJ 正反面 / 部分粒子化 / 非选中显示测试。开发构建位置：`release/workspace-update/win-unpacked/Particle Model Studio.exe`，需保留同目录依赖。
-- 2026-10-24 已完成源码与打包程序回归：[验收摘要、复测命令与已知边界](docs/WORKSPACE_ACCEPTANCE_2026-10-24.md)。本次更新源码，不替换现有 1.0.23 Release 下载。
+- 回归：`npm run test:workspace`，涵盖真实工程另存 / 打开、菜单 PNG 下载、工作区交互及单面 OBJ 正反面 / 部分粒子化 / 非选中显示测试。
+- 测试覆盖与边界见 [验收摘要](docs/WORKSPACE_ACCEPTANCE_2026-10-24.md)；发布内容见 [v1.0.24](docs/releases/v1.0.24.md)。
 
 ### 1.0.23 粒子转换对齐修复
 
@@ -83,9 +84,9 @@ Creator 模式默认使用确定性解析流场，不会偷偷启动 GPU Feedbac
 | 连续束状流线，适合产品、角色与有机形体 | 短拖丝与柔边雾化，适合风化和缓慢剥落 | 强方向、高卷曲与窄亮边，适合冲击和传送 |
 | ![流体丝带](docs/images/flow-fluid-ribbon.png) | ![风化烟尘](docs/images/flow-weathered-dust.png) | ![能量爆散](docs/images/flow-energy-burst.png) |
 
-新版消散不再是“单层噪声阈值 + 随机喷点”。它使用模型局部包围盒、多尺度流场和连续侵蚀前沿，把粒子稳定组织成主体、丝带、边缘碎片与雾化颗粒；Low / Medium / High 分别使用 1 / 2 / 3 层流场细节。
+以上为 1.0.21 风格参考图。1.0.24 进一步采用连续 Fourier curl 场与 RK2 推进，配合静态剥落前沿、生命周期渐隐和独立尾迹层；Low / Medium / High 分别使用 4 / 6 / 8 个积分步。[消散实现与边界](docs/DISSOLVE_V2.md)
 
-## 当前界面
+## 界面参考（1.0.21）
 
 ![Particle Model Studio Creator 创作界面](docs/images/studio-1.0.21.png)
 
@@ -103,7 +104,7 @@ Creator 模式默认使用确定性解析流场，不会偷偷启动 GPU Feedbac
 - 支持添加、复制、删除、旁路、撤销/重做、预演下游执行和资源诊断。
 - Creator 图保持简单稳定；自定义 Graph 才启用跨帧 GPU Feedback 与复杂模拟。
 
-### 开发中：图谱导航与搜索
+### 1.0.24：图谱导航与搜索
 
 - 搜索中文名称、英文类型或节点 ID；结果区分“定位已有节点”和“添加节点”，支持方向键与 Enter。
 - 滚轮以鼠标位置为中心缩放（10%–200%）；中键或空格 + 左键平移。
@@ -111,7 +112,7 @@ Creator 模式默认使用确定性解析流场，不会偷偷启动 GPU Feedbac
 - 缩放后拖动节点与连接端口保持准确；`Esc` 取消未完成的拖拽或连线。
 - 布局 / 图谱切换保留视图和撤销历史；输入框撤销不再触发图谱或创作模式撤销。
 
-本轮实现与 GitHub 参考见 [接手记录](docs/PROJECT_TAKEOVER_2026-09-11.md)。以上为本地开发改动，尚未发布新安装包。
+图谱交互的实现与 GitHub 参考见 [接手记录](docs/PROJECT_TAKEOVER_2026-09-11.md)；以上功能已包含在 1.0.24。
 
 ## 核心能力
 
@@ -129,11 +130,12 @@ Creator 模式默认使用确定性解析流场，不会偷偷启动 GPU Feedbac
 | 工程 | `.pms` 保存模型、资源、参数、灯光、相机、图谱、K 帧和导出设置 |
 | 输出 | 透明 ProRes 4444 MOV、H.264 MP4、360° 等距柱状 MP4 |
 | 互动 | MediaPipe 本地手势识别，可映射到流动、生长、Morph 或消散 |
+| AI 控制 | 本地 CLI / stdio MCP，11 个操作：场景、参数、风格、相机、模型导入、工程与 PNG 反馈 |
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/ying1459/particle-model-studio/releases/latest) 下载 Lite ZIP 并完整解压。
-2. 运行 `Particle Model Studio.exe`；不要只复制 exe。
+1. 从 [Releases](https://github.com/ying1459/particle-model-studio/releases/latest) 下载 Setup EXE 安装，或下载 Lite ZIP 并完整解压。
+2. 启动 Particle Model Studio；使用 ZIP 时运行目录内的 `Particle Model Studio.exe`，不要只复制 exe。
 3. 把模型、图片、HDR 或 Gaussian Splat 拖入软件。
 4. 选择“流体丝带”“风化烟尘”或“能量爆散”。
 5. 调整扩散、消散、速度、方向与质感；需要动画时添加参数或相机关键帧。
@@ -143,11 +145,13 @@ Creator 模式默认使用确定性解析流场，不会偷偷启动 GPU Feedbac
 
 ## 下载说明
 
-### Lite（推荐）
+### Windows x64（安装版 / 免安装 Lite）
 
-包含完整编辑器、模型粒子、图片点云、Gaussian Splat 查看、图谱、动画与视频导出。解压即用，不包含 Apple SHARP 的 Python 运行时和模型权重。
+两种下载均包含完整编辑器、模型粒子、图片点云、Gaussian Splat 查看、图谱、动画、视频导出与本地 AI 控制桥；不包含 Apple SHARP 的 Python 运行时和模型权重。Setup 提供安装向导和目录选择；Lite ZIP 完整解压后运行。
 
-[直接下载 Particle Model Studio 1.0.23 Lite](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.23/Particle-Model-Studio-1.0.23-Windows-x64-Lite.zip)
+[下载 1.0.24 安装版](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.24/Particle-Model-Studio-1.0.24-Windows-x64-Setup.exe) · [下载 1.0.24 Lite ZIP](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.24/Particle-Model-Studio-1.0.24-Windows-x64-Lite.zip) · [SHA-256 校验值](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.24/SHA256SUMS-1.0.24.txt)
+
+本版未附代码签名证书，Windows 可能显示未知发布者提示。请核对仓库来源和校验值。CLI / MCP 客户端需要另行安装 Node.js、检出本版源码并安装依赖，详见 [AI 接入说明](docs/AI_AUTOMATION.md)。
 
 ### SHARP 高质量单图重建
 
@@ -182,6 +186,8 @@ npm run dev
 
 ```bash
 npm run dist:win
+# 同时生成安装版 EXE 与免安装 ZIP
+npm run dist:win:release
 ```
 
 测试：

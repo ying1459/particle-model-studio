@@ -4,8 +4,10 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { AUTOMATION_METHODS } from '../src/core/studio-automation.js';
 import { callStudio } from './client.js';
+import { readFile } from 'node:fs/promises';
 
-const server = new Server({ name: 'particle-model-studio', version: '1.0.0' }, {
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const server = new Server({ name: 'particle-model-studio', version }, {
   capabilities: { tools: {} },
   instructions: 'Control the running local Particle Model Studio. Read studio_status first. Changes affect the selected model; use IDs returned by status. Save before opening a project. render_frame can return an image for visual feedback. Parameter and file operations are validated and serialized by the desktop app.'
 });

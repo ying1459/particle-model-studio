@@ -18,7 +18,8 @@ const env = { ...process.env, PARTICLE_STUDIO_CONNECTION: connectionFile, PARTIC
 delete env.ELECTRON_RUN_AS_NODE;
 const call = (method, params) => callStudio(method, params, { connectionFile });
 const packaged = process.argv.includes('--packaged');
-const packagedExecutable = process.env.PARTICLE_STUDIO_TEST_EXE || path.join(root, 'release/development/win-unpacked/Particle Model Studio.exe');
+const packagedExecutable = process.env.PARTICLE_STUDIO_TEST_EXE || path.join(root, 'release/win-unpacked/Particle Model Studio.exe');
+const expectedVersion = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
 const app = await electron.launch({
   executablePath: packaged ? packagedExecutable : path.join(root, 'node_modules/electron/dist/electron.exe'),
   args: [...(packaged ? [] : ['.']), `--user-data-dir=${profile}`], cwd: root, env
@@ -26,6 +27,7 @@ const app = await electron.launch({
 const errors = [], checks = [];
 let mcp;
 try {
+  assert.equal(await app.evaluate(({ app }) => app.getVersion()), expectedVersion, 'application version matches the source release');
   const page = await app.firstWindow();
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -130,6 +132,7 @@ try {
   mcp = new Client({ name: 'particle-studio-integration-test', version: '1.0.0' });
   const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'automation/mcp-server.js')], env, stderr: 'pipe' });
   await mcp.connect(transport);
+  assert.equal(mcp.getServerVersion().version, expectedVersion, 'MCP advertises the application release version');
   const listing = await mcp.listTools();
   assert.equal(listing.tools.length, 11);
   const result = await mcp.callTool({ name: 'studio_status', arguments: {} });
@@ -140,7 +143,7 @@ try {
   assert.equal(invalid.isError, true);
   checks.push('CLI process, official MCP client initialize/list/call, image response and tool errors');
   assert.deepEqual(errors, []);
-  const summary = { ok: true, checks, errors };
+  const summary = { ok: true, version: expectedVersion, packaged, executable: packaged ? packagedExecutable : 'electron', checks, errors };
   await writeFile(path.join(output, 'result.json'), JSON.stringify(summary, null, 2));
   console.log(JSON.stringify(summary, null, 2));
 } finally {

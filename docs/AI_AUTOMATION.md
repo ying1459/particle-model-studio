@@ -1,17 +1,17 @@
 # AI 控制：CLI 与 MCP
 
-本地开发版已加入 11 个操作。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+1.0.24 已加入 11 个操作。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
 
 ## 启动
 
-在项目目录安装依赖并启动新构建的桌面版：
+先安装 Node.js，检出 v1.0.24 源码并在项目目录运行 `npm ci`。桌面端可以直接启动 1.0.24 安装版或 Lite 版，也可以从源码启动：
 
 ```powershell
 npm ci
 npm run electron
 ```
 
-保持桌面应用打开，在另一个终端调用：
+安装包内置桌面连接桥；外部 CLI / MCP 脚本使用检出的源码与 Node.js 依赖。保持桌面应用打开，在另一个终端调用（以下路径按实际检出目录修改）：
 
 ```powershell
 node E:/ai/lizi/automation/cli.js status
@@ -84,7 +84,7 @@ CLI 命令使用连字符；MCP 工具使用 `studio_` 前缀和下划线。
 - 多实例默认连接到最近启动的应用。需要隔离实例时，在应用和 CLI/MCP **两端**设置同一个 `PARTICLE_STUDIO_CONNECTION` 文件路径。
 - `PARTICLE_STUDIO_AUTOMATION=0` 可在启动桌面时关闭接口。纯 `npm run dev` 网页没有 Electron 连接桥。
 - 请求限制 64 KiB，排队上限 16；操作串行执行。客户端 120 秒超时；超时不代表写入已回滚，请先检查状态与输出文件。
-- `NOT_RUNNING` / `CONNECTION_FAILED`：启动新版桌面应用或检查连接文件路径；旧发布 exe 不含这个接口。
+- `NOT_RUNNING` / `CONNECTION_FAILED`：启动 1.0.24 或更新的桌面应用，检查连接文件路径；1.0.23 及更早的 exe 不含这个接口。
 - 未知字段、非有限数字、越界参数和未知方法都返回错误，不会默默忽略。
 
 ## 验证

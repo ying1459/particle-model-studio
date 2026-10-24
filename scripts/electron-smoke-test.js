@@ -10,7 +10,7 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const packaged = process.argv.includes('--packaged');
 const captureScreenshots = !process.argv.includes('--no-screenshots');
 const executablePath = packaged
-  ? path.join(rootDir, 'release', 'win-unpacked', 'Particle Model Studio.exe')
+  ? (process.env.PARTICLE_STUDIO_TEST_EXE || path.join(rootDir, 'release', 'win-unpacked', 'Particle Model Studio.exe'))
   : path.join(rootDir, 'node_modules', 'electron', 'dist', 'electron.exe');
 const expectedVersion = JSON.parse(await readFile(path.join(rootDir, 'package.json'), 'utf8')).version;
 const errors = [];

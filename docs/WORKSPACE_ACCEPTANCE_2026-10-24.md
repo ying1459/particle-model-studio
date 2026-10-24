@@ -2,6 +2,8 @@
 
 本轮在 Windows x64 上完成源码构建、真实 Electron 交互、视频解码和打包程序复测。本次 GitHub 更新包含源码、测试和文档；未新增 Release、上传安装包或更改 1.0.23 发布版本号。
 
+> 以上保留首次源码提交时的状态。后续按 1.0.24 重新打包发布，安装包、下载内容与发布验收见 [v1.0.24 发布说明](releases/v1.0.24.md)。
+
 ## 本轮范围
 
 - 连续 curl 消散、生命周期渐隐与柔和尾迹；新增快速预览与暂停操作。
@@ -46,8 +48,8 @@ node scripts/electron-smoke-test.js --no-screenshots
 
 ```powershell
 npx electron-builder --win dir --x64 --config.directories.output=release/workspace-update
-node scripts/workspace-shell-test.js --packaged
 $env:PARTICLE_STUDIO_TEST_EXE = (Resolve-Path 'release/workspace-update/win-unpacked/Particle Model Studio.exe').Path
+node scripts/workspace-shell-test.js --packaged
 node scripts/studio-automation-runtime-test.js --packaged
 Remove-Item Env:PARTICLE_STUDIO_TEST_EXE
 ```

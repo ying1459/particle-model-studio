@@ -13,12 +13,15 @@ const profile = await mkdtemp(path.join(output, 'profile-'));
 const env = { ...process.env, PARTICLE_STUDIO_AUTOMATION: '0' };
 delete env.ELECTRON_RUN_AS_NODE;
 const packaged = process.argv.includes('--packaged');
+const packagedExecutable = process.env.PARTICLE_STUDIO_TEST_EXE || path.join(root, 'release/win-unpacked/Particle Model Studio.exe');
+const expectedVersion = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
 const app = await electron.launch({
-  executablePath: packaged ? path.join(root, 'release/workspace-update/win-unpacked/Particle Model Studio.exe') : path.join(root, 'node_modules/electron/dist/electron.exe'),
+  executablePath: packaged ? packagedExecutable : path.join(root, 'node_modules/electron/dist/electron.exe'),
   args: [...(packaged ? [] : ['.']), `--user-data-dir=${profile}`], cwd: root, env, timeout: 60000
 });
 const errors = [], checks = [], coverage = [], exportTimings = [];
 try {
+  assert.equal(await app.evaluate(({ app }) => app.getVersion()), expectedVersion, 'application version matches the source release');
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => errors.push(error.message));
@@ -306,7 +309,7 @@ try {
   assert.ok(graphDecode.stdout.every((value) => value <= 12), 'custom graph full dissolve must survive video export instead of falling back to Creator');
   checks.push('custom graph authoring survives actual video export');
   assert.deepEqual(errors, []);
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ ok: true, packaged, checks, coverage, exportTimings, errors }, null, 2));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ ok: true, version: expectedVersion, executable: packaged ? packagedExecutable : 'electron', packaged, checks, coverage, exportTimings, errors }, null, 2));
   console.log(JSON.stringify({ ok: true, packaged, checks, coverage, exportTimings, output }, null, 2));
 } catch (error) {
   await writeFile(path.join(output, 'failure.json'), JSON.stringify({ message: error.message, errors, checks, coverage }, null, 2));
