@@ -2,6 +2,12 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   exportMov: (payload) => ipcRenderer.invoke('export-mov', payload),
+  onExportProgress: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('export-progress', listener);
+    return () => ipcRenderer.removeListener('export-progress', listener);
+  },
   saveProject: (payload) => ipcRenderer.invoke('save-project', payload),
   saveProjectRecovery: (payload) => ipcRenderer.invoke('save-project-recovery', payload),
   openProject: () => ipcRenderer.invoke('open-project'),

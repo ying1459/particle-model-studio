@@ -1,5 +1,10 @@
 import { BUILTIN_OPERATOR_DEFINITIONS } from '../core/operator-graph.js';
 import {
+  GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM, fitGraphViewport, graphPointFromViewport,
+  graphRectBounds, normalizeGraphViewport, zoomGraphViewportAt
+} from '../core/operator-graph-viewport.js';
+import { createOperatorGraphSearchBox } from './operator-graph-search-box.js';
+import {
   OperatorGraphHistory,
   addOperatorNode,
   connectOperatorPorts,
@@ -118,7 +123,7 @@ export function createOperatorGraphWorkspace(actions) {
   const titleBlock = element('div', 'operator-graph-title');
   titleBlock.append(
     element('strong', '', '实时节点图'),
-    element('small', '', '中键拖动画布 · 左键拖动节点 · 端口拖线')
+    element('small', '', '滚轮缩放 · 中键 / 空格拖拽 · 端口连线')
   );
   const status = element('div', 'operator-graph-status', '准备图谱…');
   status.id = 'operatorGraphStatus';
@@ -166,13 +171,43 @@ export function createOperatorGraphWorkspace(actions) {
   );
 
   const viewport = element('div', 'operator-graph-viewport');
+  viewport.tabIndex = 0;
+  viewport.setAttribute('aria-label', '图谱画布');
   const canvas = element('div', 'operator-graph-canvas');
   const edgeSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   edgeSvg.classList.add('operator-graph-edges');
   edgeSvg.setAttribute('aria-label', '节点连线');
   const nodeLayer = element('div', 'operator-graph-nodes');
   canvas.append(edgeSvg, nodeLayer);
-  viewport.append(canvas);
+  const navigation = element('nav', 'operator-graph-navigation');
+  navigation.setAttribute('aria-label', '图谱视图控制');
+  function navigationButton(text, label, action) {
+    const button = element('button', 'operator-graph-button compact', text);
+    button.type = 'button';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.addEventListener('click', action);
+    navigation.append(button);
+    return button;
+  }
+  const zoomOutButton = navigationButton('−', '缩小图谱', () => zoomAtCenter(view.zoom / 1.2));
+  const zoomResetButton = navigationButton('100%', '图谱原始大小（1）', () => zoomAtCenter(1));
+  zoomResetButton.id = 'operatorGraphZoom';
+  const zoomInButton = navigationButton('+', '放大图谱', () => zoomAtCenter(view.zoom * 1.2));
+  navigationButton('适配全图', '适配全图（Home）', () => fitView());
+  const focusButton = navigationButton('定位选中', '定位选中节点（F）', () => focusNode(selectedNodeId));
+  viewport.append(canvas, navigation);
+  const searchBox = createOperatorGraphSearchBox({
+    getGraph: () => graph,
+    onChoose: (match) => {
+      if (match.kind === 'node') {
+        selectNode(match.id);
+        focusNode(match.id);
+      } else addSelectedNode(match.type);
+      viewport.focus({ preventScroll: true });
+    },
+    onClose: () => viewport.focus({ preventScroll: true })
+  });
 
   const inspector = element('aside', 'operator-graph-inspector');
   const inspectorEmpty = element('div', 'operator-graph-empty');
@@ -180,7 +215,7 @@ export function createOperatorGraphWorkspace(actions) {
   const inspectorContent = element('div', 'operator-graph-inspector-content');
   inspectorContent.hidden = true;
   inspector.append(inspectorEmpty, inspectorContent);
-  root.append(toolbar, viewport, inspector);
+  root.append(toolbar, searchBox.root, viewport, inspector);
 
   let graph = null;
   let plan = null;
@@ -192,10 +227,46 @@ export function createOperatorGraphWorkspace(actions) {
   let panState = null;
   let connectionState = null;
   let transientMessage = '';
+  let view = { x: 0, y: 0, zoom: 1 };
+  let spacePressed = false;
+  let suppressCanvasClick = false;
+
+  function viewportPoint(event) {
+    const rect = viewport.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
 
   function canvasPoint(event) {
-    const rect = canvas.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    return graphPointFromViewport(viewportPoint(event), view);
+  }
+
+  function setView(next) {
+    view = normalizeGraphViewport(next);
+    canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+    viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
+    viewport.style.backgroundSize = `${20 * view.zoom}px ${20 * view.zoom}px, ${100 * view.zoom}px ${100 * view.zoom}px, ${100 * view.zoom}px ${100 * view.zoom}px`;
+    zoomResetButton.textContent = `${Math.round(view.zoom * 100)}%`;
+    zoomOutButton.disabled = view.zoom <= GRAPH_MIN_ZOOM;
+    zoomInButton.disabled = view.zoom >= GRAPH_MAX_ZOOM;
+  }
+
+  function zoomAtCenter(zoom) {
+    if (dragState || connectionState || panState) return;
+    setView(zoomGraphViewportAt(view, { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 }, zoom));
+  }
+
+  function fitView(nodes = graph?.nodes || []) {
+    if (dragState || connectionState || panState || !viewport.clientWidth || !viewport.clientHeight) return;
+    const bounds = graphRectBounds(nodes.map((node) => ({
+      x: CANVAS_PADDING + Number(node.position.x), y: CANVAS_PADDING + Number(node.position.y),
+      width: NODE_WIDTH, height: nodeHeight(node)
+    })));
+    setView(fitGraphViewport(bounds, { width: viewport.clientWidth, height: viewport.clientHeight }, { padding: 44 }));
+  }
+
+  function focusNode(nodeId) {
+    const node = graph?.nodes.find((item) => item.id === nodeId);
+    if (node) fitView([node]);
   }
 
   function resizeCanvas() {
@@ -216,6 +287,7 @@ export function createOperatorGraphWorkspace(actions) {
   function updateHistoryButtons() {
     undoButton.disabled = !history?.canUndo();
     redoButton.disabled = !history?.canRedo();
+    focusButton.disabled = !selectedNodeId;
   }
 
   function renderStatus(validation = actions.validateGraph(graph), message = transientMessage) {
@@ -292,6 +364,7 @@ export function createOperatorGraphWorkspace(actions) {
     else renderNodes();
     renderEdges();
     renderInspector();
+    updateHistoryButtons();
   }
 
   function selectEdge(edgeId) {
@@ -331,6 +404,8 @@ export function createOperatorGraphWorkspace(actions) {
     const card = event.currentTarget.closest('.operator-node') || event.currentTarget;
     event.preventDefault();
     event.stopPropagation();
+    viewport.focus({ preventScroll: true });
+    suppressCanvasClick = false;
     dragState = {
       node,
       card,
@@ -350,9 +425,9 @@ export function createOperatorGraphWorkspace(actions) {
 
   function moveDrag(event) {
     if (!dragState || event.pointerId !== dragState.pointerId) return;
-    const deltaX = event.clientX - dragState.startX;
-    const deltaY = event.clientY - dragState.startY;
-    dragState.moved ||= Math.hypot(deltaX, deltaY) > 2;
+    const deltaX = (event.clientX - dragState.startX) / view.zoom;
+    const deltaY = (event.clientY - dragState.startY) / view.zoom;
+    dragState.moved ||= Math.hypot(event.clientX - dragState.startX, event.clientY - dragState.startY) > 2;
     if (!dragState.moved) return;
     dragState.node.position.x = Math.max(0, Math.round(dragState.originX + deltaX));
     dragState.node.position.y = Math.max(0, Math.round(dragState.originY + deltaY));
@@ -364,6 +439,7 @@ export function createOperatorGraphWorkspace(actions) {
 
   function endDrag(event) {
     if (!dragState || event.pointerId !== dragState.pointerId) return;
+    if (event.type === 'pointercancel') { cancelDrag(); return; }
     const moved = dragState.moved;
     dragState.card.classList.remove('dragging');
     dragState = null;
@@ -373,16 +449,32 @@ export function createOperatorGraphWorkspace(actions) {
     if (moved) commitGraph(graph, { message: '节点位置已更新' });
   }
 
+  function cancelDrag() {
+    if (!dragState) return;
+    dragState.node.position = { x: dragState.originX, y: dragState.originY };
+    dragState = null;
+    window.removeEventListener('pointermove', moveDrag);
+    window.removeEventListener('pointerup', endDrag);
+    window.removeEventListener('pointercancel', endDrag);
+    resizeCanvas();
+    renderNodes();
+    renderEdges();
+  }
+
   function beginPan(event) {
-    if (event.button !== 1) return;
+    if (event.target.closest('.operator-graph-navigation')) return;
+    if (event.button !== 1 && !(event.button === 0 && spacePressed)) return;
     event.preventDefault();
     event.stopPropagation();
+    viewport.focus({ preventScroll: true });
+    suppressCanvasClick = false;
     panState = {
+      button: event.button,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      scrollLeft: viewport.scrollLeft,
-      scrollTop: viewport.scrollTop
+      x: view.x,
+      y: view.y
     };
     viewport.classList.add('panning');
     window.addEventListener('pointermove', movePan);
@@ -393,13 +485,18 @@ export function createOperatorGraphWorkspace(actions) {
   function movePan(event) {
     if (!panState || event.pointerId !== panState.pointerId) return;
     event.preventDefault();
-    viewport.scrollLeft = panState.scrollLeft - (event.clientX - panState.startX);
-    viewport.scrollTop = panState.scrollTop - (event.clientY - panState.startY);
+    const dx = event.clientX - panState.startX;
+    const dy = event.clientY - panState.startY;
+    suppressCanvasClick ||= panState.button === 0 && Math.hypot(dx, dy) > 2;
+    setView({ ...view, x: panState.x + dx, y: panState.y + dy });
   }
 
   function endPan(event) {
     if (!panState || event.pointerId !== panState.pointerId) return;
     cancelPan();
+    // Only swallow the click generated by this pointerup, not a later toolbar
+    // action or programmatic node selection.
+    setTimeout(() => { suppressCanvasClick = false; }, 0);
   }
 
   function cancelPan() {
@@ -414,6 +511,7 @@ export function createOperatorGraphWorkspace(actions) {
     connectionState = null;
     window.removeEventListener('pointermove', moveConnection);
     window.removeEventListener('pointerup', finishConnection);
+    window.removeEventListener('pointercancel', cancelConnectionPointer);
     renderEdges();
     if (message) setTransientMessage(message);
   }
@@ -424,6 +522,7 @@ export function createOperatorGraphWorkspace(actions) {
     event.stopPropagation();
     selectNode(node.id);
     connectionState = {
+      pointerId: event.pointerId,
       from: { node: node.id, port: operatorPort.id },
       point: canvasPoint(event),
       startX: event.clientX,
@@ -432,6 +531,7 @@ export function createOperatorGraphWorkspace(actions) {
     };
     window.addEventListener('pointermove', moveConnection);
     window.addEventListener('pointerup', finishConnection);
+    window.addEventListener('pointercancel', cancelConnectionPointer);
     setTransientMessage(
       `连接 ${operatorNodeLabel(node.type, node.label || node.id)}：${operatorPortLabel(operatorPort.id)} → 请选择输入端口`
     );
@@ -439,7 +539,7 @@ export function createOperatorGraphWorkspace(actions) {
   }
 
   function moveConnection(event) {
-    if (!connectionState) return;
+    if (!connectionState || event.pointerId !== connectionState.pointerId) return;
     connectionState.point = canvasPoint(event);
     connectionState.moved ||= Math.hypot(
       event.clientX - connectionState.startX,
@@ -471,9 +571,10 @@ export function createOperatorGraphWorkspace(actions) {
   }
 
   function finishConnection(event) {
-    if (!connectionState) return;
+    if (!connectionState || event.pointerId !== connectionState.pointerId) return;
     window.removeEventListener('pointermove', moveConnection);
     window.removeEventListener('pointerup', finishConnection);
+    window.removeEventListener('pointercancel', cancelConnectionPointer);
     const inputDot = document.elementFromPoint(event.clientX, event.clientY)?.closest?.('.operator-port-dot.input');
     if (inputDot) {
       completeConnection(inputDot.dataset.nodeId, inputDot.dataset.portId);
@@ -485,6 +586,10 @@ export function createOperatorGraphWorkspace(actions) {
     }
     connectionState.point = portAnchor(graph, connectionState.from, 'output');
     renderEdges();
+  }
+
+  function cancelConnectionPointer(event) {
+    if (event.pointerId === connectionState?.pointerId) cancelConnection('连接已取消');
   }
 
   function createPortRow(node, operatorPort, direction) {
@@ -550,6 +655,7 @@ export function createOperatorGraphWorkspace(actions) {
       card.append(header, ports);
       card.addEventListener('pointerdown', (event) => beginDrag(event, node));
       card.addEventListener('click', (event) => {
+        if (suppressCanvasClick && event.detail > 0) return;
         if (!event.target.closest('.operator-port-dot')) selectNode(node.id);
       });
       nodeLayer.append(card);
@@ -624,6 +730,7 @@ export function createOperatorGraphWorkspace(actions) {
   }
 
   function renderInspector() {
+    focusButton.disabled = !selectedNodeId;
     const node = graph?.nodes.find((item) => item.id === selectedNodeId);
     const edge = graph?.edges.find((item) => item.id === selectedEdgeId);
     inspectorEmpty.hidden = Boolean(node || edge);
@@ -784,22 +891,23 @@ export function createOperatorGraphWorkspace(actions) {
     inspectorContent.replaceChildren(head, actionsRow, paramsTitle, params, portsTitle, portsSummary);
   }
 
-  function addSelectedNode() {
+  function addSelectedNode(type = nodeTypeSelect.value) {
     try {
-      const type = nodeTypeSelect.value;
       const existing = graph.nodes.find((node) => node.type === type);
+      const center = graphPointFromViewport({ x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 }, view);
       const position = {
-        x: Math.max(0, Math.round(viewport.scrollLeft + viewport.clientWidth * 0.5 - CANVAS_PADDING - NODE_WIDTH * 0.5)),
-        y: Math.max(0, Math.round(viewport.scrollTop + viewport.clientHeight * 0.5 - CANVAS_PADDING - 60))
+        x: Math.max(0, Math.round(center.x - CANVAS_PADDING - NODE_WIDTH * 0.5)),
+        y: Math.max(0, Math.round(center.y - CANVAS_PADDING - 60))
       };
       const result = addOperatorNode(graph, type, {
         position,
         params: existing?.params
       });
-      commitGraph(result.graph, {
+      const committed = commitGraph(result.graph, {
         selectNodeId: result.nodeId,
         message: `“${operatorNodeLabel(type, BUILTIN_OPERATOR_DEFINITIONS[type].label)}”已添加`
       });
+      if (committed) focusNode(result.nodeId);
     } catch (error) {
       setTransientMessage(`失败：${errorMessage(error)}`, true);
     }
@@ -845,17 +953,19 @@ export function createOperatorGraphWorkspace(actions) {
     highlightedNodeIds = new Set();
     selectedNodeId = graph.nodes.some((node) => node.id === selectedNodeId) ? selectedNodeId : '';
     selectedEdgeId = graph.edges.some((edge) => edge.id === selectedEdgeId) ? selectedEdgeId : '';
-    if (!history || options.resetHistory !== false) history = new OperatorGraphHistory(graph);
+    // Switching tabs preserves history; an externally replaced graph starts a new session.
+    const changed = !history || JSON.stringify(history.current()) !== JSON.stringify(graph);
+    if (changed || options.resetHistory === true) history = new OperatorGraphHistory(graph);
     transientMessage = '';
     resizeCanvas();
     renderNodes();
     renderEdges();
     renderInspector();
     renderStatus();
-    if (options.center !== false) viewport.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+    if (changed || options.center === true) fitView();
   }
 
-  addButton.addEventListener('click', addSelectedNode);
+  addButton.addEventListener('click', () => addSelectedNode());
   undoButton.addEventListener('click', () => applyHistory('undo'));
   redoButton.addEventListener('click', () => applyHistory('redo'));
   syncButton.addEventListener('click', () => {
@@ -865,7 +975,7 @@ export function createOperatorGraphWorkspace(actions) {
     history = new OperatorGraphHistory(graph);
     selectedNodeId = '';
     selectedEdgeId = '';
-    refresh({ resetHistory: true });
+    refresh({ resetHistory: true, center: true });
     setTransientMessage('已从当前创作面板状态重建节点图');
   });
   validateButton.addEventListener('click', () => {
@@ -877,23 +987,45 @@ export function createOperatorGraphWorkspace(actions) {
     }
   });
   viewport.addEventListener('pointerdown', beginPan, true);
+  viewport.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    if (dragState || connectionState || panState) return;
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
+    setView(zoomGraphViewportAt(view, viewportPoint(event), view.zoom * Math.exp(-Math.max(-500, Math.min(500, delta)) * 0.002)));
+  }, { passive: false });
   viewport.addEventListener('auxclick', (event) => {
     if (event.button === 1) event.preventDefault();
   });
   canvas.addEventListener('click', (event) => {
+    if (suppressCanvasClick) { suppressCanvasClick = false; return; }
     if (event.target === canvas || event.target === edgeSvg || event.target === nodeLayer) {
       selectedNodeId = '';
       selectedEdgeId = '';
       renderNodes();
       renderEdges();
       renderInspector();
+      updateHistoryButtons();
     }
   });
+  viewport.addEventListener('pointerdown', (event) => {
+    if (!panState) suppressCanvasClick = false;
+    if (!event.target.closest('button')) viewport.focus({ preventScroll: true });
+  });
   window.addEventListener('keydown', (event) => {
-    if (root.hidden) return;
-    const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
+    if (root.hidden || event.defaultPrevented || event.isComposing) return;
+    const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || event.target?.isContentEditable;
+    if (editing) return;
     if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelDrag();
+      cancelPan();
       cancelConnection('连接已取消');
+      return;
+    }
+    if (dragState || panState || connectionState) return;
+    if (event.key === '/' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) {
+      event.preventDefault();
+      searchBox.open();
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
@@ -906,22 +1038,51 @@ export function createOperatorGraphWorkspace(actions) {
       applyHistory('redo');
       return;
     }
-    if (!editing && (event.key === 'Delete' || event.key === 'Backspace')) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === 'Space' && !event.target.closest?.('button')) {
+      event.preventDefault();
+      spacePressed = true;
+      viewport.classList.add('pan-ready');
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      fitView();
+    } else if (event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      focusNode(selectedNodeId);
+    } else if (event.key === '+' || event.key === '=') {
+      event.preventDefault();
+      zoomAtCenter(view.zoom * 1.2);
+    } else if (event.key === '-') {
+      event.preventDefault();
+      zoomAtCenter(view.zoom / 1.2);
+    } else if (event.key === '1') {
+      event.preventDefault();
+      zoomAtCenter(1);
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
       deleteSelection();
     }
   });
+  function releaseSpace() {
+    spacePressed = false;
+    viewport.classList.remove('pan-ready');
+  }
+  window.addEventListener('keyup', (event) => { if (event.code === 'Space') releaseSpace(); });
+  window.addEventListener('blur', () => { releaseSpace(); cancelDrag(); cancelPan(); cancelConnection(); });
 
   return {
     root,
     activate() {
       root.hidden = false;
       document.body.classList.add('operator-graph-mode');
-      refresh({ resetHistory: true });
+      refresh();
     },
     deactivate() {
       cancelConnection();
       cancelPan();
+      cancelDrag();
+      releaseSpace();
+      searchBox.close();
       root.hidden = true;
       document.body.classList.remove('operator-graph-mode');
     },

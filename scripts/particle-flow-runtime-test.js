@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright';
@@ -14,11 +14,12 @@ let electronApp;
 
 try {
   await mkdir(outputDir, { recursive: true });
+  const profile = await mkdtemp(path.join(outputDir, 'profile-'));
   electronApp = await electron.launch({
     executablePath,
-    args: ['.'],
+    args: ['.', `--user-data-dir=${profile}`],
     cwd: rootDir,
-    env: { ...launchEnv, ELECTRON_ENABLE_LOGGING: '1' },
+    env: { ...launchEnv, ELECTRON_ENABLE_LOGGING: '1', PARTICLE_STUDIO_AUTOMATION: '0' },
     timeout: 60000
   });
   const page = await electronApp.firstWindow({ timeout: 60000 });
@@ -126,9 +127,11 @@ try {
         }, true);
       }, dissolve);
       await page.waitForTimeout(80);
-      await page.locator('#scene').screenshot({
-        path: path.join(outputDir, `${style}-${String(dissolve).replace('.', '-')}.png`)
+      const frame = await page.evaluate(() => {
+        window.particleStudio.setExportResolution(960, 540, 24);
+        return window.particleStudio.renderFrame(1, undefined, 1);
       });
+      await writeFile(path.join(outputDir, `${style}-${String(dissolve).replace('.', '-')}.png`), Buffer.from(frame.split(',')[1], 'base64'));
     }
   }
 

@@ -16,18 +16,25 @@
     "dist:win:portable": "npm run build:icon && npm run build && electron-builder --win portable --x64",
     "export:mov": "node scripts/export-mov.js",
     "test:smoke": "node scripts/smoke-test.js",
-    "test:graph": "node --test scripts/operator-graph-test.js scripts/operator-graph-edit-test.js scripts/operator-graph-localization-test.js scripts/operator-runtime-test.js scripts/operator-resources-test.js scripts/operator-resource-pool-test.js scripts/operator-resource-lifetime-test.js scripts/gpu-particle-feedback-test.js scripts/particle-simulation-modifiers-test.js scripts/depth-of-field-test.js scripts/particle-flow-effect-test.js",
+    "test:graph": "node --test scripts/operator-graph-test.js scripts/operator-graph-edit-test.js scripts/operator-graph-localization-test.js scripts/operator-runtime-test.js scripts/operator-resources-test.js scripts/operator-resource-pool-test.js scripts/operator-resource-lifetime-test.js scripts/gpu-particle-feedback-test.js scripts/particle-simulation-modifiers-test.js scripts/depth-of-field-test.js scripts/particle-flow-effect-test.js scripts/operator-graph-viewport-test.js scripts/operator-graph-search-test.js",
     "test:particle-flow": "node --test scripts/particle-flow-effect-test.js && node scripts/particle-flow-runtime-test.js",
     "test:project-density": "node scripts/project-density-test.js",
     "test:project-density:packaged": "node scripts/project-density-test.js --packaged",
     "test:electron": "node scripts/electron-smoke-test.js",
     "test:electron:packaged": "node scripts/electron-smoke-test.js --packaged",
     "promo:assets": "npm run build && node scripts/generate-promo-assets.js",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "test:graph-ui": "npm run build && node scripts/operator-graph-workspace-test.js",
+    "cli": "node automation/cli.js",
+    "mcp": "node automation/mcp-server.js",
+    "test:automation": "node --test scripts/studio-automation-test.js && npm run build && node scripts/studio-automation-runtime-test.js",
+    "test:dissolve": "npm run build && node scripts/dissolve-visual-test.js",
+    "test:workspace": "npm run build && node scripts/workspace-shell-test.js"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.35",
     "@mkkellogg/gaussian-splats-3d": "^0.4.7",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "ffmpeg-static": "^5.3.0",
     "lucide": "^0.468.0",
     "three": "^0.164.1"
@@ -48,6 +55,8 @@
       "dist/**/*",
       "build/app-icon.png",
       "electron/**/*",
+      "automation/**/*",
+      "src/core/studio-automation.js",
       "package.json",
       "node_modules/ffmpeg-static/**/*"
     ],

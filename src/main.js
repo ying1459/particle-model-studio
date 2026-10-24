@@ -29,18 +29,21 @@ import { OperatorResourcePool } from './core/operator-resource-pool.js';
 import { OperatorResourceLifetime } from './core/operator-resource-lifetime.js';
 import { GpuParticleFeedbackManager } from './core/gpu-particle-feedback.js';
 import { getMaximumBokehRadiusPixels } from './core/depth-of-field.js';
+import { DISSOLVE_FLOW_GLSL, MODERN_DISSOLVE_GLSL } from './core/particle-dissolve-shader.js';
 import {
   DEFAULT_FLOW_CHARACTER,
   DEFAULT_FLOW_DIRECTION_PRESET,
   DEFAULT_FLOW_STYLE,
   advanceFlowPhase,
   applyFlowStylePreset,
+  createFlowPreviewOptions,
   getFlowQualityDetail,
   getFlowStyleId,
   integrateLinearSpeed,
   normalizeFlowCharacter,
   normalizeFlowDirectionPreset,
   normalizeFlowEffectOptions,
+  normalizeFlowEffectPatch,
   normalizeFlowStyle,
   resolveFlowDirectionVector
 } from './core/particle-flow-effect.js';
@@ -50,6 +53,8 @@ import {
   resolveParticleSimulationModifiers
 } from './core/particle-simulation-modifiers.js';
 import { createOperatorGraphWorkspace } from './ui/operator-graph-workspace.js';
+import { createWorkspaceMenu } from './ui/workspace-menu.js';
+import { createWorkspaceTaskPanel, showWorkspaceHelp } from './ui/workspace-task-panel.js';
 import {
   Box,
   Camera,
@@ -852,6 +857,7 @@ function classifyWorkspacePropertyNode(node) {
   if (!node) {
     return 'setup';
   }
+  if (node.dataset?.propertyPage) return node.dataset.propertyPage;
   if (node.classList?.contains('workspace-camera-properties')) {
     return 'camera';
   }
@@ -1013,19 +1019,13 @@ function setupWorkspaceLayout() {
   topbar.className = 'workspace-topbar';
   topbar.innerHTML = `
     <div class="workspace-app-mark">Particle Model Studio</div>
-    <nav class="workspace-menu" aria-label="Workspace menus">
-      <span>文件</span>
-      <span>编辑</span>
-      <span>渲染</span>
-      <span>窗口</span>
-      <span>帮助</span>
-    </nav>
-    <div class="workspace-tabs" aria-label="Workspace tabs">
+    <nav class="workspace-menu" aria-label="主菜单"></nav>
+    <div class="workspace-tabs" role="tablist" aria-label="工作区">
       <button class="active" type="button" data-workspace-mode="layout">布局</button>
       <button type="button" data-workspace-mode="graph">图谱</button>
       <button type="button" disabled title="后续里程碑：几何与建模算子">建模</button>
-      <button type="button" disabled title="后续里程碑：统一时间线与 CHOP">动画</button>
-      <button type="button" disabled title="后续里程碑：输出与 Perform 模式">输出</button>
+      <button type="button" data-workspace-mode="animation">动画</button>
+      <button type="button" data-workspace-mode="output">输出</button>
     </div>
   `;
 
@@ -1038,10 +1038,32 @@ function setupWorkspaceLayout() {
     getRuntimeStats: () => getStudioOperatorRuntimeStats()
   });
   const workspaceModeButtons = [...topbar.querySelectorAll('[data-workspace-mode]')];
+  let activeWorkspaceMode = 'layout';
+  let layoutBeforeTask = null;
+  let cameraLockBeforeOutput = null;
+  let taskPanel = null;
   const setWorkspaceMode = (mode) => {
+    if (!['layout', 'graph', 'animation', 'output'].includes(mode)) return;
+    const isTask = (value) => value === 'animation' || value === 'output';
+    if (!isTask(activeWorkspaceMode) && isTask(mode)) {
+      layoutBeforeTask = { ...workspaceLayoutState, collapsed: document.body.classList.contains('panel-collapsed'), propertyTab: document.querySelector('.workspace-property-tab.active')?.dataset.propertyTab };
+    }
+    if (activeWorkspaceMode === 'output' && mode !== 'output' && cameraLockBeforeOutput !== null) {
+      setCameraViewLocked(cameraLockBeforeOutput);
+      cameraLockBeforeOutput = null;
+    }
+    if (mode === 'output' && activeWorkspaceMode !== 'output') {
+      cameraLockBeforeOutput = cameraViewLocked;
+      setCameraViewLocked(true);
+    }
+    activeWorkspaceMode = mode;
+    document.body.dataset.workspaceView = mode;
     const graphMode = mode === 'graph';
     workspaceModeButtons.forEach((button) => {
-      button.classList.toggle('active', button.dataset.workspaceMode === (graphMode ? 'graph' : 'layout'));
+      const active = button.dataset.workspaceMode === mode;
+      button.classList.toggle('active', active);
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(active));
     });
     if (graphMode) {
       graphWorkspace.activate();
@@ -1049,9 +1071,30 @@ function setupWorkspaceLayout() {
       graphWorkspace.deactivate();
       requestWorkspaceResize();
     }
+    if (isTask(mode)) {
+      setPanelCollapsed(false, false);
+      applyWorkspaceLayout({ timelineHeight: mode === 'animation' ? 270 : 156, outlinerHeight: mode === 'animation' ? 310 : 260 }, { persist: false });
+      setWorkspacePropertyTab(document.querySelector('.workspace-property-browser'), mode === 'animation' ? 'camera' : 'export', { persist: false, activateEffectMode: false });
+    } else if (layoutBeforeTask) {
+      applyWorkspaceLayout(layoutBeforeTask, { persist: false });
+      setWorkspacePropertyTab(document.querySelector('.workspace-property-browser'), layoutBeforeTask.propertyTab, { persist: false, activateEffectMode: false });
+      setPanelCollapsed(layoutBeforeTask.collapsed, false);
+      layoutBeforeTask = null;
+    }
+    taskPanel?.setMode(mode);
+    const outlineTitle = document.querySelector('.workspace-outliner-pane .workspace-pane-title');
+    const outlineSubtitle = document.querySelector('.workspace-outliner-pane .workspace-pane-subtitle');
+    if (outlineTitle) outlineTitle.textContent = mode === 'animation' ? '动画与轨道' : mode === 'output' ? '渲染输出' : '场景集合';
+    if (outlineSubtitle) outlineSubtitle.textContent = mode === 'animation' ? '关键帧导航 / 场景摄像机' : mode === 'output' ? '画幅 / 编码 / 输出检查' : '模型 / 视频素材';
   };
   workspaceModeButtons.forEach((button) => {
     button.addEventListener('click', () => setWorkspaceMode(button.dataset.workspaceMode));
+    button.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      const index = (workspaceModeButtons.indexOf(button) + (event.key === 'ArrowRight' ? 1 : -1) + workspaceModeButtons.length) % workspaceModeButtons.length;
+      workspaceModeButtons[index].focus(); workspaceModeButtons[index].click();
+    });
   });
 
   const leftToolbar = document.createElement('aside');
@@ -1114,6 +1157,85 @@ function setupWorkspaceLayout() {
   app.append(graphWorkspace.root);
   app.append(timelineHandle, timelineDock, rightWidthHandle);
 
+  const ready = () => initialModelReady && !undoHistory.restoring && !controlsUi.exportMov.disabled;
+  const click = (id) => document.getElementById(id)?.click();
+  const isGraph = () => activeWorkspaceMode === 'graph';
+  const seek = (time) => {
+    cameraAnimation.playing = false;
+    updatePlayButton(); setCameraTime(time);
+    applyVideoPlaneKeyframesAtTime(cameraAnimation.time, true);
+  };
+  taskPanel = createWorkspaceTaskPanel({
+    getState: () => ({
+      time: cameraAnimation.time, duration: cameraAnimation.duration,
+      times: [...new Set([...cameraAnimation.keyframes, ...parameterKeyframes, ...videoPlaneKeyframes].map((key) => key.time))].sort((a, b) => a - b),
+      frame: getTimelineFrameAtTime(), totalFrames: getTimelineTotalFrames(), fps: getTimelineFps(),
+      cameraKeys: cameraAnimation.keyframes.length, parameterKeys: parameterKeyframes.length, videoKeys: videoPlaneKeyframes.length,
+      ...getExportResolution(), panoramic: controlsUi.exportFormat.value === 'mp4-360', busy: !ready()
+    }), seek,
+    addCameraKey: () => controlsUi.addKeyframe.click(),
+    addDissolveKey: () => { recordUndoStep('消散关键帧'); addParameterKeyframe('dissolve'); },
+    setResolution: (width, height) => { recordUndoStep('输出尺寸'); setExportResolution(width, height); }
+  });
+  outlinerHeader.after(taskPanel.root);
+  panel.addEventListener('change', () => taskPanel.refresh());
+  const sceneCommand = (id, label, control) => ({ id, label, enabled: () => ready() && !isGraph() && !document.getElementById(control)?.disabled, run: () => click(control) });
+  const exportPng = async () => {
+    // Desktop export uses the chosen output resolution, not the bounded MCP
+    // image-response size, and captures the current phase without seeking.
+    const dataUrl = renderStudioFrame(clock.elapsedTime, undefined, cameraAnimation.time, {
+      evaluateTimeline: false, useCurrentFlowPhase: true
+    });
+    const link = document.createElement('a'); link.href = dataUrl;
+    link.download = `particle-frame-${getTimelineFrameAtTime()}.png`;
+    link.click();
+  };
+  createWorkspaceMenu(topbar.querySelector('.workspace-menu'), [
+    { id: 'file', label: '文件', items: [
+      { id: 'open', label: '打开工程…', shortcut: 'Ctrl+O', enabled: ready, run: openProjectFromUi },
+      { id: 'save', label: '保存工程', shortcut: 'Ctrl+S', enabled: ready, run: () => saveProjectFromUi(false) },
+      { id: 'save-as', label: '工程另存为…', shortcut: 'Ctrl+Shift+S', enabled: ready, run: () => saveProjectFromUi(true) }, null,
+      sceneCommand('import', '导入素材…', 'addSceneModel')
+    ] },
+    { id: 'edit', label: '编辑', items: [
+      { id: 'undo', label: '撤销', shortcut: 'Ctrl+Z', enabled: () => ready() && (isGraph() ? !document.querySelector('#operatorGraphUndo')?.disabled : undoHistory.past.length > 0), run: () => isGraph() ? click('operatorGraphUndo') : undoLastAction() },
+      { id: 'redo', label: '重做（图谱）', shortcut: 'Ctrl+Shift+Z', enabled: () => ready() && isGraph() && !document.querySelector('#operatorGraphRedo')?.disabled, run: () => click('operatorGraphRedo') }, null,
+      sceneCommand('duplicate-model', '复制所选模型', 'duplicateSceneModel'),
+      sceneCommand('delete-model', '删除所选模型', 'deleteSceneModel')
+    ] },
+    { id: 'render', label: '渲染', items: [
+      { id: 'output-settings', label: '输出设置', run: () => setWorkspaceMode('output') },
+      { id: 'camera-view', label: '相机视图', checked: () => cameraViewLocked, enabled: ready, run: () => setCameraViewLocked(!cameraViewLocked) }, null,
+      { id: 'png', label: '导出当前帧 PNG', enabled: ready, run: exportPng },
+      { id: 'video', label: '导出视频', enabled: ready, run: () => { setWorkspaceMode('output'); controlsUi.exportMov.click(); } }
+    ] },
+    { id: 'window', label: '窗口', items: [
+      ...[['layout', '布局'], ['graph', '图谱'], ['animation', '动画'], ['output', '输出']].map(([id, label]) => ({ id: `workspace-${id}`, label: `${label}工作区`, checked: () => activeWorkspaceMode === id, run: () => setWorkspaceMode(id) })), null,
+      { id: 'properties', label: '属性面板', checked: () => !document.body.classList.contains('panel-collapsed'), run: () => setPanelCollapsed(!document.body.classList.contains('panel-collapsed')) },
+      { id: 'preview', label: '相机预览', checked: () => cameraPreviewVisible, run: () => setCameraPreviewVisible(!cameraPreviewVisible) },
+      { id: 'reset-layout', label: '重置工作区布局', run: () => { setWorkspaceMode('layout'); applyWorkspaceLayout(workspaceLayoutDefaults); setPanelCollapsed(false); } }
+    ] },
+    { id: 'help', label: '帮助', items: [
+      { id: 'guide', label: '使用指南与快捷键', run: () => showWorkspaceHelp() },
+      { id: 'ai', label: 'CLI / MCP 控制', run: () => showWorkspaceHelp('ai') }
+    ] }
+  ], (error) => { setStatus(`操作失败：${error.message}`); });
+  leftToolbar.querySelectorAll('button').forEach((tool, index) => tool.addEventListener('click', () => {
+    if (isGraph()) setWorkspaceMode('layout');
+    if (index === 0) { transformControls.detach(); transformControls.visible = false; }
+    else if (index < 4) setTransformModeForSelection(['', 'translate', 'rotate', 'scale'][index]);
+    else { setPanelCollapsed(false); setWorkspacePropertyTab(document.querySelector('.workspace-property-browser'), index === 4 ? 'camera' : 'lights', { activateEffectMode: false }); }
+  }));
+  window.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || activeWorkspaceMode !== 'animation' || event.ctrlKey || event.metaKey || event.altKey || !ready()) return;
+    if (event.target.closest?.('input,textarea,select,button,[contenteditable="true"],[role="menu"],dialog')) return;
+    if (event.code === 'Space') toggleTimelinePlayback();
+    else if (event.key === 'Home') seek(0);
+    else if (event.key === 'End') seek(cameraAnimation.duration);
+    else return;
+    event.preventDefault();
+  });
+
   setupWorkspaceDragHandle(rightWidthHandle, (event) => {
     applyWorkspaceLayout({ rightWidth: window.innerWidth - event.clientX }, { persist: false });
   });
@@ -1126,6 +1248,7 @@ function setupWorkspaceLayout() {
   });
 
   applyWorkspaceLayout(readWorkspaceLayout(), { persist: false });
+  setWorkspaceMode('layout');
 }
 
 const state = {
@@ -3968,6 +4091,8 @@ const particleMaterial = new THREE.ShaderMaterial({
     varying float vGlowSeed;
     varying float vSpriteAngle;
     varying float vSpriteStretch;
+    varying float vFlowDetached;
+    varying float vFlowFade;
 
     mat2 rotate2d(float angle) {
       float s = sin(angle);
@@ -4082,7 +4207,11 @@ const particleMaterial = new THREE.ShaderMaterial({
       return mix(lit, emissiveColor, clamp(emissiveMix, 0.0, 0.86));
     }
 
+    ${DISSOLVE_FLOW_GLSL}
+
     void main() {
+      vFlowDetached = 0.0;
+      vFlowFade = 1.0;
       if (aSeed > clamp(uAdaptiveDensityRatio, 0.0, 1.0)) {
         vColor = vec3(0.0);
         vAlpha = 0.0;
@@ -4222,6 +4351,20 @@ const particleMaterial = new THREE.ShaderMaterial({
         dissolveDirection = vec3(0.82, 0.18, -0.22);
       }
       dissolveDirection = normalize(dissolveDirection);
+      float dissolveLocal = 0.0;
+      float dissolve = 0.0;
+      float dissolveEdge = 0.0;
+      float sheetMask = 0.0;
+      float spraySeed = 0.0;
+      float dissolveMistMask = 0.0;
+      float modernShapeActivity = 0.0;
+      vec3 sheetDir = vec3(0.0);
+      vFlowDetached = 0.0;
+      vFlowFade = 1.0;
+      if (modernFlow > 0.5) {
+        modernShapeActivity = max(dissolveAmount, smoothstep(0.0, 0.08, uSpread));
+        ${MODERN_DISSOLVE_GLSL}
+      } else {
       vec3 bundledSpreadDirection = normalize(
         tdFlowField * (0.66 + fluidStyle * 0.2) +
         aNormal * (0.3 + dustStyle * 0.24) +
@@ -4232,7 +4375,7 @@ const particleMaterial = new THREE.ShaderMaterial({
       vec3 modernSpreadOffset = bundledSpreadDirection * uSpread * arrive *
         (0.1 + spreadBand * mix(0.22, 0.42, flowCharacter));
       p += mix(legacySpreadOffset, modernSpreadOffset, modernFlow);
-      float modernShapeActivity = max(dissolveAmount, smoothstep(0.0, 0.08, uSpread));
+      modernShapeActivity = max(dissolveAmount, smoothstep(0.0, 0.08, uSpread));
       float lumpAmplitude = uNoise * arrive * (0.5 + min(noiseSize, 6.0) * 0.12) *
         mix(1.0, modernShapeActivity * (0.16 + flowCharacter * 0.34), modernFlow);
       p += normalize(aNormal + field * 0.35) * lumpyNoise * lumpAmplitude;
@@ -4270,11 +4413,11 @@ const particleMaterial = new THREE.ShaderMaterial({
         1.0
       );
       float dissolveOrder = mix(legacyDissolveOrder, modernDissolveOrder, modernFlow);
-      float dissolveLocal = (dissolveAmount - dissolveOrder) / dissolveEdgeWidth;
-      float dissolve = dissolveAmount <= 0.0001
+      dissolveLocal = (dissolveAmount - dissolveOrder) / dissolveEdgeWidth;
+      dissolve = dissolveAmount <= 0.0001
         ? 0.0
         : smoothstep(0.0, 1.0, clamp(dissolveLocal, 0.0, 1.0));
-      float dissolveEdge = dissolveAmount <= 0.0001
+      dissolveEdge = dissolveAmount <= 0.0001
         ? 0.0
         : smoothstep(-0.42, 0.16, dissolveLocal) * (1.0 - smoothstep(0.78, 1.58, dissolveLocal));
       dissolveEdge *= mix(0.56 + filamentNoise * 0.44, 0.9 + warpedFront * 0.1, modernFlow);
@@ -4291,14 +4434,14 @@ const particleMaterial = new THREE.ShaderMaterial({
       float legacySheetMask = dissolveEdge * (0.34 + strandMask * 0.66) * (0.72 + filamentNoise * 0.28);
       float modernSheetMask = dissolveEdge * ribbonClass *
         (fluidStyle * (0.68 + aFilament * 0.24) + dustStyle * 0.24 + energyStyle * 0.46);
-      float sheetMask = mix(legacySheetMask, modernSheetMask, modernFlow);
+      sheetMask = mix(legacySheetMask, modernSheetMask, modernFlow);
       float legacySpraySeed = smoothstep(0.74, 1.0, aSeed * 0.72 + aFilament * 0.18 + filamentNoise * 0.2);
-      float spraySeed = mix(legacySpraySeed, fragmentClass, modernFlow);
+      spraySeed = mix(legacySpraySeed, fragmentClass, modernFlow);
       float legacyMistMask = clamp(uDissolveMist, 0.0, 1.0) *
         max(sheetMask * 0.62, dissolve * spraySeed * 0.24);
       float modernMistMask = clamp(uDissolveMist, 0.0, 1.0) * dissolveEdge *
         (mistClass * (0.34 + dustStyle * 0.54) + fragmentClass * (0.08 + energyStyle * 0.18));
-      float dissolveMistMask = mix(legacyMistMask, modernMistMask, modernFlow);
+      dissolveMistMask = mix(legacyMistMask, modernMistMask, modernFlow);
       float dissolvePulse = sin(uTime * (1.35 + uDissolveCurl * 0.24) + aSeed * 17.0 + position.y * 3.1) * 0.5 + 0.5;
       vec3 crossCurl = cross(dissolveDirection, normalize(aNormal + vec3(0.001, 0.002, 0.003)));
       if (length(crossCurl) < 0.001) {
@@ -4322,7 +4465,7 @@ const particleMaterial = new THREE.ShaderMaterial({
         crossCurl * (0.28 + uDissolveCurl * 0.08) +
         aNormal * dustStyle * 0.22
       );
-      vec3 sheetDir = normalize(mix(legacySheetDir, modernSheetDir, modernFlow));
+      sheetDir = normalize(mix(legacySheetDir, modernSheetDir, modernFlow));
       vec3 legacyPeelDir = normalize(
         dissolveDirection * 0.34 +
         aNormal * (0.46 + dissolveEdge * 0.32) +
@@ -4383,6 +4526,7 @@ const particleMaterial = new THREE.ShaderMaterial({
       float angle = uSwirl * mix(1.0, modernShapeActivity, modernFlow) *
         (0.22 * radius + 0.16 * sin(uTime * 0.65 + aSeed * 6.28318));
       p.xz = rotate2d(angle) * p.xz;
+      }
       p = mix(p, morphPosition, morphMode);
       float particleizeMotion = particleize >= 0.999
         ? 1.0
@@ -4440,6 +4584,7 @@ const particleMaterial = new THREE.ShaderMaterial({
       corePointSize *= mix(1.0, 0.92 + morphRibbon * (0.18 + uMorphFlow * 0.06), morphMode);
       corePointSize *= max(uTrailSize, 0.1);
       corePointSize = max(corePointSize, 1.05 * uPixelRatio);
+      corePointSize *= mix(1.0, 0.68 + dustStyle * 0.12, vFlowDetached);
       float densityFootprintSize = corePointSize;
       float glowSourceSize = densityFootprintSize * 1.06 + min(uGlowRadius, 1400.0) * uPixelRatio * 0.008;
       gl_PointSize = mix(
@@ -4488,6 +4633,9 @@ const particleMaterial = new THREE.ShaderMaterial({
       vAlpha *= mix(1.0, 0.58 + growHead * 0.3 + sheetMask * 0.18, strandMask);
       vAlpha *= mix(1.0, 0.82, dissolveMistMask * (1.0 - dissolveEdge));
       vAlpha *= mix(1.0, 0.82 + morphRibbon * (0.24 + uMorphFlow * 0.05), morphMode);
+      if (modernFlow > 0.5 && morphMode < 0.5) {
+        vAlpha = growthAlpha * vFlowFade * mix(1.0, 0.68, vFlowDetached);
+      }
       vAlpha *= particleizeAlpha * (0.55 + particleizeReveal * 0.45 + particleizeHead * 0.22);
       vAlpha *= 1.0 - smoothstep(0.992, 1.0, dissolveAmount);
       vAlpha *= densityAlpha;
@@ -4512,6 +4660,8 @@ const particleMaterial = new THREE.ShaderMaterial({
     varying float vGlowSeed;
     varying float vSpriteAngle;
     varying float vSpriteStretch;
+    varying float vFlowDetached;
+    varying float vFlowFade;
 
     float coverageNoise(vec2 p) {
       return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -4530,6 +4680,13 @@ const particleMaterial = new THREE.ShaderMaterial({
         alignedUv.y
       );
       float d = length(capsuleDelta) / max(capsuleRadius, 0.0001) * 0.5;
+      #ifdef DISSOLVE_WAKE_PASS
+        if (vFlowDetached < 0.001 || vAlpha < 0.004 || d > 0.5) discard;
+        float wakeCore = exp(-d * d * 15.0) * (1.0 - smoothstep(0.35, 0.5, d));
+        float wakeAlpha = wakeCore * vAlpha * vFlowDetached * 0.62;
+        gl_FragColor = vec4(vColor, wakeAlpha);
+        return;
+      #endif
       if (uGlowPass < 0.5) {
         float feather = clamp(uEdgeFeather, 0.0, 1.0);
         float edgeWidth = mix(0.012, 0.16, feather);
@@ -4537,7 +4694,7 @@ const particleMaterial = new THREE.ShaderMaterial({
         float coreAlpha = 1.0 - smoothstep(innerEdge, 0.5, d);
         coreAlpha = pow(coreAlpha, mix(1.0, 0.78, feather));
         float lifecycleCoverage = smoothstep(0.035, 0.72, clamp(vAlpha, 0.0, 1.0));
-        float coverage = clamp(coreAlpha * lifecycleCoverage, 0.0, 1.0);
+        float coverage = clamp(coreAlpha * lifecycleCoverage * (1.0 - vFlowDetached), 0.0, 1.0);
         if (coverage < 0.012) {
           discard;
         }
@@ -4589,6 +4746,26 @@ glowMaterial.blending = THREE.AdditiveBlending;
 glowMaterial.depthWrite = false;
 glowMaterial.depthTest = false;
 glowMaterial.transparent = true;
+
+// Keep the intact surface depth-writing, but composite the released wake in a
+// separate depth-tested, non-depth-writing pass. Fading sprites must not punch
+// opaque holes into one another. Sharing uniforms keeps graph/export overrides
+// and inactive-model phases identical in both passes.
+function attachDissolveWake(points) {
+  const material = points.material.clone();
+  material.uniforms = points.material.uniforms;
+  material.defines = { ...material.defines, DISSOLVE_WAKE_PASS: 1 };
+  material.depthWrite = false;
+  material.depthTest = true;
+  material.blending = THREE.AdditiveBlending;
+  const wake = new THREE.Points(points.geometry, material);
+  wake.name = 'Dissolve wake';
+  wake.frustumCulled = false;
+  wake.renderOrder = 1.5;
+  wake.userData.sharedDissolveGeometry = true;
+  points.add(wake);
+  return wake;
+}
 
 const particleTrailScene = new THREE.Scene();
 const particleTrailGeometry = new THREE.BufferGeometry();
@@ -5334,8 +5511,8 @@ function setPanelCollapsed(collapsed, persist = true) {
   document.body.classList.toggle('panel-collapsed', collapsed);
   if (panelToggle) {
     panelToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    panelToggle.setAttribute('title', collapsed ? '显示左侧面板' : '隐藏左侧面板');
-    panelToggle.setAttribute('aria-label', collapsed ? '显示左侧面板' : '隐藏左侧面板');
+    panelToggle.setAttribute('title', collapsed ? '显示属性面板' : '隐藏属性面板');
+    panelToggle.setAttribute('aria-label', collapsed ? '显示属性面板' : '隐藏属性面板');
   }
 
   if (persist) {
@@ -5758,6 +5935,7 @@ async function buildParticles(source, label, options = {}) {
     if (particles) {
       const previousGeometry = particles.geometry;
       particles.geometry = particleGeometry;
+      particles.children.filter((child) => child.userData.sharedDissolveGeometry).forEach((child) => { child.geometry = particleGeometry; });
       if (glowParticles) {
         glowParticles.geometry = particleGeometry;
         glowParticles.visible = false;
@@ -5774,6 +5952,7 @@ async function buildParticles(source, label, options = {}) {
       particles = new THREE.Points(particleGeometry, particleMaterial);
       particles.renderOrder = 1;
       particles.frustumCulled = false;
+      attachDissolveWake(particles);
       modelEffectRoot.add(particles);
     }
 
@@ -6080,7 +6259,7 @@ function disposeSceneModelSnapshot(record) {
   }
 
   record.snapshotRoot.traverse((node) => {
-    if ((node.isPoints || node.userData.disposeGeometry) && node.geometry?.dispose) {
+    if ((node.isPoints || node.userData.disposeGeometry) && !node.userData.sharedDissolveGeometry && node.geometry?.dispose) {
       node.geometry.dispose();
     }
     if (node.material) {
@@ -6167,6 +6346,7 @@ function buildSceneModelSnapshotFromActive(record) {
     const geometry = particles.geometry.clone();
     const material = createSceneModelParticleMaterial(options, geometry, record.effectPhase);
     const points = new THREE.Points(geometry, material);
+    attachDissolveWake(points);
     points.name = `${record.name || 'Model'} Particle Snapshot`;
     points.frustumCulled = false;
     points.renderOrder = 1;
@@ -6230,7 +6410,8 @@ function cloneSceneModelDisplayMaterial(material, options = {}, opacity = 1) {
     roughnessMap: null,
     metalnessMap: null,
     emissiveMap: null,
-    side: particleizeMode ? THREE.FrontSide : THREE.DoubleSide,
+    // Thin/open imported surfaces remain visible from either camera side.
+    side: THREE.DoubleSide,
     vertexColors: Boolean(source.vertexColors),
     transparent: opacity < 0.999,
     opacity: THREE.MathUtils.clamp(opacity, 0, 1),
@@ -9671,7 +9852,7 @@ function cloneDisplayMaterial(material) {
     metalnessMap: null,
     alphaMap: null,
     emissiveMap: null,
-    side: THREE.FrontSide,
+    side: THREE.DoubleSide,
     vertexColors: Boolean(source.vertexColors),
     transparent: false,
     opacity: 1,
@@ -10098,7 +10279,7 @@ function updateVisibleModelMaterials() {
       material.blending = modelVisibility < 0.999 ? THREE.NormalBlending : THREE.NoBlending;
       material.depthTest = true;
       material.depthWrite = modelVisibility >= 0.999;
-      material.side = particleizeMode ? THREE.FrontSide : THREE.DoubleSide;
+      material.side = THREE.DoubleSide;
       material.forceSinglePass = false;
       material.alphaMap = null;
       material.alphaTest = 0;
@@ -13808,6 +13989,18 @@ function syncUi() {
     controlsUi.flowMotionStatus.classList.toggle('is-moving', moving);
     controlsUi.flowMotionStatus.classList.toggle('is-still', !moving);
   }
+  const motionButton = document.querySelector('#toggleFlowMotion');
+  if (motionButton) {
+    const moving = Number(state.speed) > 0.0001;
+    motionButton.textContent = moving ? '暂停流动' : '播放流动';
+    motionButton.setAttribute('aria-pressed', String(moving));
+  }
+  const previewHint = document.querySelector('#flowPreviewHint');
+  if (previewHint) {
+    previewHint.textContent = state.particleizeProgress < 0.95
+      ? '模型尚未完全粒子化。点「一键预览」即可看到消散，无需切换面板。'
+      : '拖动消散进度：0 完整 → 1 消失。播放流动只改变风场，不推进进度。';
+  }
   if (controlsUi.flowDirectionPreset) {
     controlsUi.flowDirectionPreset.value = normalizeFlowDirectionPreset(state.flowDirectionPreset);
   }
@@ -15106,7 +15299,7 @@ function hasKeyframedOptions() {
 }
 
 async function applyOptionsSnapshot(options = {}, updateUi = false) {
-  options = normalizeFlowEffectOptions(options);
+  options = normalizeFlowEffectPatch(state, options);
   if (options.glow !== undefined && options.glowExposure === undefined) {
     options.glowExposure = Number(options.glow);
   }
@@ -15377,6 +15570,7 @@ function applyKeyframedOptionsAtTime(time, updateUi = false) {
   const previousAnimPlaying = state.modelAnimPlaying;
   const previousParticleize = state.particleizeProgress;
   const previousDissolve = state.dissolve;
+  const previousModelVisibility = state.modelVisibility;
   const previousModelWhite = state.modelWhite;
   const previousModelRoughness = state.modelRoughness;
   const previousEffectMode = state.effectMode;
@@ -15429,6 +15623,7 @@ function applyKeyframedOptionsAtTime(time, updateUi = false) {
     applyModelAnimationPose(getModelAnimationSeconds(0, false), { force: true });
   }
   const visibleModelStateChanged =
+    previousModelVisibility !== state.modelVisibility ||
     previousParticleize !== state.particleizeProgress ||
     previousDissolve !== state.dissolve ||
     previousModelWhite !== state.modelWhite ||
@@ -17099,7 +17294,7 @@ async function exportMovFromUi() {
   }
 
   controlsUi.exportMov.disabled = true;
-  controlsUi.exportStatus.value = 'Exporting...';
+  controlsUi.exportStatus.value = '正在准备素材和渲染器…';
 
   try {
     const format = normalizeExportFormat(controlsUi.exportFormat?.value);
@@ -17111,8 +17306,10 @@ async function exportMovFromUi() {
       width: Number(controlsUi.exportWidth.value),
       height: Number(controlsUi.exportHeight.value),
       pixelRatio: 1,
-      startTime: cameraAnimation.time,
-      cameraStartTime: cameraAnimation.time,
+      // UI video export is the whole timeline. Exporting while parked on the
+      // final keyframe must not produce an entire video frozen at that frame.
+      startTime: 0,
+      cameraStartTime: 0,
       effectStartTime: clock.elapsedTime,
       cameraCurve: {
         curve: cameraAnimation.curve,
@@ -17123,6 +17320,7 @@ async function exportMovFromUi() {
       cameraKeyframes: getSortedCameraKeyframes(),
       parameterKeyframes: serializeParameterKeyframes(),
       cameraSnapshot: captureCameraSnapshot(),
+      operatorGraph: captureOperatorGraphDocument(),
       lights: serializeSceneLights(),
       world: serializeWorldEnvironment(),
       imageSplat: serializeImageSplatObject(),
@@ -17145,7 +17343,7 @@ async function exportMovFromUi() {
     }
   } catch (error) {
     console.error(error);
-    controlsUi.exportStatus.value = 'Export failed';
+    controlsUi.exportStatus.value = `导出失败：${error.message || '请检查输出设置和素材'}`;
   } finally {
     controlsUi.exportMov.disabled = false;
   }
@@ -19670,32 +19868,34 @@ function stabilizeSceneModelTransformsForRender() {
   scene.updateMatrixWorld(true);
 }
 
-function renderStudioFrame(timeSeconds = 0, dissolve, cameraTimeSeconds = timeSeconds) {
+function renderStudioFrame(timeSeconds = 0, dissolve, cameraTimeSeconds = timeSeconds, frameOptions = {}) {
   const cameraFrameTime = THREE.MathUtils.clamp(Number(cameraTimeSeconds) || 0, 0, cameraAnimation.duration);
   const previousFlowPhase = uniforms.uTime.value;
   const previousDeterministicFlowRenderTime = deterministicFlowRenderTime;
   stabilizeSceneModelTransformsForRender();
-  if (cameraAnimation.keyframes.length || parameterKeyframes.length || videoPlaneKeyframes.length) {
+  if (frameOptions.evaluateTimeline !== false && (cameraAnimation.keyframes.length || parameterKeyframes.length || videoPlaneKeyframes.length)) {
     applyKeyframedOptionsAtTime(cameraFrameTime, false);
     applyKeyframedLightsAtTime(cameraFrameTime, false);
     applyVideoPlaneKeyframesAtTime(cameraFrameTime, false);
   } else if (Number.isFinite(Number(dissolve))) {
     updateDissolve(dissolve, false);
   }
-  deterministicFlowRenderTime = Math.max(0, Number(timeSeconds) || 0);
-  uniforms.uTime.value = getDeterministicActiveFlowPhase(Math.max(0, Number(timeSeconds) || 0));
+  deterministicFlowRenderTime = frameOptions.useCurrentFlowPhase ? null : Math.max(0, Number(timeSeconds) || 0);
+  uniforms.uTime.value = frameOptions.useCurrentFlowPhase
+    ? previousFlowPhase
+    : getDeterministicActiveFlowPhase(Math.max(0, Number(timeSeconds) || 0));
   emissionUniforms.uTime.value = timeSeconds;
   imageSplatUniforms.uTime.value = timeSeconds;
   realSplatPointUniforms.uTime.value = timeSeconds;
-  applyModelAnimationPose(getModelAnimationSeconds(timeSeconds, true));
+  if (frameOptions.evaluateTimeline !== false) applyModelAnimationPose(getModelAnimationSeconds(timeSeconds, true));
 
-  if (particles && state.autoRotate && (state.effectMode === 'particles' || state.effectMode === 'morph')) {
+  if (frameOptions.evaluateTimeline !== false && particles && state.autoRotate && (state.effectMode === 'particles' || state.effectMode === 'morph')) {
     const rotationY = timeSeconds * 0.16;
     const rotationX = Math.sin(uniforms.uTime.value * 0.16) * 0.055;
     setParticleModeRotation(rotationX, rotationY, 0);
   }
 
-  if (state.autoRotate && state.effectMode === 'emission') {
+  if (frameOptions.evaluateTimeline !== false && state.autoRotate && state.effectMode === 'emission') {
     const rotationY = timeSeconds * 0.16;
     const rotationX = Math.sin(emissionUniforms.uTime.value * 0.16) * 0.035;
     setEmissionModeRotation(rotationX, rotationY, 0);
@@ -19910,7 +20110,83 @@ function getPerformanceStats() {
   };
 }
 
+async function runStudioAutomation(method, params = {}) {
+  const status = () => ({
+    ready: initialModelReady && Boolean(particles),
+    mode: operatorGraphDocument?.metadata?.mode || 'creator',
+    selectedModelId: selectedSceneModelId,
+    models: sceneModelObjects.map((record) => ({ id: record.id, name: record.name, hidden: record.hidden, transform: record.transform, selected: record.id === selectedSceneModelId })),
+    options: captureKeyframeOptions(),
+    camera: captureCameraSnapshot(),
+    keyframes: { camera: cameraAnimation.keyframes.length, parameters: parameterKeyframes.length },
+    canUndo: undoHistory.past.length > 0
+  });
+  if (method === 'status') return status();
+  if (!initialModelReady) throw new Error('Renderer is still loading. Poll status until ready=true.');
+  if (method === 'get_graph') return captureOperatorGraphDocument();
+  if (method === 'select_model') {
+    if (!sceneModelObjects.some((record) => record.id === params.id)) throw new Error('Model ID was not found. Read status for current IDs.');
+    await activateSceneModel(params.id);
+  } else if (method === 'undo') {
+    if (!undoHistory.past.length) throw new Error('Undo history is empty.');
+    await undoLastAction();
+  } else if (method === 'set_options' || method === 'apply_style') {
+    if (operatorGraphDocument?.metadata?.mode === 'graph') throw new Error('Parameter automation edits Creator mode. Switch to Creator before applying parameters; the graph is left unchanged.');
+    recordUndoStep(method === 'apply_style' ? 'AI：应用消散风格' : 'AI：调整参数');
+    let next;
+    if (method === 'apply_style') {
+      next = applyFlowStylePreset(captureKeyframeOptions(), params.style);
+      if (params.preview) next = createFlowPreviewOptions(next);
+      next.effectMode = 'particles';
+    } else {
+      next = { ...captureKeyframeOptions(), ...params.options };
+      if (['dissolveDirectionX', 'dissolveDirectionY', 'dissolveDirectionZ'].some((key) => Object.hasOwn(params.options, key)) && !Object.hasOwn(params.options, 'flowDirectionPreset')) next.flowDirectionPreset = 'custom';
+      if (params.options.flowDirectionPreset && params.options.flowDirectionPreset !== 'custom') {
+        [next.dissolveDirectionX, next.dissolveDirectionY, next.dissolveDirectionZ] = resolveFlowDirectionVector(params.options.flowDirectionPreset);
+      }
+    }
+    // Rebuilding density must not unexpectedly frame the camera somewhere else.
+    const cameraSnapshot = captureCameraSnapshot();
+    await applyOptionsSnapshot(next, true);
+    applyCameraSnapshot(cameraSnapshot);
+  } else if (method === 'set_camera') {
+    recordUndoStep('AI：调整镜头');
+    applyCameraSnapshot(params);
+    syncUi();
+    setCameraPreviewDirty();
+  } else if (method === 'render_frame') {
+    const resolution = getExportResolution();
+    const previousDissolve = state.dissolve;
+    const width = params.width ?? 960, height = params.height ?? 540;
+    try {
+      setExportResolution(width, height);
+      return { width, height, dataUrl: renderStudioFrame(params.time ?? 0, params.dissolve, cameraAnimation.time, {
+        evaluateTimeline: false,
+        useCurrentFlowPhase: params.time === undefined
+      }) };
+    } finally {
+      updateDissolve(previousDissolve, false);
+      setExportResolution(resolution.width, resolution.height);
+      syncUi();
+    }
+  } else if (method === 'import_model') {
+    // URL is created by the main-process file broker, not supplied by a client.
+    const response = await fetch(params.url);
+    if (!response.ok) throw new Error(`Model read failed: ${response.status}`);
+    const file = new File([await response.blob()], params.name);
+    const source = await parseModel(file, params.extension);
+    const payload = await createModelPayload(file, params.extension);
+    recordUndoStep('AI：导入模型');
+    const record = createImportedSceneModelRecord(source, file.name, payload, { importMode: 'append' });
+    await activateImportedSceneModel(record, source, file.name, payload, { resetView: true });
+  } else {
+    throw new Error(`Unsupported renderer operation: ${method}`);
+  }
+  return status();
+}
+
 window.particleStudio = {
+  automation: runStudioAutomation,
   isReady: isStudioReady,
   renderFrame: renderStudioFrame,
   renderFrameAsync: renderStudioFrameAsync,
@@ -20691,6 +20967,9 @@ controlsUi.cameraType?.addEventListener('change', () => {
 controlsUi.exportFormat?.addEventListener('change', () => {
   if (controlsUi.exportFormat.value === 'mp4-360') {
     setCameraType('panorama');
+  } else if (state.cameraType === 'panorama') {
+    // Choosing an ordinary format must leave 360 mode, not silently select it again.
+    setCameraType('perspective', { preserveResolution: true });
   }
   syncExportFormatUi();
 });
@@ -21005,6 +21284,7 @@ document.addEventListener('focusin', (event) => {
 }, true);
 
 window.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented) return;
   const key = event.key.toLowerCase();
 
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -21020,6 +21300,10 @@ window.addEventListener('keydown', (event) => {
     void openProjectFromUi();
     return;
   }
+
+  // Graph owns its editing shortcuts. Keep project save/open global, but do not
+  // undo Creator state or start invisible 3D transforms while editing nodes.
+  if (document.body.classList.contains('operator-graph-mode')) return;
 
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
     event.preventDefault();
@@ -21091,7 +21375,15 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
+window.electronAPI?.onExportProgress?.((progress) => {
+  if (!controlsUi.exportMov.disabled) return;
+  if (progress.phase === 'preparing') controlsUi.exportStatus.value = '正在准备素材和渲染器…';
+  else if (progress.phase === 'rendering') controlsUi.exportStatus.value = `正在渲染 ${progress.completed} / ${progress.total} 帧…`;
+  else if (progress.phase === 'encoding') controlsUi.exportStatus.value = '所有帧已完成，正在编码视频…';
+});
+
 controlsUi.exportMov.addEventListener('click', () => {
+  if (controlsUi.exportMov.disabled) return;
   exportMovFromUi();
 });
 
@@ -21255,6 +21547,39 @@ function applyFlowStyleToState(style, options = {}) {
   setCameraPreviewDirty();
   setStatus(options.reset ? '已恢复当前风格默认值' : `已切换粒子流风格`);
 }
+
+// Quick actions are a single undo transaction and affect the selected model only.
+const rememberedFlowSpeeds = new Map();
+function applyFlowQuickAction(label, values) {
+  recordUndoStep(label);
+  Object.entries(values).forEach(([field, value]) => {
+    if (NUMERIC_KEYFRAME_FIELDS.includes(field)) {
+      state[field] = normalizeNumericStateValue(field, Number(value));
+    }
+  });
+  syncUi();
+  syncUniforms();
+  syncSelectedSceneModelRecord();
+  setCameraPreviewDirty();
+  setStatus(label);
+}
+
+document.querySelector('#previewFlow')?.addEventListener('click', () => {
+  applyFlowQuickAction('已预览当前模型的消散；拖动进度查看完整过程', createFlowPreviewOptions(state));
+});
+
+document.querySelector('#toggleFlowMotion')?.addEventListener('click', () => {
+  const key = selectedSceneModelId || 'default';
+  const moving = Number(state.speed) > 0.0001;
+  if (moving) rememberedFlowSpeeds.set(key, state.speed);
+  applyFlowQuickAction(moving ? '已暂停流动' : '已播放流动', {
+    speed: moving ? 0 : rememberedFlowSpeeds.get(key) || 0.55
+  });
+});
+
+document.querySelector('#restoreFlowShape')?.addEventListener('click', () => {
+  applyFlowQuickAction('已恢复完整粒子形态', { dissolve: 0, spread: 0, growth: 1, speed: 0 });
+});
 
 controlsUi.flowStyle?.addEventListener('change', () => {
   applyFlowStyleToState(controlsUi.flowStyle.value);

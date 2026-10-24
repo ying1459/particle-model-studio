@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ffmpegPath from 'ffmpeg-static';
@@ -8,6 +8,7 @@ import { _electron as electron } from 'playwright';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const packaged = process.argv.includes('--packaged');
+const captureScreenshots = !process.argv.includes('--no-screenshots');
 const executablePath = packaged
   ? path.join(rootDir, 'release', 'win-unpacked', 'Particle Model Studio.exe')
   : path.join(rootDir, 'node_modules', 'electron', 'dist', 'electron.exe');
@@ -45,12 +46,14 @@ try {
   await writeFile(streamedAssetSmokePath, Buffer.alloc(8 * 1024 * 1024, 0x5a));
   await writeFile(videoAssetSmokePath, Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex'));
   await createAlphaMovSmoke(movAssetSmokePath);
+  const profile = await mkdtemp(path.join(rootDir, 'verification', 'smoke-profile-'));
   electronApp = await electron.launch({
     executablePath,
-    args: packaged ? [] : ['.'],
+    args: [...(packaged ? [] : ['.']), `--user-data-dir=${profile}`],
     cwd: rootDir,
     env: {
       ...launchEnv,
+      PARTICLE_STUDIO_AUTOMATION: '0',
       ELECTRON_ENABLE_LOGGING: '1'
     },
     timeout: 60000
@@ -160,6 +163,9 @@ try {
     const graphNodeCount = graphWorkspace?.querySelectorAll('.operator-node').length || 0;
     const graphStatus = graphWorkspace?.querySelector('#operatorGraphStatus')?.textContent || '';
     const graphViewport = graphWorkspace?.querySelector('.operator-graph-viewport');
+    // Keep the legacy 48/32 pixel drag assertion at 1:1; scaled dragging has
+    // dedicated coverage in operator-graph-workspace-test.js.
+    graphWorkspace?.querySelector('#operatorGraphZoom')?.click();
     const modelNodeBeforeDrag = window.particleStudio.getOperatorGraph().nodes.find((node) => node.id === 'model-input');
     const modelNodeCard = graphWorkspace?.querySelector('.operator-node[data-node-id="model-input"]');
     if (modelNodeCard) {
@@ -188,9 +194,9 @@ try {
       }));
     }
     const modelNodeAfterDrag = window.particleStudio.getOperatorGraph().nodes.find((node) => node.id === 'model-input');
-    if (graphViewport) graphViewport.scrollLeft = 360;
     const panNodeCard = graphWorkspace?.querySelector('.operator-node[data-node-id="particle-render"]');
-    const panBefore = graphViewport?.scrollLeft || 0;
+    const graphCanvas = graphWorkspace?.querySelector('.operator-graph-canvas');
+    const panBefore = graphCanvas ? new DOMMatrix(getComputedStyle(graphCanvas).transform).e : 0;
     if (panNodeCard) {
       const rect = panNodeCard.getBoundingClientRect();
       panNodeCard.dispatchEvent(new PointerEvent('pointerdown', {
@@ -220,7 +226,7 @@ try {
       nodeDeltaX: Number(modelNodeAfterDrag?.position?.x || 0) - Number(modelNodeBeforeDrag?.position?.x || 0),
       nodeDeltaY: Number(modelNodeAfterDrag?.position?.y || 0) - Number(modelNodeBeforeDrag?.position?.y || 0),
       nodeSelected: graphWorkspace?.querySelector('.operator-node[data-node-id="model-input"]')?.classList.contains('selected'),
-      panDeltaX: (graphViewport?.scrollLeft || 0) - panBefore,
+      panDeltaX: panBefore - (graphCanvas ? new DOMMatrix(getComputedStyle(graphCanvas).transform).e : 0),
       panningEnded: !graphViewport?.classList.contains('panning')
     };
 
@@ -610,12 +616,12 @@ try {
   if (previewRestored.bodyClass || previewRestored.api !== true || previewRestored.restoreDisplay !== 'none') {
     throw new Error(`Camera preview restore failed: ${JSON.stringify(previewRestored)}`);
   }
-  await page.screenshot({ path: uiScreenshotPath, type: 'png' });
+  if (captureScreenshots) await page.screenshot({ path: uiScreenshotPath, type: 'png' });
   await page.evaluate(() => {
     const properties = document.querySelector('.workspace-properties-pane') || document.querySelector('.panel');
     properties.scrollTop = properties.scrollHeight;
   });
-  await page.screenshot({ path: uiCameraScreenshotPath, type: 'png' });
+  if (captureScreenshots) await page.screenshot({ path: uiCameraScreenshotPath, type: 'png' });
   await page.evaluate(() => {
     const properties = document.querySelector('.workspace-properties-pane') || document.querySelector('.panel');
     properties.scrollTop = 0;
@@ -623,7 +629,7 @@ try {
   await page.click('[data-workspace-mode="graph"]');
   await page.click('[data-node-type="simulation.force-field"]');
   await page.click('#operatorGraphPreviewExecution');
-  await page.screenshot({ path: uiGraphScreenshotPath, type: 'png' });
+  if (captureScreenshots) await page.screenshot({ path: uiGraphScreenshotPath, type: 'png' });
   await page.click('[data-workspace-mode="layout"]');
   const result = await page.evaluate(async () => {
     const hasElectronBridge = Boolean(window.electronAPI?.exportMov);
@@ -1519,9 +1525,10 @@ try {
     executablePath,
     appVersion,
     uiLayout,
-    uiScreenshotPath,
-    uiCameraScreenshotPath,
-    uiGraphScreenshotPath,
+    screenshotsCaptured: captureScreenshots,
+    uiScreenshotPath: captureScreenshots ? uiScreenshotPath : null,
+    uiCameraScreenshotPath: captureScreenshots ? uiCameraScreenshotPath : null,
+    uiGraphScreenshotPath: captureScreenshots ? uiGraphScreenshotPath : null,
     result,
     errors
   }, null, 2));

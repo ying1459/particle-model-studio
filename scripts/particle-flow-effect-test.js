@@ -5,11 +5,25 @@ import {
   FLOW_STYLE_PRESETS,
   advanceFlowPhase,
   applyFlowStylePreset,
+  createFlowPreviewOptions,
   getFlowStyleId,
   integrateLinearSpeed,
   normalizeFlowEffectOptions,
+  normalizeFlowEffectPatch,
   resolveFlowDirectionVector
 } from '../src/core/particle-flow-effect.js';
+
+test('explicit preview is visible and preserves model-specific identity, color and density', () => {
+  const input = { flowStyle: 'weathered-dust', particleizeProgress: 0, dissolve: 0, speed: 0, particleCount: 70000, colorA: '#123456', flowDirectionPreset: 'left' };
+  const result = createFlowPreviewOptions(input);
+  assert.equal(result.particleizeProgress, 1);
+  assert.equal(result.dissolve, 0.45);
+  assert.ok(result.speed > 0);
+  assert.equal(result.particleCount, 70000);
+  assert.equal(result.colorA, '#123456');
+  assert.equal(result.flowDirectionPreset, 'left');
+  assert.equal(input.dissolve, 0);
+});
 
 test('Creator migration adds the fluid ribbon style without replacing authored shaping', () => {
   const migrated = normalizeFlowEffectOptions({
@@ -70,4 +84,14 @@ test('direction presets are normalized and custom direction remains authoritativ
   const custom = resolveFlowDirectionVector('custom', [0, 3, 4]);
   assert.ok(Math.abs(custom[1] - 0.6) < 1e-8);
   assert.ok(Math.abs(custom[2] - 0.8) < 1e-8);
+});
+
+test('partial updates do not silently revert the selected style or direction', () => {
+  const current = { flowStyle: 'weathered-dust', flowCharacter: 0.7, flowDirectionPreset: 'left', dissolve: 0.2 };
+  const patch = normalizeFlowEffectPatch(current, { speed: 0 });
+  assert.equal(patch.flowStyle, 'weathered-dust');
+  assert.equal(patch.flowCharacter, 0.7);
+  assert.equal(patch.flowDirectionPreset, 'left');
+  assert.equal(patch.dissolve, undefined);
+  assert.equal(normalizeFlowEffectPatch(current, { dissolveDirectionY: 1 }).flowDirectionPreset, 'custom');
 });

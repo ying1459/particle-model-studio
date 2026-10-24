@@ -137,6 +137,24 @@ export function applyFlowStylePreset(options = {}, style = options.flowStyle) {
   };
 }
 
+// An explicit starting look, separate from switching styles (which must not
+// overwrite a user's progress, timing, density, colors or camera).
+export function createFlowPreviewOptions(options = {}) {
+  return {
+    ...applyFlowStylePreset(options),
+    particleizeProgress: 1,
+    growth: 1,
+    spread: 0,
+    dissolve: 0.45,
+    speed: 0.55,
+    pointSize: 0.85,
+    edgeFeather: 0.75,
+    sizeRandom: 0.22,
+    glowRadius: 45,
+    glowExposure: 0.45
+  };
+}
+
 export function normalizeFlowEffectOptions(options = {}, settings = {}) {
   const creator = settings.creator !== false;
   const hasDirection = ['dissolveDirectionX', 'dissolveDirectionY', 'dissolveDirectionZ']
@@ -155,6 +173,19 @@ export function normalizeFlowEffectOptions(options = {}, settings = {}) {
       hasDirection ? 'custom' : DEFAULT_FLOW_DIRECTION_PRESET
     )
   };
+}
+
+export function normalizeFlowEffectPatch(current = {}, patch = {}) {
+  const result = normalizeFlowEffectOptions({
+    flowStyle: current.flowStyle,
+    flowCharacter: current.flowCharacter,
+    flowDirectionPreset: current.flowDirectionPreset,
+    ...patch
+  });
+  if (patch.flowDirectionPreset === undefined && ['dissolveDirectionX', 'dissolveDirectionY', 'dissolveDirectionZ'].some((key) => Object.hasOwn(patch, key))) {
+    result.flowDirectionPreset = 'custom';
+  }
+  return result;
 }
 
 export function getFlowShapingFields() {

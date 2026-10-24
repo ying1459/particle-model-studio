@@ -9,6 +9,8 @@ import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ffmpegStaticPath from 'ffmpeg-static';
 import { injectSphericalMetadata } from './spatial-metadata.js';
+import { startAutomationServer } from '../automation/server.js';
+import { absoluteArtifactPath, writeAutomationArtifact } from '../automation/files.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -23,6 +25,8 @@ const projectPaths = new Map();
 const LARGE_PROJECT_STREAM_THRESHOLD_BYTES = 480 * 1024 * 1024;
 const PROJECT_DATA_URL_PATTERN = Buffer.from('"dataUrl":"data:', 'utf8');
 const MIN_SHARP_CHECKPOINT_BYTES = 1024 * 1024 * 1024;
+let mainWindow;
+let automationServer;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -43,6 +47,10 @@ app.whenReady().then(async () => {
   registerAppProtocol();
   registerIpc();
   createMainWindow();
+  if (process.env.PARTICLE_STUDIO_AUTOMATION !== '0') {
+    try { automationServer = await startAutomationServer(dispatchAutomation); }
+    catch (error) { console.error('Local automation startup failed:', error.message); }
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -58,6 +66,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  void automationServer?.close().catch(() => {});
   for (const dir of runtimeAssetDirs) {
     rm(dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -82,8 +91,58 @@ function createMainWindow() {
       backgroundThrottling: false
     }
   });
+  mainWindow = window;
+  // The editor supplies its own localized, state-aware menu bar.
+  window.setMenu(null);
 
   window.loadURL('particle://app/index.html');
+}
+
+async function dispatchAutomation(method, params) {
+  if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Main window is closed.');
+  const run = (name, args = {}) => mainWindow.webContents.executeJavaScript(
+    `window.particleStudio.automation(${JSON.stringify(name)}, ${JSON.stringify(args)})`
+  );
+  const ready = await mainWindow.webContents.executeJavaScript('Boolean(window.particleStudio?.automation)');
+  if (!ready) {
+    if (method === 'status') return { ready: false };
+    throw new Error('Renderer is starting. Poll status until ready=true.');
+  }
+  if (['save_project', 'open_project', 'import_model'].includes(method) && !(await run('status')).ready) {
+    throw new Error('Renderer is still loading. Poll status until ready=true.');
+  }
+  if (method === 'save_project') {
+    const destination = absoluteArtifactPath(params.path, ['.pms']);
+    const snapshot = await mainWindow.webContents.executeJavaScript('window.particleStudio.captureRecoveryProject()');
+    const { document, streamedAssets } = await prepareProjectDocumentForSave(snapshot);
+    return writeAutomationArtifact(destination, params.overwrite, (temporary) => writeProjectDocument(temporary, document, streamedAssets));
+  }
+  if (method === 'open_project') {
+    const source = absoluteArtifactPath(params.path, ['.pms']);
+    const { document } = await readProjectDocument(source);
+    validateProjectDocument(document);
+    materializeProjectAssetPaths(document);
+    await mainWindow.webContents.executeJavaScript(`window.particleStudio.applyProject(${JSON.stringify(document)})`);
+    projectPaths.set(mainWindow.webContents.id, source);
+    mainWindow.setTitle(`${path.basename(source)} - Particle Model Studio`);
+    return run('status');
+  }
+  if (method === 'import_model') {
+    const source = absoluteArtifactPath(params.path, ['.glb', '.obj', '.stl', '.fbx']);
+    const stats = statSync(source);
+    if (!stats.isFile() || stats.size > 256 * 1024 * 1024) throw new Error('Model must be a file no larger than 256 MiB.');
+    return run('import_model', { url: registerRuntimeAsset(source), name: path.basename(source), extension: path.extname(source).slice(1) });
+  }
+  const result = await run(method, params);
+  if (method === 'render_frame' && params.outputPath) {
+    const destination = absoluteArtifactPath(params.outputPath, ['.png']);
+    const bytes = Buffer.from(result.dataUrl.split(',')[1], 'base64');
+    const file = await writeAutomationArtifact(destination, params.overwrite, async (temporary) => {
+      await writeFile(temporary, bytes); return bytes.length;
+    });
+    return { ...file, width: result.width, height: result.height, mimeType: 'image/png' };
+  }
+  return result;
 }
 
 function registerAppProtocol() {
@@ -192,8 +251,10 @@ function createRangedFileResponse(request, filePath) {
 }
 
 function registerIpc() {
-  ipcMain.handle('export-mov', async (_event, payload) => {
-    return exportMov(payload || {});
+  ipcMain.handle('export-mov', async (event, payload) => {
+    return exportMov(payload || {}, (progress) => {
+      if (!event.sender.isDestroyed()) event.sender.send('export-progress', progress);
+    });
   });
 
   ipcMain.handle('save-project', async (event, payload) => {
@@ -966,7 +1027,7 @@ async function transcodeVideoToWebm(inputPath, outputPath) {
   );
 }
 
-async function exportMov(payload) {
+async function exportMov(payload, onProgress = () => {}) {
   const format = normalizeExportFormat(payload.format);
   const duration = clampNumber(payload.duration, 0.25, 120, 5);
   const fps = clampNumber(payload.fps, 1, 60, 30);
@@ -984,6 +1045,7 @@ async function exportMov(payload) {
   const cameraStartTime = clampNumber(payload.cameraStartTime, 0, 120, startTime);
   const effectStartTime = clampNumber(payload.effectStartTime, 0, 86400, startTime);
   const frameCount = Math.max(2, Math.round(duration * fps));
+  onProgress({ phase: 'preparing', completed: 0, total: frameCount });
   const outputDir = path.join(app.getPath('videos'), 'Particle Model Studio');
   const extension = format === 'mov' ? 'mov' : 'mp4';
   const outputName = `${sanitizeFilename(payload.name || `particle-camera-${timestampName()}`)}.${extension}`;
@@ -1266,6 +1328,11 @@ async function exportMov(payload) {
       );
     }
 
+    if (payload.operatorGraph?.metadata?.mode === 'graph') {
+      await hiddenWindow.webContents.executeJavaScript(
+        `window.particleStudio.setOperatorGraph(${JSON.stringify(payload.operatorGraph)})`
+      );
+    }
     await hiddenWindow.webContents.executeJavaScript(
       `window.particleStudio.prepareExportFrame(${JSON.stringify(effectStartTime)}, ${JSON.stringify(cameraStartTime)})`
     );
@@ -1279,8 +1346,10 @@ async function exportMov(payload) {
       );
       const png = String(dataUrl).replace(/^data:image\/png;base64,/, '');
       await writeFile(path.join(framesDir, `frame_${String(frame).padStart(5, '0')}.png`), png, 'base64');
+      onProgress({ phase: 'rendering', completed: frame + 1, total: frameCount });
     }
 
+    onProgress({ phase: 'encoding', completed: frameCount, total: frameCount });
     if (format === 'mov') {
       await encodeMov(framesDir, outputPath, fps);
     } else if (format === 'mp4-360') {

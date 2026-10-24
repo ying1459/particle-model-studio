@@ -304,9 +304,15 @@
 
         <details class="modifier-section particle-mode-only" open>
           <summary class="flow-section-summary">
-            <span>一键粒子流</span>
+            <span>消散工作台</span>
             <span id="flowMotionStatus" class="flow-motion-status is-still">已静止</span>
           </summary>
+          <div class="flow-quick-actions" role="group" aria-label="消散快速操作">
+            <button id="previewFlow" class="primary" type="button" title="为当前模型应用粒子化、细颗粒和适量辉光，可撤销">一键预览</button>
+            <button id="toggleFlowMotion" class="secondary" type="button" aria-pressed="false">播放流动</button>
+            <button id="restoreFlowShape" class="secondary" type="button">完整形态</button>
+          </div>
+          <p id="flowPreviewHint" class="hint" aria-live="polite">先点一键预览，再拖动消散进度；播放流动只改变风场，不推进消散进度。</p>
           <div class="flow-style-cards" role="group" aria-label="一键粒子流风格">
             <button class="flow-style-card is-active" type="button" data-flow-style="fluid-ribbon" aria-pressed="true">
               <strong>流体丝带</strong>
@@ -366,27 +372,12 @@
           </div>
           <button id="resetFlowStyle" class="secondary full-width" type="button">恢复当前风格默认值</button>
           <p id="flowStyleDescription" class="hint">连续束状流线，适合产品、角色和有机形体的丝滑消散。</p>
-          <p class="hint flow-selection-hint">选择模型只切换编辑对象，不会启动或重置动画。只有“流动速度”会推进形变时间，0 表示完全静止。</p>
+          <p class="hint flow-selection-hint">风格切换保留进度、颜色和速度。一键预览会重设当前模型的消散与颗粒外观，可用 Ctrl+Z 撤销；不改镜头和关键帧。</p>
         </details>
 
         <details class="modifier-section particle-mode-only">
-          <summary>高级塑形</summary>
+          <summary>生长塑形</summary>
           <div class="control-grid">
-            <label>
-              <span>噪波强度</span>
-              <input id="noise" type="range" min="0" max="3" step="0.01" value="0.24" />
-              <input id="noiseValue" class="value-input" type="number" min="0" step="0.01" value="0.24" />
-            </label>
-            <label>
-              <span>噪波大小</span>
-              <input id="noiseScale" type="range" min="0.15" max="8" step="0.01" value="2.2" />
-              <input id="noiseScaleValue" class="value-input" type="number" min="0.01" step="0.01" value="2.20" />
-            </label>
-            <label>
-              <span>涡旋</span>
-              <input id="swirl" type="range" min="-3" max="3" step="0.01" value="0.16" />
-              <input id="swirlValue" class="value-input" type="number" step="0.01" value="0.16" />
-            </label>
             <label>
               <span>生长进度</span>
               <input id="growth" type="range" min="0" max="1" step="0.01" value="1" />
@@ -411,6 +402,27 @@
               <span>花瓣流体</span>
               <input id="organicFlow" type="range" min="0" max="1" step="0.01" value="0.72" />
               <input id="organicFlowValue" class="value-input" type="number" min="0" max="1" step="0.01" value="0.72" />
+            </label>
+          </div>
+        </details>
+
+        <details class="modifier-section particle-mode-only" data-property-page="dissolve">
+          <summary>流场与拖丝</summary>
+          <div class="control-grid">
+            <label>
+              <span>噪波强度</span>
+              <input id="noise" type="range" min="0" max="3" step="0.01" value="0.24" />
+              <input id="noiseValue" class="value-input" type="number" min="0" step="0.01" value="0.24" />
+            </label>
+            <label>
+              <span>噪波大小</span>
+              <input id="noiseScale" type="range" min="0.15" max="8" step="0.01" value="2.2" />
+              <input id="noiseScaleValue" class="value-input" type="number" min="0.01" step="0.01" value="2.20" />
+            </label>
+            <label>
+              <span>涡旋</span>
+              <input id="swirl" type="range" min="-3" max="3" step="0.01" value="0.16" />
+              <input id="swirlValue" class="value-input" type="number" step="0.01" value="0.16" />
             </label>
             <label>
               <span>边缘撕裂</span>
