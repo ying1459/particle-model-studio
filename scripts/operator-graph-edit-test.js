@@ -8,9 +8,20 @@ import {
   connectOperatorPorts,
   disconnectOperatorEdge,
   duplicateOperatorNode,
+  moveOperatorNode,
   removeOperatorNode,
   updateOperatorNodeParams
 } from '../src/core/operator-graph-edit.js';
+
+test('node creation and movement preserve negative coordinates without an invisible wall', () => {
+  const source = createCreatorOperatorGraph();
+  const added = addOperatorNode(source, 'post.glow', { position: { x: -340, y: -720 } });
+  assert.deepEqual(added.graph.nodes.find(n => n.id === added.nodeId).position, { x: -340, y: -720 });
+  const moved = moveOperatorNode(added.graph, added.nodeId, { x: -6400, y: 25000 });
+  assert.deepEqual(moved.nodes.find(n => n.id === added.nodeId).position, { x: -6400, y: 25000 });
+  const invalid = moveOperatorNode(moved, added.nodeId, { x: Infinity, y: NaN });
+  assert.deepEqual(invalid.nodes.find(n => n.id === added.nodeId).position, { x: 0, y: 0 });
+});
 
 test('nodes can be added, duplicated, parameterized, and removed immutably', () => {
   const source = createCreatorOperatorGraph();
@@ -72,6 +83,8 @@ test('new lifecycle and spatial simulation nodes receive editable definition def
   });
   assert.deepEqual(trailNode.params, {
     enabled: true,
+    style: 'points',
+    strands: 24000,
     samples: 4,
     interval: 0.04,
     opacity: 0.38,

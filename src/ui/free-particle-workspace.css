@@ -1,0 +1,104 @@
+.pf-launch.workspace-pane-action {
+  margin-left:auto;
+  color:#a9f4ec;
+  background:#184348;
+  border-color:#337477;
+  white-space:nowrap;
+}
+.pf-launch.workspace-pane-action:hover { color:white; background:#276168; }
+.pf-source[hidden],.pf-editor[hidden],.pf-field[hidden],.pf-dialog [hidden],.pf-tools button[hidden],
+body[data-workspace-view="output"] .pf-source,body[data-workspace-view="animation"] .pf-source,
+body[data-workspace-view="output"] .pf-launch,body[data-workspace-view="animation"] .pf-launch,
+body.free-particle-scene.workspace-layout #sceneModelsPanel,
+body.free-particle-scene #modelAnimationPanel,
+body.free-particle-scene label:has(#sampleCleanup),
+body.free-particle-scene label:has(#particleizeProgress),
+body.free-particle-scene label:has(#useTexture),
+body.free-particle-scene [data-property-tab="emission"],
+body.free-particle-scene [data-property-tab="morph"],
+body.free-particle-scene [data-effect-mode="emission"],
+body.free-particle-scene [data-effect-mode="morph"] { display:none !important; }
+.pf-source,.pf-editor {
+  margin-bottom:8px; padding:10px;
+  background:#272c30; color:#dae3e7;
+  border:1px solid #415259; border-radius:8px;
+  font-size:12px; line-height:1.45;
+}
+.pf-current,.pf-tools,.pf-tabs,.pf-dialog header,.pf-dialog footer {
+  display:flex; align-items:center; gap:6px;
+}
+.pf-dot { width:7px; height:7px; border-radius:50%; background:#75e5d3; box-shadow:0 0 10px #70e9cc7a; }
+.pf-current strong { font-size:13px; }
+.pf-current span:last-child { color:#9fcac7; margin-left:auto; font-size:11px; }
+.pf-source .pf-stats { display:block; padding:4px 0 8px; font:11px/1.6 system-ui; color:#b6c4cb; }
+.pf-tools button,.pf-tabs button,.pf-dialog button {
+  display:block; min-width:0; min-height:26px; border-radius:5px; background:#353b41;
+  border:1px solid #465057; font-size:11px; font-weight:600;
+  color:#d0dbe1; padding:4px 6px; cursor:pointer; line-height:1.45;
+}
+.pf-tools button,.pf-tabs button { flex:1 0 auto; white-space:nowrap; }
+.pf-tools button:hover,.pf-tabs button:hover,.pf-dialog button:hover { border-color:#96b6b5; color:#fff; }
+.pf-tools button:first-child,.pf-tabs button[aria-pressed="true"] {
+  color:#a9f4ec; border-color:#388487; background:#184348;
+}
+.pf-editor { padding:8px; }
+.pf-tabs { gap:4px; }
+.pf-fields { margin:10px 0 6px; }
+.pf-field {
+  display:grid; grid-template-columns:60px minmax(20px,1fr) 56px;
+  min-height:31px; align-items:center; column-gap:5px;
+}
+.pf-field label { display:block; padding:0; font-size:11px; color:#c5d0d6; white-space:nowrap; }
+.pf-field input,.pf-field select { min-width:0; min-height:0; width:100%; margin:0; font-size:11.5px; }
+.pf-field select,.pf-field input[type="number"] {
+  background:#353c41; color:#f0f5f7; border:1px solid #4c575d;
+  border-radius:5px; font-variant-numeric:tabular-nums; height:25px; padding:0 4px;
+}
+.pf-field input[type="number"] { text-align:right; }
+.pf-field input::-webkit-inner-spin-button { appearance:none; }
+.pf-field input[type="range"] { padding:0; height:15px; }
+.pf-field input[type="checkbox"] { width:16px; height:16px; accent-color:#74e2d7; grid-column:3; justify-self:end; }
+.pf-field select { grid-column:2/-1; }
+.pf-field :disabled { opacity:0.44; }
+.pf-tip { margin:7px 0 2px; font-size:11px; line-height:1.55; color:#9faeb8; }
+.pf-dialog {
+  width:min(764px,calc(100vw - 44px)); max-height:calc(100vh - 48px); overflow:auto;
+  margin:auto; padding:25px; color:#eaf0f4;
+  background:#23272d; border:1px solid #506069; border-radius:14px;
+  box-shadow:0 25px 95px #000c;
+}
+.pf-dialog::backdrop { background:#06090dc2; }
+.pf-dialog header { align-items:flex-start; justify-content:space-between; gap:24px; }
+.pf-dialog h2 { margin:0; font-size:19px; font-weight:650; line-height:1.5; }
+.pf-dialog p { margin:6px 0 0; font-size:13px; line-height:1.65; color:#bac6ce; }
+.pf-dialog .pf-close { padding:0; width:29px; height:29px; font-size:19px; border:0; }
+.pf-examples { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:22px; }
+.pf-dialog .pf-examples button { position:relative; text-align:left; border-radius:9px; overflow:hidden; padding:0; background:#2d3239; }
+.pf-examples img { display:block; width:100%; aspect-ratio:1.46; object-fit:cover; background:black; }
+.pf-examples strong { display:block; font-size:14px; padding:13px 13px 3px; color:#f1f3f6; }
+.pf-examples span { display:block; font-size:11px; padding:0 13px 15px; color:#b6c5cd; font-weight:400; }
+.pf-dialog .pf-examples button[aria-pressed="true"] { border-color:#79e4dd; box-shadow:0 0 0 1px #79e4dd; background:#243f43; }
+.pf-dialog .pf-examples button[aria-pressed="true"]::after {
+  content:'✓'; position:absolute; right:10px; top:10px; color:#152528; background:#7be6da;
+  text-align:center; width:20px; line-height:20px; font-weight:800; border-radius:50%;
+}
+.pf-dialog footer { margin-top:22px; gap:10px; }
+.pf-dialog footer p { margin:0 auto 0 0; max-width:395px; font-size:12px; color:#9faeb9; }
+.pf-dialog footer button { flex:none; padding:7px 15px; font-size:12px; border-radius:6px; }
+.pf-dialog .pf-apply { background:#76ddd6; color:#10272a; border-color:#9fefea; }
+.pf-dialog .pf-apply:hover { color:#10272a; background:#90f2ec; }
+.pf-dialog :focus-visible { outline:2px solid #a0e9ee; outline-offset:3px; }
+.pf-dialog [aria-pressed=true]:focus { outline:none; }
+.pf-tools[hidden], .pf-tabs button[hidden] { display:none; }
+.pf-dialog:not(.pf-drawing) { width:min(872px, calc(100vw - 44px)); }
+@media(min-width:641px) { .pf-examples { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+.pf-sketch { margin:4px 0 6px; }
+.pf-drawing canvas { display:block; width:100%; background:#0d131c; border-radius:7px; margin:16px 0 8px; touch-action:none; cursor:crosshair; }
+.pf-path-tools { display:flex; align-items:center; gap:6px; }
+.pf-path-tools output { margin-left:auto; font-size:12px; color:#a9c3ce; }
+.pf-drawing button:disabled { opacity:0.4; cursor:default; }
+@media(max-width:640px) {
+  .pf-examples { grid-template-columns:1fr; }
+  .pf-examples img { float:left; width:106px; margin-right:10px; }
+  .pf-dialog footer { flex-wrap:wrap; justify-content:flex-end; }
+}

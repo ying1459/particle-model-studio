@@ -6,6 +6,7 @@ import {
 import { createOperatorGraphSearchBox } from './operator-graph-search-box.js';
 import {
   OperatorGraphHistory,
+  createTwinFlockGraph,
   addOperatorNode,
   connectOperatorPorts,
   disconnectOperatorEdge,
@@ -22,11 +23,41 @@ import {
   operatorPortTypeLabel
 } from './operator-graph-localization.js';
 
+const GROUPS = { input: '来源', simulation: '动力', output: '渲染' };
+const COMPACT_LABELS = {
+  'core.feedback':'回路', 'asset.model-input':'模型', 'source.free-particles':'粒子源',
+  'geometry.particle-sampler':'采样', 'simulation.dissolve':'消散', 'simulation.force-field':'力场',
+  'simulation.return-force':'回归', 'simulation.emitter':'发射', 'simulation.attribute':'属性',
+  'simulation.flock':'群集', 'simulation.fluid':'流体', 'simulation.convection':'对流',
+  'simulation.vortex':'涡旋','simulation.sphere':'球面','simulation.birth-life':'寿命',
+  'simulation.collision-plane':'碰撞','simulation.trail':'拖尾','simulation.feedback-particles':'反馈',
+  'render.particles':'渲染','post.glow':'辉光','post.depth-of-field':'景深','output.viewport':'输出'
+};
+function groupKey(node) {
+  const category = BUILTIN_OPERATOR_DEFINITIONS[node.type]?.category;
+  return ['Source','Asset','Geometry'].includes(category) ? 'input' :
+    ['Scene','Render','Post','Output'].includes(category) ? 'output' : 'simulation';
+}
+
 const NODE_WIDTH = 196;
 const NODE_HEADER_HEIGHT = 50;
 const PORT_ROW_HEIGHT = 24;
 const CANVAS_PADDING = 70;
 const PROTECTED_NODE_IDS = ['viewport-output'];
+const FLOCK_STAGES = Object.freeze({
+  'particle-emitter': '发射器 A', 'twin-right': '发射器 B', 'twin-mass': '质量分布',
+  'twin-size': '粒径分布', 'twin-color': '双色映射', 'twin-flock': '邻域群集', 'particle-feedback': '粒子反馈'
+});
+const PARTICLE_STAGES = Object.freeze({
+  'particle-source': '纯粒子源', 'particle-emitter': '粒子发射器', 'particle-birth-life': '生命周期',
+  'particle-vortex': '涡旋力场', 'return-vortex': '右侧涡旋', 'particle-convection': '烟雾对流', 'particle-fluid': '三维流体',
+  'particle-sphere': '球面约束', 'particle-trail': '粒子拖尾', 'particle-feedback': '粒子反馈',
+  'particle-render': '粒子渲染'
+});
+function recipeStages(graph) {
+  if (graph.metadata?.recipe === 'twin-flock') return FLOCK_STAGES;
+  return graph.nodes.some(n => n.type === 'source.free-particles') ? PARTICLE_STAGES : null;
+}
 const RUNTIME_REASON_LABELS = Object.freeze({
   bypass: '节点旁路',
   disabled: '节点已禁用',
@@ -35,6 +66,7 @@ const RUNTIME_REASON_LABELS = Object.freeze({
   created: '首次创建',
   'reset-version': '手动重置',
   'geometry-changed': '几何体已变化',
+  'profile-changed': '发射器或属性已修改',
   'layout-changed': '粒子状态布局已变化',
   'timeline-seek': '时间轴跳转',
   running: '运行中',
@@ -153,7 +185,8 @@ export function createOperatorGraphWorkspace(actions) {
   const redoButton = element('button', 'operator-graph-button compact', '重做');
   redoButton.type = 'button';
   redoButton.id = 'operatorGraphRedo';
-  const syncButton = element('button', 'operator-graph-button', '同步当前创作');
+  const syncButton = element('button', 'operator-graph-button', '从创作重建');
+  syncButton.title = '用当前创作参数重建节点图 · Ctrl+Z 撤销';
   syncButton.type = 'button';
   syncButton.id = 'operatorGraphSync';
   const validateButton = element('button', 'operator-graph-button', '验证图谱');
@@ -209,17 +242,64 @@ export function createOperatorGraphWorkspace(actions) {
     onClose: () => viewport.focus({ preventScroll: true })
   });
 
+  const sections = element('nav', 'studio-graph-groups');
+  sections.setAttribute('aria-label', '按阶段取景');
+  const stageButtons = Object.entries(GROUPS).map(([key, name]) => {
+    const item = element('button', 'operator-graph-button', name);
+    item.type = 'button';
+    item.dataset.graphGroup = key;
+    item.title = '聚焦' + name + '节点';
+    item.onclick = () => {
+      fitView(graph.nodes.filter(node => groupKey(node) === key));
+      viewport.focus({ preventScroll: true });
+    };
+    sections.append(item);
+    return item;
+  });
+  searchBox.root.append(sections);
   const inspector = element('aside', 'operator-graph-inspector');
   const inspectorEmpty = element('div', 'operator-graph-empty');
-  inspectorEmpty.innerHTML = '<strong>选择一个节点或连线</strong><span>编辑参数、复制/删除节点，或双击连线断开。拖动输出端口到输入端口即可改线。</span>';
+  inspectorEmpty.innerHTML = '<strong>节点目录</strong><span>点击定位 · 双击节点放大 · Home 全图</span>';
+  const indexList = element('div', 'studio-node-index');
+  inspectorEmpty.append(indexList);
   const inspectorContent = element('div', 'operator-graph-inspector-content');
   inspectorContent.hidden = true;
   inspector.append(inspectorEmpty, inspectorContent);
   root.append(toolbar, searchBox.root, viewport, inspector);
+  const flockButton = element('button', 'operator-graph-button primary', '双流群集');
+  flockButton.id = 'operatorGraphFlock';
+  flockButton.title = '在当前模型上启用双发射器、逐粒子属性和邻域群集，图谱内可撤销';
+  const showScene = element('button', 'operator-graph-button compact', '查看画面');
+  showScene.addEventListener('click', () => actions.showScene());
+  const flockStage = element('select', 'operator-graph-node-select');
+  flockStage.setAttribute('aria-label', '群集调节');
+  flockStage.addEventListener('change', () => {
+    if (!flockStage.value) return;
+    selectNode(flockStage.value);
+    focusNode(flockStage.value);
+  });
+  searchBox.root.prepend(flockButton, flockStage, showScene);
+  flockButton.addEventListener('click', () => {
+    if (!actions.canSimulate()) return setTransientMessage('请先切换到粒子或转换模式。', true);
+    try {
+      const next = createTwinFlockGraph(graph);
+      if (commitGraph(next, { selectNodeId: 'twin-flock', selectEdgeId: '', message: '双流群集已启用' })) {
+        focusNode('twin-flock');
+        actions.showScene('已启用双流群集 · 回到图谱调节发射器、颜色和群集力，或用 Ctrl+Z 撤销。');
+      }
+    } catch (error) { setTransientMessage(errorMessage(error), true); }
+  });
 
   let graph = null;
   let plan = null;
   let history = null;
+  const revisions = new WeakMap();
+  const versionKey = () => history.entries[history.index];
+  function checkpoint() {
+    const previous = versionKey();
+    history.commit(graph);
+    if (previous !== versionKey()) revisions.set(versionKey(), actions.onEdit?.());
+  }
   let selectedNodeId = '';
   let selectedEdgeId = '';
   let highlightedNodeIds = new Set();
@@ -245,6 +325,9 @@ export function createOperatorGraphWorkspace(actions) {
     canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
     viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
     viewport.style.backgroundSize = `${20 * view.zoom}px ${20 * view.zoom}px, ${100 * view.zoom}px ${100 * view.zoom}px, ${100 * view.zoom}px ${100 * view.zoom}px`;
+    viewport.classList.toggle('is-overview', view.zoom < .68);
+    viewport.style.setProperty('--graph-label-size', Math.min(46,12 / view.zoom) + 'px');
+    viewport.style.setProperty('--graph-dot-size', Math.min(22, 7.5 / view.zoom) + 'px');
     zoomResetButton.textContent = `${Math.round(view.zoom * 100)}%`;
     zoomOutButton.disabled = view.zoom <= GRAPH_MIN_ZOOM;
     zoomInButton.disabled = view.zoom >= GRAPH_MAX_ZOOM;
@@ -382,7 +465,7 @@ export function createOperatorGraphWorkspace(actions) {
       const result = actions.setGraph(customGraph, { dirtyNodeIds: options.dirtyNodeIds });
       graph = result.graph;
       plan = result.plan;
-      if (options.history !== false) history?.commit(graph);
+      if (options.history !== false && history) checkpoint();
       if (options.selectNodeId !== undefined) selectedNodeId = options.selectNodeId;
       if (options.selectEdgeId !== undefined) selectedEdgeId = options.selectEdgeId;
       highlightedNodeIds = new Set(result.plan.executionNodeIds);
@@ -429,8 +512,8 @@ export function createOperatorGraphWorkspace(actions) {
     const deltaY = (event.clientY - dragState.startY) / view.zoom;
     dragState.moved ||= Math.hypot(event.clientX - dragState.startX, event.clientY - dragState.startY) > 2;
     if (!dragState.moved) return;
-    dragState.node.position.x = Math.max(0, Math.round(dragState.originX + deltaX));
-    dragState.node.position.y = Math.max(0, Math.round(dragState.originY + deltaY));
+    dragState.node.position.x = Math.round(dragState.originX + deltaX);
+    dragState.node.position.y = Math.round(dragState.originY + deltaY);
     dragState.card.style.left = `${CANVAS_PADDING + dragState.node.position.x}px`;
     dragState.card.style.top = `${CANVAS_PADDING + dragState.node.position.y}px`;
     resizeCanvas();
@@ -627,7 +710,14 @@ export function createOperatorGraphWorkspace(actions) {
 
   function renderNodes() {
     nodeLayer.replaceChildren();
+    indexList.replaceChildren();
     if (!graph) return;
+    for (const item of stageButtons) {
+      const key = item.dataset.graphGroup;
+      const count = graph.nodes.filter(node => groupKey(node) === key).length;
+      item.disabled = count === 0;
+      item.textContent = GROUPS[key] + ' ' + count;
+    }
     for (const node of graph.nodes) {
       const definition = BUILTIN_OPERATOR_DEFINITIONS[node.type];
       const card = element('article', 'operator-node');
@@ -643,8 +733,23 @@ export function createOperatorGraphWorkspace(actions) {
 
       const header = element('header', 'operator-node-header');
       const category = element('span', 'operator-node-category', operatorCategoryLabel(definition?.category));
-      const label = element('strong', '', operatorNodeLabel(node.type, node.label || definition?.label));
-      header.append(category, label);
+      const stage = recipeStages(graph)?.[node.id];
+      const label = element('strong', '', stage || operatorNodeLabel(node.type, node.label || definition?.label));
+      const code = groupKey(node);
+      card.dataset.graphGroup = code;
+      const short = element('b', 'studio-node-short', COMPACT_LABELS[node.type] || label.textContent.slice(0, 3));
+      header.title = label.textContent + ' · 双击放大';
+      header.append(category, label, short);
+      const jump = element('button', '', label.textContent);
+      jump.dataset.graphGroup = code;
+      jump.type = 'button';
+      jump.title = node.label || node.id;
+      jump.append(element('small', '', GROUPS[code]));
+      jump.onclick = () => { selectNode(node.id); focusNode(node.id); viewport.focus({preventScroll:true}); };
+      indexList.append(jump);
+      card.addEventListener('dblclick', event => {
+        if (!event.target.closest('.operator-port-dot')) { selectNode(node.id); focusNode(node.id); }
+      });
 
       const ports = element('div', 'operator-node-ports');
       const inputs = element('div', 'operator-node-inputs');
@@ -664,7 +769,7 @@ export function createOperatorGraphWorkspace(actions) {
 
   function createParamEditor(node, key, value) {
     const row = element('label', 'operator-param-editor');
-    const localizedLabel = operatorParamLabel(key);
+    const localizedLabel = node.type === 'simulation.attribute' && key === 'name' ? '属性名' : operatorParamLabel(key);
     const label = element('span', '', localizedLabel);
     label.title = `内部参数：${key}`;
     row.append(label);
@@ -686,6 +791,10 @@ export function createOperatorGraphWorkspace(actions) {
         input.append(option);
       });
       input.value = normalizedValue;
+    } else if (node.type === 'simulation.attribute' && ['colorLow', 'colorHigh'].includes(key)) {
+      input = document.createElement('input');
+      input.type = 'color';
+      input.value = value;
     } else if (typeof value === 'boolean') {
       input = document.createElement('input');
       input.type = 'checkbox';
@@ -708,7 +817,7 @@ export function createOperatorGraphWorkspace(actions) {
     input.addEventListener('change', () => {
       let nextValue;
       try {
-        if (choices) nextValue = input.value;
+        if (choices) nextValue = key === 'gridSize' ? Number(input.value) : input.value;
         else if (typeof value === 'boolean') nextValue = input.checked;
         else if (typeof value === 'number') {
           nextValue = Number(input.value);
@@ -730,6 +839,19 @@ export function createOperatorGraphWorkspace(actions) {
   }
 
   function renderInspector() {
+    flockButton.hidden = graph.metadata?.mode !== 'creator';
+    const stages = recipeStages(graph);
+    flockStage.hidden = !stages;
+    showScene.hidden = graph.metadata?.mode === 'creator';
+    if (!flockStage.hidden) {
+      const title = stages === FLOCK_STAGES ? '群集调节' : '粒子调节';
+      flockStage.setAttribute('aria-label', title);
+      flockStage.replaceChildren(new Option(title+'…', ''));
+      for (const [id, label] of Object.entries(stages)) {
+        if (graph.nodes.some(n => n.id === id)) flockStage.add(new Option(label, id));
+      }
+      flockStage.value = stages[selectedNodeId] ? selectedNodeId : '';
+    }
     focusButton.disabled = !selectedNodeId;
     const node = graph?.nodes.find((item) => item.id === selectedNodeId);
     const edge = graph?.edges.find((item) => item.id === selectedEdgeId);
@@ -794,8 +916,36 @@ export function createOperatorGraphWorkspace(actions) {
     );
 
     const runButton = element('button', 'operator-graph-button primary', '预演下游执行');
+    const notes = {
+      'source.free-particles': '只生成粒子的初始位置和速度。无需模型，在「布局 → 粒子 → 发射」设置形状、方向和种子。',
+      'simulation.fluid': '把粒子速度注入三维网格，计算平流、旋涡和压力，再带动粒子。精度越高，显存和计算开销越大。',
+      'simulation.convection': '控制热烟上升、横向飘移和翻卷。在发射器之后接入，并在粒子渲染中选择「柔雾累积」。',
+      'simulation.vortex': '正负旋转力控制方向，轴向力推动粒子沿转轴流动。最多支持 4 个涡旋。',
+      'simulation.sphere': '解析球面碰撞，不需要球形模型。可把粒子限制在球内，或从球内推到球外。',
+      'simulation.trail': '连续光丝连接同一粒子的历史位置，重生时断开。采样段数受质量档位限制。'
+    };
+    if (notes[node.type]) head.append(element('span','operator-node-runtime',notes[node.type]));
+    if (node.type === 'simulation.attribute' || node.type === 'simulation.flock') {
+      const guide = node.type === 'simulation.flock'
+        ? '邻近粒子相互排斥、聚集并对齐速度。作用半径使用模型局部单位。'
+        : '将输入范围映射到输出范围。选择「仅存储属性」后，下游可按名称读取。';
+      head.append(element('span', 'operator-node-runtime', guide + ' 接到已启用的粒子反馈之前。'));
+    }
     if (node.type === 'simulation.feedback-particles') {
       const feedbackResource = gpuResources.find((item) => item.metadata?.stage === 'particle-feedback');
+      const info = feedbackResource?.metadata;
+      if (info) {
+        const grid = info.neighborUnavailable ? '显卡缺少浮点混合，群集未运行' :
+          info.neighborGrid ? '邻域网格 64³' : '群集未启用';
+        head.append(element('span', 'operator-node-runtime', `${info.emitterCount} 个发射器 · ${grid}`));
+        if (info.fluidUnavailable) head.append(element('span', 'operator-node-runtime', '显卡缺少浮点混合，三维流体已跳过'));
+        if (info.fluidGrid) head.append(element('span', 'operator-node-runtime',
+          `流体网格 ${info.fluidGrid}³ · 压力迭代 ${info.pressureIterations} · ${info.vortexCount} 个涡旋`));
+        if (info.trailEnabled && info.trailStyle === 'ribbon') head.append(element('span', 'operator-node-runtime',
+          `${info.trailStrands} 根光丝 · ${info.trailHistorySamples} 段历史`));
+        if (info.particleAttributes?.length) head.append(element('span', 'operator-node-runtime', '属性：' + info.particleAttributes.join(' / ')));
+        if (info.missingAttributes?.length) head.append(element('span', 'operator-node-runtime', '未找到上游属性：' + info.missingAttributes.join(' / ')));
+      }
       head.append(element(
         'span',
         'operator-node-runtime operator-node-resource',
@@ -819,6 +969,12 @@ export function createOperatorGraphWorkspace(actions) {
     });
 
     const bypassable = node.type === 'simulation.force-field' ||
+      node.type === 'simulation.attribute' ||
+      node.type === 'simulation.flock' ||
+      node.type === 'simulation.fluid' ||
+      node.type === 'simulation.convection' ||
+      node.type === 'simulation.vortex' ||
+      node.type === 'simulation.sphere' ||
       node.type === 'simulation.return-force' ||
       node.type === 'simulation.emitter' ||
       node.type === 'simulation.birth-life' ||
@@ -879,9 +1035,20 @@ export function createOperatorGraphWorkspace(actions) {
     const actionsRow = element('div', 'operator-inspector-actions expanded');
     actionsRow.append(runButton, bypassButton, resetFeedbackButton, duplicateButton, deleteButton);
 
-    const paramsTitle = element('div', 'operator-inspector-section-title', '节点参数（独立于创作面板）');
+    const paramsTitle = element('div', 'operator-inspector-section-title',
+      stages === PARTICLE_STAGES ? '节点参数（与纯粒子面板联动）' : '节点参数（独立于创作面板）');
     const params = element('div', 'operator-param-editors');
-    const entries = Object.entries(node.params || {});
+    const defaults = node.type === 'simulation.feedback-particles' ? { emitterPolicy: 'last', timeSource: 'flow' }
+      : ['simulation.emitter', 'simulation.attribute', 'simulation.flock', 'simulation.fluid', 'simulation.vortex',
+        'simulation.sphere', 'simulation.convection', 'simulation.trail', 'render.particles'].includes(node.type) ? definition.defaultParams : {};
+    const entries = Object.entries({ ...defaults, ...node.params }).filter(([key]) => {
+      if (node.type === 'render.particles' && key === 'energyGain') return ['energy','vapor'].includes(node.params.blendMode);
+      if (node.type === 'simulation.trail' && key === 'strands') return node.params.style === 'ribbon';
+      if (node.type !== 'simulation.attribute') return true;
+      if (key === 'sourceName') return node.params.source === 'attribute';
+      if (key === 'colorLow' || key === 'colorHigh') return node.params.target === 'color';
+      return true;
+    });
     if (!entries.length) params.append(element('div', 'operator-param-empty', '该节点没有公开参数'));
     else entries.forEach(([key, value]) => params.append(createParamEditor(node, key, value)));
 
@@ -892,12 +1059,15 @@ export function createOperatorGraphWorkspace(actions) {
   }
 
   function addSelectedNode(type = nodeTypeSelect.value) {
+    if (type === 'source.free-particles') {
+      return setTransientMessage('使用右上角「＋ 纯粒子」新建无模型场景。每个场景只有一个纯粒子源。', true);
+    }
     try {
       const existing = graph.nodes.find((node) => node.type === type);
       const center = graphPointFromViewport({ x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 }, view);
       const position = {
-        x: Math.max(0, Math.round(center.x - CANVAS_PADDING - NODE_WIDTH * 0.5)),
-        y: Math.max(0, Math.round(center.y - CANVAS_PADDING - 60))
+        x: Math.round(center.x - CANVAS_PADDING - NODE_WIDTH * 0.5),
+        y: Math.round(center.y - CANVAS_PADDING - 60)
       };
       const result = addOperatorNode(graph, type, {
         position,
@@ -934,6 +1104,7 @@ export function createOperatorGraphWorkspace(actions) {
     if (!canMove) return;
     const next = direction === 'undo' ? history.undo() : history.redo();
     const result = actions.setGraph(next);
+    actions.onEdit?.(revisions.get(versionKey()));
     graph = result.graph;
     plan = result.plan;
     selectedNodeId = graph.nodes.some((node) => node.id === selectedNodeId) ? selectedNodeId : '';
@@ -955,7 +1126,10 @@ export function createOperatorGraphWorkspace(actions) {
     selectedEdgeId = graph.edges.some((edge) => edge.id === selectedEdgeId) ? selectedEdgeId : '';
     // Switching tabs preserves history; an externally replaced graph starts a new session.
     const changed = !history || JSON.stringify(history.current()) !== JSON.stringify(graph);
-    if (changed || options.resetHistory === true) history = new OperatorGraphHistory(graph);
+    if (changed || options.resetHistory === true) {
+      history = new OperatorGraphHistory(graph);
+      revisions.set(versionKey(), actions.getRevision?.());
+    }
     transientMessage = '';
     resizeCanvas();
     renderNodes();
@@ -972,11 +1146,11 @@ export function createOperatorGraphWorkspace(actions) {
     const result = actions.resetGraph();
     graph = result.graph;
     plan = result.plan;
-    history = new OperatorGraphHistory(graph);
+    checkpoint();
     selectedNodeId = '';
     selectedEdgeId = '';
-    refresh({ resetHistory: true, center: true });
-    setTransientMessage('已从当前创作面板状态重建节点图');
+    refresh({ center: true });
+    setTransientMessage('已从创作面板重建 · Ctrl+Z 可撤销');
   });
   validateButton.addEventListener('click', () => {
     const validation = actions.validateGraph(graph);
@@ -1012,7 +1186,8 @@ export function createOperatorGraphWorkspace(actions) {
     if (!event.target.closest('button')) viewport.focus({ preventScroll: true });
   });
   window.addEventListener('keydown', (event) => {
-    if (root.hidden || event.defaultPrevented || event.isComposing) return;
+    if (root.hidden || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        event.target.closest?.('dialog,[role=menu]') || document.querySelector('dialog[open]')) return;
     const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || event.target?.isContentEditable;
     if (editing) return;
     if (event.key === 'Escape') {

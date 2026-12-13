@@ -1,0 +1,21 @@
+{
+  "blank":true,
+  "set":{"pipeline":"physical","softness":4.7,"occlusion":1.23,"contrast":1.04,"defocus":0.21,"focusDistance":6.1,"reflectionGain":0.93,"width":1920,"height":1080,"duration":4,"fps":30,"backdrop":"#b4b3a7","lightAngle":-54,"lightPower":3.25,"rimPower":3.7,"fillPower":1.48,"exposure":1.06},
+  "objects":[
+    {"id":"foot","type":"revolve","name":"配重底座","profile":"M0 .024L.708 .024Q.772 .028 .759 .099Q.74 .17 .58 .201Q.39 .239 .263 .226L0 .226Z","scale":[1,1,0.83],"position":[0,0,-0.162],"finish":"glaze","color":"#366e69"},
+    {"id":"seal","type":"revolve","name":"底座嵌线","profile":"M.744 .052L.767 .052L.767 .067L.744 .067Z","scale":[1,1,0.83],"position":[0,0,-0.162],"finish":"brushed","color":"#cda977"},
+    {"id":"rubber","type":"cylinder","name":"止滑底垫","position":[0,0,-0.162],"scale":[1.388,0.03,1.15],"shape":0.5,"color":"#1e302f","finish":"matte"},
+    {"id":"stem","type":"revolve","name":"支柱","profile":"M0 .16L.365 .16C.302 .32 .205 .31 .188 .55L.134 1.336Q.132 1.408 .206 1.464L.21 1.53L0 1.53Z","color":"#407c75","position":[0,0,-0.427],"finish":"glaze"},
+    {"id":"socket","type":"revolve","name":"调向关节","profile":"M0 1.24L.161 1.24L.161 1.326L.195 1.335L.183 1.5L0 1.5Z","color":"#ba885c","position":[0,0,-0.427],"finish":"brushed"},
+    {"id":"motor","type":"revolve","name":"外罩","profile":"M0 -.78Q.195 -.785 .276 -.622Q.334 -.447 .299 -.273L.243 -.191L0 -.181Z","rotation":[90,0,0],"position":[0,1.71,0],"color":"#31635f","finish":"glaze"},
+    {"id":"ridge","type":"revolve","name":"装饰环","profile":"M.304 -.439 L.321 -.439L.321 -.393L.305 -.393Z","rotation":[90,0,0],"position":[0,1.71,0],"color":"#bd945b","finish":"brushed"},
+    {"id":"bolt","type":"sphere","name":"铆钉","shape":18,"scale":[0.046,0.047,0.042],"rotation":[90,0,0],"position":[0.323,1.669,-0.415],"color":"#ccab76","finish":"brushed"},
+    {"id":"knob","type":"revolve","name":"调速钮","profile":"M0 -.056L.109 -.056L.117 -.01Q.115 .028 .093 .03L.077 .03L.073 .113L0 .118Z","position":[0.128,0.224,0.206],"rotation":[12,0,-3],"color":"#cfa86f","finish":"brushed"},
+    {"id":"indicator","type":"box","name":"刻度","position":[0.128,0.33,0.252],"scale":[0.03,0.031,0.089],"rotation":[12,0,-3],"shape":0.12,"color":"#183f3b"},
+    {"id":"wheel","type":"assembly","source":"rotor","name":"可调叶轮","position":[0,1.71,0],"rotation":[90,0,0],"motion":{"to":[0,1.71,0],"spin":-1440,"end":4}},
+    {"id":"cage","type":"assembly","source":"guard","name":"防护架","position":[0,1.71,0],"rotation":[90,0,0]},
+    {"id":"inlay","type":"extrude","name":"中心饰标","position":[0,1.71,0.302],"color":"#cfb687","finish":"brushed","shape":0.012,"profile":"M-.097 0 Q-.028 .103 .097 .05 Q.041 .055 .008 .012 Q-.028 -.03 -.097 0Z M-.096 -.02 Q-.039 -.032 .006 -.01 Q.048 .016 .081 .007 Q.025 -.085 -.096 -.02Z"}
+  ],
+  "camera":{"keys":[{"time":0,"position":[3.38,2.48,5.45],"target":[0,1.38,-0.18],"fov":30.5},{"time":2,"position":[1.12,1.88,5.7],"target":[0,1.4,-0.18],"fov":33.2},{"time":4,"position":[-2.99,2.7,4.8],"target":[0,1.39,-0.13],"fov":33.7}]},
+  "select":"wheel","frame":28
+}

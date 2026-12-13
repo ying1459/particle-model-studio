@@ -1,0 +1,39 @@
+{
+  "format":"pms-kit/1",
+  "components":[
+    {"id":"recliner","name":"帆布躺椅 · 铝架","parts":[
+      {"id":"rails","type":"sweep","name":"连续铝架","rail":[[-0.368,0.264,0.924],[-0.368,0.358,0.035],[-0.368,0.37,-0.156],[-0.368,0.674,-0.497],[-0.368,1.01,-0.922]],"detail":6,"shape":0.023,"color":"#d6d8c9","pbr":{"pattern":"metal","roughness":0.405,"metalness":0.42},"repeat":[{"count":2,"step":[0.736,0,0]}]},
+      {"id":"cloth","type":"sweep","name":"帆布面","profile":"M-.354 0H.354V.017H-.354Z","rail":[[0,0.265,0.913],[0,0.326,0.08],[0,0.346,-0.139],[0,0.655,-0.494],[0,1.004,-0.904]],"frame":"level","shape":1,"color":"#f1e8ca","pbr":{"pattern":"stripe","size":0.092,"axis":"y","accent":"#328889","roughness":0.8}},
+      {"id":"axle","type":"sweep","rail":[[-0.378,0,0],[0.378,0,0]],"position":[0,0.26,0.91],"detail":3,"shape":0.028,"color":"#ddd7b7"},
+      {"id":"bar","type":"sweep","rail":[[-0.378,0,0],[0.378,0,0]],"position":[0,0.995,-0.896],"shape":0.024,"color":"#dedac8"},
+      {"id":"feet","type":"sweep","name":"落地支架","rail":[[-0.342,0.279,0.62],[-0.34,0.075,0.73],[-0.311,0.031,0.746],[0.311,0.031,0.746],[0.34,0.075,0.73],[0.342,0.279,0.62]],"shape":0.022,"detail":6,"color":"#d0d4c6","finish":"brushed","repeat":[{"count":2,"step":[0,0,-1.224]}]},
+      {"id":"stem","type":"sweep","name":"调向杆","rail":[[-0.33,0.05,-0.47],[-0.33,0.332,-0.106],[-0.33,0.752,-0.617]],"smooth":false,"detail":3,"shape":0.018,"color":"#c2c8bc","repeat":[{"count":2,"step":[0.66,0,0]}]},
+      {"id":"pivot","type":"cylinder","name":"转轴","rotation":[0,0,-90],"position":[-0.414,0.371,-0.154],"scale":[0.097,0.094,0.097],"color":"#f3e4c3","repeat":[{"count":2,"step":[0.717,0,0],"space":"assembly"}]},
+      {"id":"pads","type":"box","name":"脚垫","position":[-0.23,0,0.736],"scale":[0.12,0.063,0.076],"shape":0.33,"color":"#333539","repeat":[{"space":"assembly","count":2,"step":[0.46,0,0]},{"space":"assembly","count":2,"step":[0,0,-1.224]}]}
+    ]},
+    {"id":"bench","name":"柚木座椅 · 曲腿","parts":[
+      {"id":"foot","type":"sweep","name":"铸铁支腿","rail":[[-0.708,0.021,0.235],[-0.708,0.11,0.196],[-0.708,0.34,0.177],[-0.708,0.396,0.13],[-0.708,0.396,-0.153],[-0.708,0.352,-0.185],[-0.708,0.067,-0.196],[-0.708,0.021,-0.243]],"shape":0.031,"detail":4,"color":"#203b3c","pbr":{"pattern":"solid","metalness":0.62},"repeat":[{"count":2,"step":[1.416,0,0]}]},
+      {"id":"seat","type":"box","position":[0,0.407,-0.21],"scale":[1.967,0.058,0.088],"shape":0.092,"color":"#be7847","pbr":{"pattern":"timber","axis":"x","size":0.179,"wear":0.32,"roughness":0.38},"repeat":[{"count":5,"space":"assembly","step":[0,0,0.104]}]},
+      {"id":"support","type":"sweep","rail":[[-0.706,0.371,-0.13],[-0.706,0.532,-0.258],[-0.706,0.831,-0.342]],"shape":0.021,"color":"#233b38","repeat":[{"count":2,"step":[1.412,0,0]}]},
+      {"id":"back","type":"box","position":[0,0.587,-0.262],"scale":[1.96,0.117,0.046],"rotation":[-15,0,0],"shape":0.083,"color":"#c17d48","pbr":{"pattern":"timber","axis":"x","size":0.11},"repeat":[{"count":2,"space":"assembly","step":[0,0.136,0]}]}
+    ]},
+    {"id":"cart","name":"器材推车","parts":[
+      {"id":"rack","type":"box","name":"框架","position":[0,0.092,0],"scale":[1.23,0.058,0.661],"shape":0.12,"color":"#485f65","finish":"brushed"},
+      {"id":"grid","type":"sweep","name":"框网","rail":[[-0.58,0.14,-0.326],[-0.58,0.89,-0.326]],"smooth":false,"shape":0.009,"detail":2,"color":"#aebbc2","repeat":[{"count":15,"step":[0.083,0,0]},{"count":2,"step":[0,0,0.652]}]},
+      {"id":"edge","type":"sweep","name":"金属圈","rail":[[-0.6,0.171,-0.328],[-0.6,0.171,0.328],[0.6,0.171,0.328],[0.6,0.171,-0.328],[-0.6,0.171,-0.328]],"smooth":false,"detail":2,"shape":0.012,"color":"#a6b5ab","finish":"brushed","repeat":[{"count":9,"step":[0,0.089,0]}]},
+      {"id":"tire","type":"cylinder","shape":0.534,"scale":[0.131,0.051,0.131],"position":[-0.577,0.071,0.24],"rotation":[0,0,-90],"color":"#233032","repeat":[{"count":2,"space":"assembly","step":[1.084,0,0]},{"count":2,"space":"assembly","step":[0,0,-0.48]}]},
+      {"id":"mat-a","type":"box","name":"收纳软垫","scale":[0.472,0.091,0.54],"shape":0.242,"position":[-0.28,0.16,0],"color":"#bb4029","repeat":[{"count":4,"space":"assembly","step":[0,0.189,0]}]},
+      {"id":"mat-b","type":"box","name":"收纳软垫","scale":[0.484,0.095,0.54],"shape":0.234,"position":[-0.283,0.253,0],"color":"#ecc05d","repeat":[{"count":4,"space":"assembly","step":[0,0.189,0]}]},
+      {"id":"roll-a","type":"sweep","name":"泡沫棒","rail":[[0.086,0.14,-0.23],[0.1,0.922,-0.19],[0.138,1.71,-0.43]],"shape":0.063,"detail":4,"color":"#c94e2e","repeat":[{"count":4,"step":[0.137,0,0]}]},
+      {"id":"roll-b","type":"sweep","name":"泡沫棒","rail":[[0.079,0.14,0.083],[0.096,0.95,0.132],[0.316,1.591,0.321]],"shape":0.069,"detail":5,"color":"#148995","repeat":[{"count":4,"step":[0.136,0,0]}]},
+      {"id":"roll-c","type":"sweep","name":"泡沫棒","rail":[[0.114,0.14,-0.052],[0.167,0.921,-0.069],[0.242,1.776,0.0]],"shape":0.056,"detail":4,"color":"#ffc046","repeat":[{"count":3,"step":[0.129,0,0]}]}
+    ]},
+    {"id":"vessel","name":"带釉花盆","parts":[
+      {"id":"pot","type":"revolve","name":"釉面主体","profile":"M0 0 L.211 0 Q.275 .088 .303 .45 L.318 .528 Q.331 .589 .269 .575 L.263 .5 H0 Z","color":"#254f5b","pbr":{"pattern":"solid","roughness":0.183,"metalness":0.07}},
+      {"id":"earth","type":"cylinder","name":"土面","shape":0.5,"color":"#45352a","scale":[0.534,0.044,0.534],"position":[0,0.48,0]},
+      {"id":"rim","type":"revolve","name":"铜圈","profile":"M.304 .477L.314 .477L.317 .492L.303 .492Z","color":"#bd985a","finish":"brushed"},
+      {"id":"frond","type":"sweep","name":"叶","rail":[[0,0.52,0],[0.066,0.823,0],[0.262,1.144,0],[0.596,0.97,0]],"profile":"M-.01 -.056Q.019 0-.01 .056L-.024 .053 Q.002 0-.024 -.053Z","detail":4,"shape":1,"endScale":0.16,"twist":53,"color":"#699440","repeat":[{"count":15,"angle":24}]},
+      {"id":"frond-b","type":"sweep","name":"叶","rail":[[0,0.52,0],[0.088,0.991,0],[0.222,1.334,0],[0.428,1.39,0]],"profile":"M-.01 -.05Q.019 0-.01 .05L-.024 .049 Q.002 0-.024 -.049Z","detail":4,"shape":1,"endScale":0.23,"twist":89,"color":"#528137","repeat":[{"count":11,"angle":32.727273}]}
+    ]}
+  ]
+}

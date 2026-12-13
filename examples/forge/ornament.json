@@ -1,0 +1,1007 @@
+{
+  "blank": true,
+  "set": {
+    "pipeline": "physical",
+    "occlusion": 1.47,
+    "bloom": 1.576,
+    "contrast": 1.155,
+    "temperature": 0.245,
+    "saturation": 0.956,
+    "defocus": 1.45,
+    "focusDistance": 6.87,
+    "reflectionGain": 0.96,
+    "exposure": 0.987,
+    "backdrop": "#101a20",
+    "lightAngle": -121,
+    "lightPower": 0.264,
+    "fillPower": 0.171,
+    "rimPower": 0.191,
+    "duration": 4,
+    "height": 1080,
+    "floor": false,
+    "quality": "fine"
+  },
+  "fixtures": [
+    {
+      "id": "projector",
+      "kind": "spot",
+      "name": "玫瑰投影",
+      "position": [0.98, 7.844, -1.952],
+      "target": [-0.23, -0.12, 1.15],
+      "power": 476,
+      "width": 2,
+      "height": 1,
+      "angle": 32,
+      "penumbra": 0.12,
+      "gobo": "dial",
+      "range": 23,
+      "color": "#fff6e6",
+      "visible": true
+    },
+    {
+      "id": "rim",
+      "kind": "panel",
+      "name": "面光源",
+      "position": [0, 3.712, -6.875],
+      "target": [0, 2.618, -0.686],
+      "power": 1.743,
+      "width": 5.832,
+      "height": 6.83,
+      "range": 10,
+      "color": "#93bcde",
+      "visible": true
+    },
+    {
+      "id": "core",
+      "kind": "point",
+      "name": "点光源",
+      "position": [-0.337, 3.51, 1.554],
+      "target": [0, 0, 0],
+      "power": 3.387,
+      "width": 2,
+      "height": 1,
+      "range": 7,
+      "color": "#ffd285",
+      "visible": true
+    },
+    {
+      "id": "art-light",
+      "kind": "panel",
+      "name": "冷色轮廓",
+      "position": [-5.293, 3.18, 0.277],
+      "target": [0, 1.837, -0.45],
+      "power": 1.122,
+      "width": 3.12,
+      "height": 4.52,
+      "range": 10,
+      "color": "#73bcca",
+      "visible": true
+    },
+    {
+      "id": "warm-rim",
+      "kind": "panel",
+      "name": "金色反射",
+      "position": [4.81, 2.312, -2.475],
+      "target": [0, 1.023, 0.078],
+      "power": 3.096,
+      "width": 0.736,
+      "height": 4.988,
+      "range": 10,
+      "color": "#ffba5f",
+      "visible": true
+    },
+    {
+      "id": "west",
+      "kind": "point",
+      "name": "点光源",
+      "position": [-4.776, 3.118, -3.31],
+      "target": [0, 0, 0],
+      "power": 23,
+      "width": 2,
+      "height": 1,
+      "range": 6.3,
+      "color": "#ffb970",
+      "visible": true
+    },
+    {
+      "id": "east",
+      "kind": "point",
+      "name": "点光源",
+      "position": [4.776, 3.118, -3.31],
+      "target": [0, 0, 0],
+      "power": 23,
+      "width": 2,
+      "height": 1,
+      "range": 6.3,
+      "color": "#ffb970",
+      "visible": true
+    }
+  ],
+  "objects": [
+    {
+      "id": "dial",
+      "type": "box",
+      "graphic": {
+        "caption": "",
+        "ink": "#e9dfc3",
+        "paper": "#061825",
+        "aspect": 1,
+        "textSize": 0.46,
+        "textY": 0,
+        "weight": 650,
+        "plane": "xy",
+        "layers": [
+          {
+            "profile": "M-1 0C-1 0.552285 -0.552285 1 0 1C0.552285 1 1 0.552285 1 0C1 -0.552285 0.552285 -1 0 -1C-0.552285 -1 -1 -0.552285 -1 0Z",
+            "count": 1,
+            "angle": 0,
+            "fill": "#9e572f",
+            "outline": "#211c18",
+            "stroke": 0.005
+          },
+          {
+            "profile": "M-0.974 0C-0.974 0.537925 -0.537925 0.974 0 0.974C0.537925 0.974 0.974 0.537925 0.974 0C0.974 -0.537925 0.537925 -0.974 0 -0.974C-0.537925 -0.974 -0.974 -0.537925 -0.974 0Z",
+            "count": 1,
+            "angle": 0,
+            "fill": "#267588",
+            "outline": "#211c18",
+            "stroke": 0.006
+          },
+          {
+            "profile": "M-0.838 0C-0.838 0.462815 -0.462815 0.838 0 0.838C0.462815 0.838 0.838 0.462815 0.838 0C0.838 -0.462815 0.462815 -0.838 0 -0.838C-0.462815 -0.838 -0.838 -0.462815 -0.838 0Z",
+            "count": 1,
+            "angle": 0,
+            "fill": "#044f62",
+            "outline": "#211c18",
+            "stroke": 0.022
+          },
+          {
+            "profile": "M-0.044 0.889Q-0.009 0.862 0 0.837Q0.016 0.872 0.044 0.889Q0.009 0.909 0 0.958Q-0.016 0.906 -0.044 0.889Z",
+            "count": 48,
+            "angle": 0,
+            "fill": "#f6d488",
+            "outline": "#211c18",
+            "stroke": 0.006
+          },
+          {
+            "profile": "M-0.129 0.161Q-0.372 0.426 -0.135 0.78Q0.011 0.751 0.114 0.603L0.211 0.223Z",
+            "count": 12,
+            "angle": 0,
+            "fill": "#35aac2",
+            "outline": "#211c18",
+            "stroke": 0.009
+          },
+          {
+            "profile": "M0 0.107Q-0.117 0.337 -0.044 0.544L0 0.763L0.048 0.544Q0.147 0.348 0 0.107Z",
+            "count": 12,
+            "angle": 0,
+            "fill": "#7de7d9",
+            "outline": "#211c18",
+            "stroke": 0.012
+          },
+          {
+            "profile": "M0 0.272Q-0.123 0.47 -0.065 0.529Q-0.008 0.641 0 0.813Q0.013 0.633 0.065 0.529Q0.129 0.47 0 0.272Z",
+            "count": 12,
+            "angle": 15,
+            "fill": "#b83047",
+            "outline": "#211c18",
+            "stroke": 0.009
+          },
+          {
+            "profile": "M0 0.097Q-0.031 0.342 0 0.69Q0.031 0.342 0 0.097Z",
+            "count": 12,
+            "angle": 15,
+            "fill": "#ffb850",
+            "outline": "#211c18",
+            "stroke": 0.006
+          },
+          {
+            "profile": "M-0.023 0.677L0 0.565L0.023 0.677L0 0.756Z",
+            "count": 12,
+            "angle": 0,
+            "fill": "#f8df95",
+            "outline": "#211c18",
+            "stroke": 0.004
+          },
+          {
+            "profile": "M-0.384 0C-0.384 0.212077 -0.212077 0.384 0 0.384C0.212077 0.384 0.384 0.212077 0.384 0C0.384 -0.212077 0.212077 -0.384 0 -0.384C-0.212077 -0.384 -0.384 -0.212077 -0.384 0Z",
+            "count": 1,
+            "angle": 0,
+            "fill": "#06293d",
+            "outline": "#d5b875",
+            "stroke": 0.013
+          },
+          {
+            "profile": "M0 0.289L-0.037 0.33L0 0.37L0.037 0.33Z",
+            "count": 24,
+            "angle": 0,
+            "fill": "#e6a45f",
+            "outline": "#211c18",
+            "stroke": 0.005
+          },
+          {
+            "profile": "M0 0.025Q-0.143 0.131 0 0.313Q0.143 0.131 0 0.025Z",
+            "count": 8,
+            "angle": 0,
+            "fill": "#5688be",
+            "outline": "#211c18",
+            "stroke": 0.005
+          },
+          {
+            "profile": "M0 0.021L-0.035 0.154L0 0.265L0.035 0.154Z",
+            "count": 8,
+            "angle": 0,
+            "fill": "#fbd680",
+            "outline": "#211c18",
+            "stroke": 0.004
+          },
+          {
+            "profile": "M-0.073 0C-0.073 0.040317 -0.040317 0.073 0 0.073C0.040317 0.073 0.073 0.040317 0.073 0C0.073 -0.040317 0.040317 -0.073 0 -0.073C-0.040317 -0.073 -0.073 -0.040317 -0.073 0Z",
+            "count": 1,
+            "angle": 0,
+            "fill": "#fff4c7",
+            "outline": "#211c18",
+            "stroke": 0.015
+          }
+        ]
+      },
+      "finish": "luminous",
+      "name": "天文盘 · 投影母版",
+      "position": [0, -0.914, -7.627],
+      "scale": [9.91, 9.91, 0.048],
+      "color": "#95a2ab",
+      "shape": 0
+    },
+    {
+      "id": "far",
+      "type": "assembly",
+      "source": "rose-window",
+      "name": "仪器展厅端墙",
+      "position": [0, 0, -7.25]
+    },
+    {
+      "id": "wall",
+      "type": "assembly",
+      "source": "lunette",
+      "repeat": [
+        {
+          "count": 4,
+          "step": [3.5, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "position": [-5.7, 0, 5.25],
+      "rotation": [0, 90, 0]
+    },
+    {
+      "id": "wall-r",
+      "type": "assembly",
+      "source": "lunette",
+      "repeat": [
+        {
+          "count": 4,
+          "step": [3.5, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "position": [5.7, 0, -5.25],
+      "rotation": [0, -90, 0]
+    },
+    {
+      "id": "floor",
+      "type": "box",
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#25313a",
+        "size": 0.526,
+        "roughness": 0.168,
+        "metalness": 0.045,
+        "wet": 0.79,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.197,
+        "divisions": 8,
+        "seam": 0.014
+      },
+      "name": "暗色石砖",
+      "position": [0, -0.185, 0],
+      "scale": [13, 0.184, 21],
+      "color": "#919592",
+      "shape": 0
+    },
+    {
+      "id": "plinth",
+      "type": "revolve",
+      "profile": "M0 0 H1.52 V.112 H1.39 V.199 H1.244 Q.917 .288 .868 .627 L.907 .711 L1.012 .819 V.887 H0Z",
+      "pbr": {
+        "pattern": "solid",
+        "axis": "y",
+        "accent": "#e8e3d7",
+        "size": 0.25,
+        "roughness": 0.18,
+        "metalness": 0.43,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "黑金展台",
+      "color": "#163846"
+    },
+    {
+      "id": "trim-a",
+      "type": "revolve",
+      "profile": "M1.366 .139 H1.41V.191H1.366Z M.987 .818H1.029V.868H.987Z M.871 .636H.899V.682H.871Z",
+      "finish": "brushed",
+      "name": "边缘镶铜",
+      "color": "#f2b461"
+    },
+    {
+      "id": "mount",
+      "type": "revolve",
+      "profile": "M0 .84H.516V.89L.475 .932L.369 .95Q.137 .979 .165 1.17H.196V1.264L.111 1.388L.116 1.492H0Z",
+      "finish": "brushed",
+      "color": "#db9d49"
+    },
+    {
+      "id": "star",
+      "type": "sphere",
+      "anchor": "center",
+      "pbr": {
+        "pattern": "terrazzo",
+        "axis": "y",
+        "accent": "#657c61",
+        "size": 2.445,
+        "roughness": 0.176,
+        "metalness": 0.37,
+        "wet": 0,
+        "relief": 0.121,
+        "wear": 0.32,
+        "variation": 0.196,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "motion": {
+        "to": [0, 2.762, 0],
+        "start": 0,
+        "end": 4,
+        "bend": 0,
+        "spin": 102,
+        "ease": "linear",
+        "face": true
+      },
+      "finish": "glaze",
+      "name": "铸铜星球",
+      "position": [0, 2.762, 0],
+      "scale": [1.004, 1.004, 1.004],
+      "color": "#1a585d",
+      "shape": 56
+    },
+    {
+      "id": "orbit-a",
+      "type": "torus",
+      "anchor": "center",
+      "motion": {
+        "to": [0, 2.762, 0],
+        "start": 0,
+        "end": 4,
+        "bend": 0,
+        "spin": 207,
+        "ease": "smooth",
+        "face": true
+      },
+      "finish": "brushed",
+      "name": "赤纬环",
+      "position": [0, 2.762, 0],
+      "rotation": [0, -24, 0],
+      "scale": [1.748, 1.748, 1.748],
+      "color": "#eab568",
+      "shape": 0.019
+    },
+    {
+      "id": "orbit-b",
+      "type": "torus",
+      "anchor": "center",
+      "motion": {
+        "to": [0, 2.762, 0],
+        "start": 0,
+        "end": 4,
+        "bend": 0,
+        "spin": -118,
+        "ease": "smooth",
+        "face": true
+      },
+      "finish": "brushed",
+      "name": "黄道环",
+      "position": [0, 2.762, 0],
+      "rotation": [0, 68, 0],
+      "scale": [1.461, 1.461, 1.461],
+      "color": "#c6944a",
+      "shape": 0.023
+    },
+    {
+      "id": "orbit-c",
+      "type": "torus",
+      "anchor": "center",
+      "finish": "brushed",
+      "name": "固定子午圈",
+      "position": [0, 2.762, 0],
+      "scale": [1.984, 1.984, 1.984],
+      "color": "#d6994a",
+      "shape": 0.028
+    },
+    {
+      "id": "orbit-d",
+      "type": "torus",
+      "anchor": "center",
+      "finish": "brushed",
+      "name": "刻度边",
+      "position": [0, 2.762, 0],
+      "scale": [2.122, 2.122, 2.122],
+      "color": "#f9d39a",
+      "shape": 0.006
+    },
+    {
+      "id": "lines",
+      "type": "torus",
+      "repeat": [
+        {
+          "count": 9,
+          "step": [0, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 20
+        }
+      ],
+      "anchor": "center",
+      "finish": "brushed",
+      "name": "经线",
+      "position": [0, 2.762, 0],
+      "scale": [0.854, 0.854, 0.854],
+      "color": "#edd0a1",
+      "shape": 0.012
+    },
+    {
+      "id": "parallel",
+      "type": "torus",
+      "anchor": "center",
+      "finish": "brushed",
+      "name": "纬线",
+      "position": [0, 2.762, 0],
+      "rotation": [90, 0, 0],
+      "scale": [0.853, 0.853, 0.853],
+      "color": "#dca65e",
+      "shape": 0.012
+    },
+    {
+      "id": "axial",
+      "type": "cylinder",
+      "anchor": "center",
+      "finish": "brushed",
+      "name": "贯轴",
+      "position": [0, 2.762, 0],
+      "scale": [0.045, 2.228, 0.045],
+      "color": "#f4b766",
+      "shape": 0.54
+    },
+    {
+      "id": "cap1",
+      "type": "sphere",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [0, -2.646, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "anchor": "center",
+      "finish": "glaze",
+      "name": "上支点",
+      "position": [0, 4.085, 0],
+      "scale": [0.163, 0.163, 0.163],
+      "color": "#f1cb77"
+    },
+    {
+      "id": "fin",
+      "type": "revolve",
+      "profile": "M0 4.062L.126 4.097V4.146L.079 4.193Q.181 4.306 0 4.41Z",
+      "finish": "brushed",
+      "name": "顶珠",
+      "color": "#d3b375"
+    },
+    {
+      "id": "scale",
+      "type": "extrude",
+      "profile": "M-.013 1.359H.013V1.448H-.013Z",
+      "bevel": 0.001,
+      "repeat": [
+        {
+          "count": 120,
+          "step": [0, 0, 0],
+          "axis": "z",
+          "pivot": [0, 0, 0],
+          "angle": 3
+        }
+      ],
+      "finish": "brushed",
+      "name": "分度",
+      "position": [0, 2.762, 0],
+      "color": "#ffce8a",
+      "shape": 0.035
+    },
+    {
+      "id": "scale2",
+      "type": "extrude",
+      "profile": "M-.03 1.271L.03 1.271L.03 1.478L-.03 1.478Z",
+      "bevel": 0.003,
+      "repeat": [
+        {
+          "count": 12,
+          "step": [0, 0, 0],
+          "axis": "z",
+          "pivot": [0, 0, 0],
+          "angle": 30
+        }
+      ],
+      "finish": "brushed",
+      "name": "主刻度",
+      "position": [0, 2.762, 0],
+      "color": "#cb883e",
+      "shape": 0.07
+    },
+    {
+      "id": "guide",
+      "type": "sweep",
+      "detail": 11,
+      "rail": [
+        [-0.793, 2.762, 0],
+        [-0.561, 2.607, 0.561],
+        [0, 2.542, 0.793],
+        [0.561, 2.607, 0.561],
+        [0.793, 2.762, 0],
+        [0.561, 2.917, -0.561],
+        [0, 2.982, -0.793],
+        [-0.561, 2.917, -0.561],
+        [-0.793, 2.762, 0]
+      ],
+      "finish": "brushed",
+      "name": "轨道",
+      "color": "#ffe2a6",
+      "shape": 0.011
+    },
+    {
+      "id": "satellite",
+      "type": "sphere",
+      "anchor": "center",
+      "motion": {
+        "to": [0, 0, 0],
+        "start": 0,
+        "end": 4,
+        "bend": 0,
+        "spin": 0,
+        "ease": "linear",
+        "face": false,
+        "track": "guide"
+      },
+      "finish": "glaze",
+      "name": "行星",
+      "scale": [0.177, 0.177, 0.177],
+      "color": "#cb733a"
+    },
+    {
+      "id": "north",
+      "type": "revolve",
+      "profile": "M.95 .416H.99V.63H.946Z",
+      "finish": "brushed",
+      "name": "底座带",
+      "color": "#cc8d4b"
+    },
+    {
+      "id": "foot-ticks",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 48,
+          "step": [0, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0.926],
+          "angle": 7.5
+        }
+      ],
+      "anchor": "center",
+      "finish": "brushed",
+      "name": "台基饰条",
+      "position": [0, 0.476, -0.926],
+      "scale": [0.084, 0.413, 0.073],
+      "color": "#dbad69"
+    },
+    {
+      "id": "vault",
+      "type": "extrude",
+      "profile": "M-6 6.166Q-3.555 8.945 0 8.946Q3.555 8.945 6 6.166L6 8.98H-6Z",
+      "pbr": {
+        "pattern": "timber",
+        "axis": "y",
+        "accent": "#4a2d18",
+        "size": 0.265,
+        "roughness": 0.458,
+        "metalness": 0.025,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "拱顶",
+      "position": [0, 0, 0.921],
+      "color": "#4a352d",
+      "shape": 16.88
+    },
+    {
+      "id": "lattice",
+      "type": "extrude",
+      "profile": "M-5.71 5.977Q-3.456 8.68 0 8.68Q3.456 8.68 5.71 5.977L5.71 6.42Q3.469 9 0 9Q-3.469 9 -5.71 6.42Z",
+      "repeat": [
+        {
+          "count": 5,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "柱间拱",
+      "position": [0, 0, -7],
+      "color": "#8b693f",
+      "shape": 0.23
+    },
+    {
+      "id": "columns",
+      "type": "revolve",
+      "profile": "M0 0H.376V.204H.34V.303L.278 .344 V.502 H.237L.203 5.56L.254 5.661H.29V5.733H.365V6.087H0Z",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [10.844, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "count": 5,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "plaster",
+        "axis": "y",
+        "accent": "#a79e8d",
+        "size": 1.673,
+        "roughness": 0.286,
+        "metalness": 0,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.74,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "柱廊",
+      "position": [-5.422, 0, -6.91],
+      "color": "#465f65"
+    },
+    {
+      "id": "trim",
+      "type": "revolve",
+      "profile": "M.209 .417H.322V.492H.21Z M.192 5.401H.228V5.462H.189Z M.209 5.603H.304V5.662H.209Z M.301 5.942H.399V6.047H.311Z",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [10.844, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "count": 5,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "黄铜柱础",
+      "position": [-5.422, 0, -6.91],
+      "color": "#c38943"
+    },
+    {
+      "id": "cove",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [11.24, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "metal",
+        "axis": "y",
+        "accent": "#877762",
+        "size": 0.09,
+        "roughness": 0.32,
+        "metalness": 0.49,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "檐口",
+      "position": [-5.62, 6.023, 0],
+      "scale": [0.76, 0.31, 15.12],
+      "color": "#94704a"
+    },
+    {
+      "id": "illum",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [10.48, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "luminous",
+      "name": "檐灯",
+      "position": [-5.24, 6.096, 0],
+      "scale": [0.062, 0.037, 15.12],
+      "color": "#ffcf88"
+    },
+    {
+      "id": "moon",
+      "type": "sphere",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [9.752, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "space": "assembly",
+          "count": 5,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "luminous",
+      "name": "壁灯",
+      "position": [-4.876, 2.866, -6.875],
+      "scale": [0.322, 0.322, 0.322],
+      "color": "#ffce95"
+    },
+    {
+      "id": "bases",
+      "type": "revolve",
+      "profile": "M0 2.74L.073 2.76 Q.069 2.852 .167 2.89L.17 2.938H0Z",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [9.752, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "count": 5,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "壁灯底座",
+      "position": [-4.876, 0, -6.875],
+      "color": "#d09e5d"
+    },
+    {
+      "id": "side",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [12.256, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "panels",
+        "axis": "y",
+        "accent": "#483931",
+        "size": 0.292,
+        "roughness": 0.5,
+        "metalness": 0.4,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "边墙背板",
+      "position": [-6.128, -0.253, 0.43],
+      "scale": [0.13, 7.46, 18],
+      "color": "#1d3944"
+    },
+    {
+      "id": "arm-l",
+      "type": "sweep",
+      "rail": [
+        [-5.309, 2.451, 0],
+        [-5.035, 2.498, 0],
+        [-4.883, 2.671, 0],
+        [-4.876, 2.827, 0]
+      ],
+      "repeat": [
+        {
+          "count": 5,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "壁托",
+      "position": [0, 0, -6.875],
+      "color": "#e3ab68",
+      "shape": 0.032
+    },
+    {
+      "id": "arm-r",
+      "type": "sweep",
+      "rail": [
+        [5.309, 2.451, 0],
+        [5.035, 2.498, 0],
+        [4.883, 2.671, 0],
+        [4.876, 2.827, 0]
+      ],
+      "repeat": [
+        {
+          "count": 5,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "壁托",
+      "position": [0, 0, -6.875],
+      "color": "#e3ab68",
+      "shape": 0.032
+    },
+    {
+      "id": "brace",
+      "type": "revolve",
+      "profile": "M.187 2.395H.253V2.514H.187Z",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [10.844, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "count": 5,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "壁灯座箍",
+      "position": [-5.422, 0, -6.91],
+      "color": "#af874d"
+    },
+    {
+      "id": "badge",
+      "type": "box",
+      "graphic": {
+        "caption": "O R B I T   /   03",
+        "ink": "#f8d38e",
+        "paper": "#3c2b1e",
+        "aspect": 3.44,
+        "textSize": 0.378,
+        "textY": 0,
+        "weight": 650,
+        "plane": "xy",
+        "layers": []
+      },
+      "name": "铭牌",
+      "position": [0, 0.437, 1.025],
+      "scale": [0.567, 0.149, 0.082],
+      "color": "#ffffff",
+      "shape": 0.038
+    },
+    {
+      "id": "marble",
+      "type": "revolve",
+      "profile": "M2.431 -.003H2.462V.006H2.431Z M2.536 -.003H2.604V.006H2.536Z",
+      "finish": "brushed",
+      "name": "地面镶边",
+      "color": "#94623d"
+    },
+    {
+      "id": "armature",
+      "type": "cylinder",
+      "anchor": "center",
+      "finish": "brushed",
+      "position": [0, 2.762, 0],
+      "rotation": [0, 0, -90],
+      "scale": [0.036, 1.292, 0.036],
+      "color": "#ce9646"
+    }
+  ],
+  "camera": {
+    "keys": [
+      {
+        "time": 0,
+        "position": [3.584, 2.353, 6.465],
+        "target": [-0.06, 2.37, -0.81],
+        "fov": 51
+      },
+      {
+        "time": 2,
+        "position": [0.143, 1.718, 7.19],
+        "target": [0, 2.293, -0.612],
+        "fov": 46.5
+      },
+      {
+        "time": 4,
+        "position": [-2.185, 1.233, 5.37],
+        "target": [0, 2.372, -0.415],
+        "fov": 47.52
+      }
+    ],
+    "follow": "",
+    "ease": "spline"
+  },
+  "select": "orbit-c",
+  "frame": 92
+}

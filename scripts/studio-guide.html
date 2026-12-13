@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file:; media-src 'self' file:">
+<title>Particle Studio 1.2 · 镜头工作台</title>
+<style>
+:root{color-scheme:dark;--fg:#eef2f5;--soft:#afbbc8;--line:#303b46;--ink:#0e1319;--mint:#8be5c8;--pane:#161e25;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;background:var(--ink);color:var(--fg)}
+*{box-sizing:border-box}body{margin:0}main{width:min(1220px,92vw);margin:auto;padding:0 0 64px}
+header,footer,.row,.links,nav{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+header,footer{padding:22px 0;border-bottom:1px solid var(--line);font-size:14px}header span{color:var(--mint);letter-spacing:.03em}
+header .name{color:var(--fg);font-weight:700;font-size:17px;margin-right:6px}
+header :last-child{margin-left:auto;color:var(--soft)}
+header svg{width:32px;height:32px}
+h1,h2,h3,p{margin:0}h1{margin:30px 0 10px;font-size:clamp(26px,3vw,38px);letter-spacing:.01em;font-weight:600}h2{font-size:24px;font-weight:600}h3{font-size:16px;line-height:1.65;font-weight:600}
+p,ol,li{line-height:1.85;color:var(--soft);font-size:14px}ol{padding-left:20px;margin-bottom:0}
+b{color:var(--fg);font-weight:600}code,kbd{font-family:Consolas,"Microsoft YaHei UI",monospace;color:#c2e7df;overflow-wrap:anywhere}
+kbd{font-size:13px;border:1px solid var(--line);border-radius:4px;background:#19212b;padding:1px 6px}
+a,button{color:var(--mint);text-decoration:none;cursor:pointer;border:1px solid var(--line);border-radius:6px;background:transparent;font:inherit;font-size:14px;padding:8px 13px;transition:background .15s}
+a:hover,button:hover{background:#25323a;border-color:#608176;color:#fff}
+button:focus-visible,a:focus-visible,video:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+nav{gap:6px;margin:24px 0 13px}nav button{color:var(--soft);font-size:14px;border-color:transparent;padding:8px 14px}
+nav button[aria-pressed=true]{background:#1d3f38;border-color:#3b7062;color:#bdffe9}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 344px;background:var(--pane);border:1px solid var(--line);border-radius:11px;overflow:hidden}
+.plate{background:#080c10;display:grid;place-items:center;min-height:380px;position:relative;aspect-ratio:auto}
+.plate img,.plate video{width:100%;max-height:min(510px,60vh);object-fit:contain;display:block}
+.plate img[data-motion=yes]{cursor:pointer}
+#play{position:absolute;bottom:18px;left:18px;display:flex;align-items:center;gap:9px;background:#091017de;color:white;font-size:13px;font-weight:600;letter-spacing:.02em;border:1px solid #b6c6d54d;backdrop-filter:blur(8px);padding:9px 15px;border-radius:24px}
+#play::before{content:"";width:0;height:0;border:6px solid transparent;border-left:10px solid #9bf0d1;border-right:0}
+#play:hover{background:#18342f;color:#beffe8;border-color:var(--mint)}
+[hidden]{display:none!important}.chips{color:#b8c7d8;font-size:13px;font-feature-settings:"tnum";margin-top:8px}
+aside{padding:26px;display:flex;flex-direction:column;align-items:flex-start;gap:16px;border-left:1px solid var(--line)}aside p{font-size:14px}
+small{color:var(--mint);letter-spacing:.045em;font-weight:600;font-size:12px}
+#brief{border-left:2px solid #5cc4a9;padding:1px 0 0 13px;color:#e6f6f4;line-height:1.74}
+#copy{margin-top:auto;background:var(--mint);color:#102d26;font-weight:600;border:0}#copy:hover{background:#bcffeb}
+.links{margin:14px 0 32px;gap:10px}.links span{font-size:13px;color:var(--soft);margin-right:auto}.links a{font-size:13px;padding:6px 10px}
+.info{display:grid;grid-template-columns:1fr 1fr;gap:36px;border-block:1px solid var(--line);padding:28px 0}
+.info h3{color:var(--fg)}.info h3 span{font-size:15px;color:var(--mint);margin-right:10px}
+.info p{margin-top:10px}.info code{font-size:13px}
+.shotcode{padding:12px 14px;background:#090e13;color:#c4e6df;border:1px solid #2b3947;border-radius:6px;margin-top:14px;display:block;line-height:1.7;user-select:all}
+.manual{display:grid;grid-template-columns:1.37fr 1fr;gap:32px;align-items:center;padding:34px 0}
+.manual img{width:100%;border:1px solid var(--line);border-radius:8px;display:block}.manual a{padding:0;border:0}
+.manual p{margin-top:14px}footer{border-block:1px solid var(--line);color:var(--soft);font-size:13px;line-height:1.7}footer a{font-size:13px}
+@media(max-width:960px){.work{grid-template-columns:minmax(0,1fr) 275px}aside{padding:18px}main{width:94vw}.plate{min-height:300px}.info,.manual{gap:20px}.links span{width:100%}}
+@media(max-width:760px){.work,.info,.manual{grid-template-columns:1fr}.plate{min-height:180px}.plate img,.plate video{max-height:52vh}aside{border-left:0;border-top:1px solid var(--line)}nav button{padding:6px 9px}header :last-child{margin-left:0;width:100%}h1{margin-top:14px}.manual{padding:20px 0}.links{margin-bottom:16px}}
+</style></head><body><main>
+<header><svg viewBox="0 0 40 40" fill="none" stroke="#8be5c8" stroke-width="1.8" aria-hidden="true">
+<ellipse cx="20" cy="20" rx="18" ry="8" transform="rotate(-42 20 20)"/><ellipse cx="20" cy="20" rx="18" ry="8" transform="rotate(42 20 20)"/><circle cx="20" cy="20" r="2.5" fill="#8be5c8"/></svg>
+<span class="name">Particle Studio</span><span>1.2.0　建模与动画</span><span>Windows x64　/　离线入门</span></header>
+<h1>从一句镜头描述，到可编辑工程</h1>
+<p>选择一个例子。可以让 Codex 调用软件，也可以直接在桌面调路线、光线和机位。下面的画面都来自本版软件实渲。</p>
+<nav aria-label="选择示例"></nav>
+<div class="work">
+<div class="plate"><video id="video" controls playsinline muted loop preload="metadata" hidden></video><img id="poster" alt="当前帧预览"><button id="play" hidden>播放镜头</button></div>
+<aside aria-live="polite"><div><small id="eyebrow"></small><h2 id="title"></h2><div class="chips" id="meta"></div></div>
+<p id="description"></p><p id="brief"></p><button id="copy">复制给 Codex</button>
+</aside></div>
+<div class="links"><span id="location"></span><a id="proof">六帧检查图</a><a id="detail">单件动作检查</a><a id="source">查看配方</a><a id="project">保存工程副本</a></div>
+<section class="info"><div><h3><span>01</span>让 Codex 来做</h3>
+<ol><li>解压整个工具包，保持 EXE 和「AI镜头工具包」文件夹同级。</li>
+<li>在 Codex 中打开 <b>AI镜头工具包</b> 目录，粘贴上方的描述。助手使用项目内的 <code>$particle-studio-director</code> 将要求转成配方，调用本地引擎。修改时一并提供原 .pms。</li>
+<li>先让助手查看检查图再导出。每次用新目录保存，不覆盖旧工程。</li></ol>
+</div><div><h3><span>02</span>自己调整</h3><p>双击 <b>Particle-Model-Studio-1.2.0-Windows-x64-Lite.exe</b>，将左上方所选示例对应的 <code>scene.pms</code> 拖入窗口，或用 <kbd>Ctrl+O</kbd> 打开。</p>
+<p>从头做：<kbd>Ctrl+N</kbd> → 从镜头配方创建。选择样例，或在建模界面拖入 JSON。检查后应用，<kbd>Ctrl+Z</kbd> 可撤销整次调整。</p>
+<code id="recipe" class="shotcode"></code></div></section>
+<section class="manual">
+<a href="示范工程/路线编辑.png"><img src="示范工程/路线编辑.png" alt="运动面板及实际跟拍界面"></a>
+<div><small>工作台实图　/　点图放大</small><h2>接着改，不必重新搭景</h2>
+<p><b>运动：</b>在俯视图直接拖动起点、终点或弯曲控制点。点击单件动作检查，观察脚步与关节。也可导入含动作的独立 GLB。</p>
+<p><b>环境：</b>保留演员和机位，用暮色、蓝调、晨雾切换天色。棚拍可独立调主光、补光和轮廓光。</p>
+<p><b>镜头：</b>选主体后自动取景，或在自由视图手动记录机位。六帧检查里点击一帧会跳到对应位置。</p>
+<p><b>交付：</b><kbd>Ctrl+S</kbd> 留下工程，建模输出导出无声 MP4、当前帧 PNG 或静态 GLB。内置行人适合中远景。</p>
+</div></section>
+<footer><span>桌面版不依赖 Node.js；使用附带的 CLI 或 MCP 时需 Node.js 22+。</span>
+<a href="AI镜头工具包/docs/STUDIO_WORKFLOW.md">操作说明</a><a href="AI镜头工具包/docs/AI_AUTOMATION.md">连接与参数</a></footer>
+</main>
+<script>
+const samples=/*SHOT_LIST*/[];
+const $=id=>document.getElementById(id);
+const show=i=>{
+  const sample=samples[i],meta=sample.result,base='示范工程/'+sample.id+'/';
+  document.querySelectorAll('nav button').forEach((el,index)=>el.setAttribute('aria-pressed',String(i===index)));
+  $('title').textContent=sample.name;$('eyebrow').textContent=sample.subtitle;
+  $('description').textContent=sample.note;
+  $('brief').textContent=sample.copy;$('copy').textContent='复制给 Codex';
+  $('meta').textContent=meta.size.join(' × ')+'　'+meta.fps+' fps　'+meta.duration+' 秒';
+  $('location').textContent=base+'scene.pms';
+  $('recipe').textContent=sample.code||'配方：examples/shots/'+sample.source+'.json';
+  for(const [key,name] of Object.entries({proof:'proof.png',source:'plan.json',detail:'detail.png',project:'scene.pms'})){
+    $(key).href=base+name;
+    $(key).hidden=key==='detail'&&!meta.artifacts.detail;
+  }
+  $('project').download=sample.name+'.pms';
+  const movie=$('video'),pic=$('poster');
+  movie.pause();movie.hidden=true;pic.hidden=false;
+  $('play').hidden=!meta.artifacts.video;
+  $('play').textContent='播放镜头  ·  '+meta.duration+' 秒';
+  pic.dataset.motion=meta.artifacts.video?'yes':'no';
+  pic.src=base+'frame.png';pic.alt=sample.name+' · 软件实际渲染';
+  if(!meta.artifacts.video){movie.removeAttribute('src');movie.load();}
+  else {movie.poster=pic.src;movie.src=base+meta.artifacts.video;movie.load();}
+};
+function start(){
+  if($('play').hidden)return;
+  $('play').hidden=true;$('poster').hidden=true;
+  const video=$('video');
+  video.hidden=false;video.focus({preventScroll:true});
+  video.play().catch(()=>{});
+}
+$('play').onclick=start;
+$('poster').onclick=start;
+samples.forEach((item,i)=>{
+  const button=document.createElement('button');button.textContent=item.name;
+  button.onclick=()=>show(i);document.querySelector('nav').append(button);
+});
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText('用 $particle-studio-director。'+$('brief').textContent);$('copy').textContent='已复制';}
+  catch{const r=document.createRange();r.selectNodeContents($('brief'));window.getSelection().removeAllRanges();window.getSelection().addRange(r);$('copy').textContent='已选中，按 Ctrl+C 复制';}
+};
+show(0);
+</script>
+</body></html>

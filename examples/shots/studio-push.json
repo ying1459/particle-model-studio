@@ -1,0 +1,48 @@
+{
+  "template": "studio",
+  "set": {
+    "duration": 3,
+    "width": 1080,
+    "height": 1080,
+    "fps": 24,
+    "quality": "fine",
+    "backdrop": "#405469",
+    "lightAngle": -61,
+    "fillPower": 1.1,
+    "rimPower": 2.75
+  },
+  "objects": [
+    {
+      "id": "ceramic",
+      "type": "vase",
+      "name": "釉瓷",
+      "shape": 0.49,
+      "finish": "glaze",
+      "color": "#99c8b6",
+      "position": [
+        0,
+        0.124,
+        0
+      ]
+    },
+    {
+      "id": "stand",
+      "type": "cylinder",
+      "shape": 0.5,
+      "scale": [
+        1.68,
+        0.1,
+        1.68
+      ],
+      "finish": "brushed",
+      "color": "#b49e81"
+    }
+  ],
+  "compose": {
+    "subject": "ceramic",
+    "style": "push",
+    "tilt": 14,
+    "fill": 0.74
+  },
+  "frame": 69
+}

@@ -25,7 +25,7 @@ export async function startAutomationServer(dispatch, options = {}) {
     socket.on('data', (chunk) => {
       if (received) return;
       buffer += chunk;
-      if (buffer.length > 65536) { received = true; send({ error: { code: 'REQUEST_TOO_LARGE', message: 'Maximum request size is 64 KiB.' } }); return; }
+      if (buffer.length > 524288) { received = true; send({ error: { code: 'REQUEST_TOO_LARGE', message: 'Maximum request size is 512 KiB.' } }); return; }
       const end = buffer.indexOf('\n');
       if (end < 0) return;
       received = true;

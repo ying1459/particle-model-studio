@@ -1,0 +1,4 @@
+interface:
+  display_name: "Particle Studio 镜头导演"
+  short_description: "从零建模、复用部件、试光和验证可编辑三维镜头"
+  default_prompt: "用 $particle-studio-director 优先调用软件已有的建模和物理能力，按引用修改，检查实际画面再交付。"

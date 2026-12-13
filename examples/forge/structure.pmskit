@@ -1,0 +1,27 @@
+{
+  "format":"pms-kit/1",
+  "components":[
+    {"id":"portal","name":"两坡桁架 · 标准跨",
+      "parts":[
+        {"id":"post","type":"extrude","name":"立柱","profile":"M-.127 0L.127 0L.127 4.7L.235 5.82L.235 6.1L-.235 6.1L-.235 5.82L-.127 4.7Z","shape":0.24,"bevel":0.013,"position":[-7.8,0,0],"color":"#23504f","finish":"brushed","repeat":[{"count":2,"step":[15.6,0,0]}]},
+        {"id":"shoe","type":"box","name":"柱脚","shape":0.032,"scale":[0.46,0.58,0.51],"position":[-7.8,0,0],"color":"#42645a","repeat":[{"count":2,"step":[15.6,0,0],"space":"assembly"}]},
+        {"id":"trim","type":"box","name":"柱脚箍","shape":0.06,"scale":[0.486,0.088,0.55],"position":[-7.8,0.52,0],"color":"#b38955","finish":"brushed","repeat":[{"count":2,"step":[15.6,0,0],"space":"assembly"}]},
+        {"id":"roof","type":"extrude","name":"屋架上弦","profile":"M-8.16 5.95L0 9.89L8.16 5.95L8.16 6.19L0 10.14L-8.16 6.19Z","shape":0.247,"bevel":0.008,"color":"#30504c","finish":"brushed"},
+        {"id":"arc","type":"sweep","name":"弧形下弦","rail":[[-7.8,4.84,0],[-6.9,5.68,0],[-5,6.92,0],[-2.55,7.95,0],[0,8.31,0],[2.55,7.95,0],[5,6.92,0],[6.9,5.68,0],[7.8,4.84,0]],"shape":0.084,"color":"#315451","finish":"brushed","detail":5},
+        {"id":"lace","type":"sweep","name":"三角腹杆","rail":[[-7.8,6.17,0],[-7.06,5.56,0],[-6.39,6.82,0],[-5.54,6.6,0],[-4.7,7.64,0],[-3.81,7.49,0],[-2.73,8.586,0],[-1.61,8.158,0],[0,9.921,0],[1.61,8.158,0],[2.73,8.586,0],[3.81,7.49,0],[4.7,7.64,0],[5.54,6.6,0],[6.39,6.82,0],[7.06,5.56,0],[7.8,6.17,0]],"smooth":false,"shape":0.043,"detail":3,"color":"#3f625c","finish":"brushed"},
+        {"id":"stem","type":"cylinder","shape":0.5,"scale":[0.08,2.02,0.08],"position":[0,7.5,0],"color":"#856344","finish":"brushed"},
+        {"id":"light","type":"sphere","scale":[0.55,0.55,0.55],"position":[0,6.929,0],"color":"#ffd39c","finish":"luminous","shape":18},
+        {"id":"shade","type":"revolve","name":"吊灯罩","profile":"M0 7.36L.48 7.36L.16 7.61L.084 7.666L0 7.666Z","shape":360,"color":"#a87143","finish":"brushed"}
+      ],
+      "controls":[{"key":"diameter","label":"吊灯尺寸","min":0.38,"max":0.79,"value":0.55,"targets":[{"part":"light","field":"scale.x"},{"part":"light","field":"scale.y"},{"part":"light","field":"scale.z"},{"part":"light","field":"position.y","offset":7.238,"factor":-0.57}]}]
+    },
+    {"id":"banister","name":"连续护栏",
+      "parts":[
+        {"id":"post","name":"立杆","type":"cylinder","position":[0,0,0],"scale":[0.063,0.77,0.063],"color":"#edf2e4","repeat":[{"count":4,"step":[0,0,0.3],"space":"assembly"}]},
+        {"id":"shoe","type":"cylinder","position":[0,0,0],"scale":[0.11,0.12,0.11],"color":"#b7b8a6","repeat":[{"count":4,"step":[0,0,0.3],"space":"assembly"}]},
+        {"id":"rail","type":"sweep","name":"木扶手","rail":[[0,0.96,-0.15],[0,0.96,1.05]],"shape":0.055,"color":"#9d6436","finish":"wood"},
+        {"id":"trim","type":"sweep","name":"横杆","rail":[[0,0.62,-0.15],[0,0.62,1.05]],"shape":0.029,"color":"#e8e7cf"}
+      ]
+    }
+  ]
+}

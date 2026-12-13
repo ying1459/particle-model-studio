@@ -2,6 +2,14 @@
 
 Particle Model Studio uses third-party open-source software, including Three.js, Electron, Vite, MediaPipe Tasks Vision, GaussianSplats3D, FFmpeg, Playwright, Lucide and their transitive dependencies. Those components remain subject to their respective licenses.
 
+## NeDO learned optimizer
+
+The optional cloth setting "NeDO 辅助 + XPBD" uses the Neural Deformable Optimizer by Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin and Anka He. Source and model: https://github.com/zhojyu/nedo at revision 8124a20d8c7964363c15894e8ec17691702f2ab3, checkpoint checkpoints/2026-12-05.pt. The upstream repository is licensed under Apache License 2.0; see src/modeling/neural/LICENSE-NeDO.txt (installed in resources/licenses/LICENSE-NeDO.txt).
+
+Changes in Particle Model Studio: transposed FP32 numeric tensors (nedo-1205.bin), reimplementation of the learned graph update in JavaScript with a local CPU WebAssembly SIMD matrix kernel, damped spring incremental potential, acceptance by energy decrease and a separate XPBD contact solver. The package does not contain upstream example videos, garment or body datasets, the original CUDA simulator, or a Python checkpoint loader. Reproducible conversion and independent checks are under tools/neural. Upstream benchmarks and non-penetration claims do not apply to this implementation.
+
+AssemblyScript is used only to compile the project's own small SIMD kernel. The open source compiler is available at https://github.com/AssemblyScript/assemblyscript.
+
 ## Apple ml-sharp
 
 The optional Full SHARP release contains Apple ml-sharp software and the Apple Machine Learning Research Model.

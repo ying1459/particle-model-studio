@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 210">
+ <title>三孔扣板 · editable compound profile</title>
+ <g transform="translate(12 8)">
+  <path fill="#245764" d="M18 177 C6 177 -3 164 4 145 L44 43 Q51 20 73 20 H127 Q148 -9 169 20 H223 Q245 20 252 43 L292 145 C300 166 290 177 278 177 Z"/>
+  <circle fill="#bc7844" cx="54" cy="137" r="17"/>
+  <circle fill="#bc7844" cx="242" cy="137" r="17"/>
+  <rect fill="#193944" x="91" y="56" width="114" height="62" rx="18"/>
+ </g>
+</svg>

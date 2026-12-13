@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Particle Model Studio</title>
+    <link rel="icon" type="image/png" href="./build/app-icon.png" />
     <script type="module" src="/src/main.js"></script>
   </head>
   <body>
@@ -308,11 +309,11 @@
             <span id="flowMotionStatus" class="flow-motion-status is-still">已静止</span>
           </summary>
           <div class="flow-quick-actions" role="group" aria-label="消散快速操作">
-            <button id="previewFlow" class="primary" type="button" title="为当前模型应用粒子化、细颗粒和适量辉光，可撤销">一键预览</button>
+            <button id="previewFlow" class="primary" type="button" aria-describedby="flowPreviewHint" title="套用当前风格的起始外观，不改镜头与关键帧">应用消散</button>
             <button id="toggleFlowMotion" class="secondary" type="button" aria-pressed="false">播放流动</button>
-            <button id="restoreFlowShape" class="secondary" type="button">完整形态</button>
+            <button id="restoreFlowShape" class="secondary" type="button" title="恢复完整粒子形态并停止流动，不撤销外观设置">完整形态</button>
           </div>
-          <p id="flowPreviewHint" class="hint" aria-live="polite">先点一键预览，再拖动消散进度；播放流动只改变风场，不推进消散进度。</p>
+          <p id="flowPreviewHint" class="hint">应用消散会重设当前模型的粒子、进度和辉光。用 Ctrl+Z 撤销。</p>
           <div class="flow-style-cards" role="group" aria-label="一键粒子流风格">
             <button class="flow-style-card is-active" type="button" data-flow-style="fluid-ribbon" aria-pressed="true">
               <strong>流体丝带</strong>
@@ -372,7 +373,7 @@
           </div>
           <button id="resetFlowStyle" class="secondary full-width" type="button">恢复当前风格默认值</button>
           <p id="flowStyleDescription" class="hint">连续束状流线，适合产品、角色和有机形体的丝滑消散。</p>
-          <p class="hint flow-selection-hint">风格切换保留进度、颜色和速度。一键预览会重设当前模型的消散与颗粒外观，可用 Ctrl+Z 撤销；不改镜头和关键帧。</p>
+          <p class="hint">切换风格保留进度、颜色和速度。播放流动只改变风场，不推进消散进度。</p>
         </details>
 
         <details class="modifier-section particle-mode-only">
@@ -1092,7 +1093,7 @@
           </div>
           <p class="camera-mode-hint" id="cameraModeHint">相机大小调整场景中的相机线框和手柄；焦段控制最终取景，景深参数可独立 K 帧。</p>
           <div class="timeline-wrap">
-            <input id="timeline" type="range" min="0" max="5" step="0.01" value="0" />
+            <input id="timeline" aria-label="时间轴播放头" type="range" min="0" max="5" step="0.01" value="0" />
             <div id="timelineMarkers" class="timeline-markers" aria-hidden="true"></div>
           </div>
           <div class="camera-actions">
@@ -1177,7 +1178,7 @@
               <input id="exportWidth" type="number" min="128" max="7680" step="16" value="1920" />
             </label>
             <label>
-              <span>高</span>
+              <span id="exportHeightLabel">高</span>
               <input id="exportHeight" type="number" min="128" max="4320" step="16" value="1080" />
             </label>
             <label>

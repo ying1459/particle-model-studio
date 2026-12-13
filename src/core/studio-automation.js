@@ -1,3 +1,9 @@
+import { MODEL_PRESETS, MODEL_TYPES, MODEL_LIMIT, ENV_FIELDS, SHOT_FIELDS, STAGE_FIELDS, MODEL_FINISHES, SKIES, STAGE_LOOKS, HORIZONS } from './modeling-recipe.js';
+
+import { LENS_FIELDS, PATTERNS, MATERIAL_FIELDS, STUDIO_PIPELINES } from './scene-look.js';
+import { STATIC_TYPES, SCATTER_FIELDS, COLLIDERS, ANCHORS, SIM_FIELDS, SURFACE_FIELDS, COMPONENT_LIMIT, FORM_LIMITS } from './form-tools.js';
+import { LINK_FIELD } from './assembly-kit.js';
+
 // The same discoverable contract is used by the desktop bridge, CLI and MCP.
 const number = (minimum, maximum) => ({ type: 'number', minimum, maximum });
 const integer = (minimum, maximum) => ({ type: 'integer', minimum, maximum });
@@ -24,7 +30,92 @@ const optionProperties = {
   useTexture: boolean, autoRotate: boolean
 };
 
+const array=(items,minItems,maxItems)=>({type:'array',items,minItems,maxItems});
+const choice=values=>({ type:'string',enum:values });
+const subjectId={type:'string',pattern:'^[a-zA-Z0-9_-]{1,80}$'};
+const xyz=array(number(-500,500),3,3);
+const sceneFrame=integer(1,7200);
+const quality=choice(['standard','fine','cinema']);
+const movement=object({track:{type:'string',maxLength:80},enabled:boolean,to:xyz,start:number(0,120),end:number(.001,120),spin:number(-3600,3600),
+  bend:number(-100,100),face:boolean,roll:boolean,ease:choice(['linear','smooth','gravity'])});
+const camera=object({
+  follow:{type:'string',maxLength:80},ease:choice(['linear','smooth','spline']),
+  keys:array(object({time:number(0,120),position:xyz,target:xyz,fov:number(8,100)},['time','position','target']),0,48)
+});
+const sceneSettings=object({
+  ...Object.fromEntries(Object.entries({...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS}).map(([key,[,min,max,step]])=>[key,
+    step===1?integer(min,max):number(min,max)])),
+  environment:boolean,probe:xyz,pipeline:choice(Object.keys(STUDIO_PIPELINES)),horizon:choice(Object.keys(HORIZONS)),floor:boolean,atmosphere:choice(Object.keys(SKIES)),backdrop:optionProperties.colorA,width:integer(128,3840),height:integer(128,2160),fps:integer(1,60),duration:number(.25,120),quality,hardware:boolean
+});
+const numericFields=specs=>Object.fromEntries(Object.entries(specs).map(([key,[,min,max,step]])=>[key,step===1?integer(min,max):number(min,max)]));
+const azimuth=choice(['x','y','z']);
+const repeat=array(object({
+  count:integer(1,FORM_LIMITS.copies),space:choice(['local','assembly']),step:xyz,pivot:xyz,angle:number(-360,360),axis:azimuth
+},['count']),0,2);
+const keyValue=object({key:subjectId,value:number(-10000,10000)},['key','value']);
+const sim=object({...numericFields(SIM_FIELDS),pin:choice(Object.keys(ANCHORS)),solver:choice(['xpbd','nedo']),
+  pins:array(array(number(0,1),2,2),1,64),
+  handles:array(object({target:subjectId,u:number(0,1),v:number(0,1),radius:number(0,.5)},['target','u','v']),0,12),
+  wind:array(number(-30,30),3,3),self:boolean});
+const surface=object({...numericFields(SURFACE_FIELDS),impulses:array(object({
+  time:number(0,120),x:number(-50,50),z:number(-50,50),strength:number(0,3)
+},['x','z','time']),0,24)});
+const graphic=object({
+  enabled:boolean,caption:{type:'string',maxLength:80},ink:optionProperties.colorA,paper:optionProperties.colorA,
+  aspect:number(.1,10),plane:choice(['xy','xz','zy']),textSize:number(.025,1),textY:number(-.5,.5),weight:number(100,950),
+  layers:array(object({profile:{type:'string',minLength:1,maxLength:24576},fill:optionProperties.colorA,outline:optionProperties.colorA,
+    stroke:number(0,.4),count:integer(1,64),angle:number(-360,360)},['profile']),0,48)
+});
+const form={
+  graphic,anchor:choice(['native','base','center']),
+  id:subjectId,type:choice(STATIC_TYPES),name:{type:'string',minLength:1,maxLength:40},position:xyz,
+  rotation:array(number(-3600,3600),3,3),scale:array(number(.03,100),3,3),shape:number(-3,360),
+  pbr:object({enabled:boolean,pattern:choice(Object.keys(PATTERNS)),accent:optionProperties.colorA,axis:azimuth,...numericFields(MATERIAL_FIELDS)}),
+  color:optionProperties.colorA,finish:choice(Object.keys(MODEL_FINISHES)),visible:boolean,repeat,
+  profile:{type:'string',minLength:1,maxLength:24576},detail:integer(2,48),bevel:number(0,.5),
+  rail:array(xyz,2,96),frame:choice(['transport','level']),smooth:boolean,twist:number(-1440,1440),endScale:number(.01,10)
+};
+const binding=object({part:subjectId,field:{type:'string',pattern:LINK_FIELD.source,maxLength:48},
+  factor:number(-10000,10000),offset:number(-10000,10000),round:boolean,reciprocal:boolean},['part','field']);
+const parameter=object({...keyValue.properties,label:form.name,min:number(-10000,10000),max:number(-10000,10000),
+  targets:array(binding,1,96)},['key','min','max','value','targets']);
+const definition=object({id:subjectId,name:form.name,parts:array(object(form,['id','type']),1,64),controls:array(parameter,0,24)},['id','parts']);
+const lightVariant=object(Object.fromEntries(Object.entries(sceneSettings.properties)
+  .filter(([key])=>['pipeline','atmosphere','environment','backdrop','horizon','probe',...Object.keys(ENV_FIELDS),...Object.keys(LENS_FIELDS),...Object.keys(STAGE_FIELDS)].includes(key))));
+const actor=object({
+  ...form,type:choice(Object.keys(MODEL_TYPES)),variant:integer(0,1),motion:movement,source:subjectId,params:array(keyValue,0,24),
+  along:object({track:{type:'string',maxLength:80},count:integer(1,256),start:number(0,1),end:number(0,1),align:choice(['none','yaw','tangent','span']),level:number(-500,500),tints:array(optionProperties.colorA,0,16)}),
+  scatter:object({...numericFields(SCATTER_FIELDS),enabled:boolean,spread:array(number(0,200),3,3),tints:array(optionProperties.colorA,0,16)}),
+  buoy:object({release:choice(['follow','ballistic']),water:{type:'string',maxLength:80},draft:number(0,1),rock:number(0,3),drift:number(0,2)}),
+  sim,surface,collider:choice(COLLIDERS),
+  asset:subjectId,clip:integer(-1,199),stride:number(0,8),rate:number(0,4),inPlace:boolean,bag:boolean
+},['id']);
+const revision=integer(0,Number.MAX_SAFE_INTEGER);
+const fixture=object({id:subjectId,name:form.name,kind:choice(['panel','point','spot']),gobo:{type:'string',maxLength:80},angle:number(2,84),penumbra:number(0,1),position:xyz,target:xyz,color:form.color,
+  power:number(0,500),range:number(.05,200),width:number(.02,100),height:number(.02,100),visible:boolean},['id']);
+const shotPlan=object({
+  fixtures:array(fixture,1,8),removeFixtures:array(subjectId,1,8),
+  blank:{type:'boolean',enum:[true]},components:array(definition,1,COMPONENT_LIMIT),removeComponents:array(subjectId,1,COMPONENT_LIMIT),
+  template:choice(Object.keys(MODEL_PRESETS)),look:choice([...Object.keys(SKIES),...Object.keys(STAGE_LOOKS)]),set:sceneSettings,objects:array(actor,0,MODEL_LIMIT),remove:array(subjectId,0,MODEL_LIMIT),
+  camera,compose:object({subject:subjectId,style:choice(['frame','push','follow','orbit']),fill:number(.15,.95),
+    arc:number(-360,360),angle:number(-360,360),tilt:number(-45,80),fov:number(8,100)}),
+  select:subjectId,frame:sceneFrame,dryRun:boolean,retime:boolean,revision
+});
+
 export const AUTOMATION_METHODS = Object.freeze({
+  scene_catalog: {description:'Read available modeling templates, geometry library, editable fields, units, motion and camera recipe. Optional support query (e.g. GI, DLSS, PCSS, 布料 or WA03) instead returns reviewed support levels, scope, limitations and evidence. Partial and imported-only are not native implementations. Check before promising features.',readOnly:true,schema:object({support:{type:'string',minLength:1,maxLength:128}})},
+  scene_read: {description:'Inspect the reusable 3D shot, objects, available GLB clips, revision, timing and warnings. No embedded binary data.',readOnly:true,schema:object()},
+  scene_apply: {description:'Create or patch geometry and a 3D shot in one undoable edit. blank:true starts empty. Build SVG profiles, arrays, components, cloth and water via scene_catalog. Omit blank/template to edit current state; look relights without rebuilding. Upsert objects by id. Use compose with subject ID to auto-frame (frame, push, follow, orbit), or specify camera keys. retime scales routes and keys with set.duration. Optional dryRun validates without mutation; revision checks stale edits. Frame numbers are 1-based; motion and camera times are seconds.',schema:shotPlan},
+  scene_import: {description:'Add an offline self-contained GLB (up to 32 MiB) to the modeling shot. Returns the id and embedded animation clips. Does not replace the particle scene.',schema:object({path:string,id:subjectId,position:xyz,height:number(.05,50),revision},['path'])},
+  scene_preview: {description:'See the actual modeling camera as PNG, or a contact sheet of up to 9 one-based frames. Optional subject isolates one object, or compare 2-9 lighting variations at one frame via looks. Returns tone metrics, projected bounds and simulation diagnostics. Does not change the playhead.',schema:object({
+    frames:array(sceneFrame,1,9),looks:array(lightVariant,2,9),audit:boolean,subject:subjectId,width:integer(128,3840),height:integer(128,2160),outputPath:string,overwrite:boolean,revision
+  })},
+  scene_export: {description:'Render the active modeling shot to an absolute .mp4, or bake visible/selected objects to .glb. Returns a job ID. Read scene_job for progress. Never overwrites without explicit overwrite=true.',schema:object({
+    path:string,overwrite:boolean,selectedOnly:boolean,revision
+  },['path'])},
+  scene_job: {description:'Check a scene_export job. Status is running, complete, cancelled or failed.',readOnly:true,schema:object({id:subjectId},['id'])},
+  scene_cancel: {description:'Cancel a running scene_export by job ID. Preserves the prior output.',schema:object({id:subjectId},['id'])},
+  redo: {description:'Redo one undone edit in the active workspace.',schema:object()},
   status: { description: 'Read readiness, selected model, model IDs, parameters, camera and keyframe counts. Start here.', readOnly: true, schema: object() },
   set_options: { description: 'Change only supplied current-model parameters as one undo step. Does not alter keyframes. Direction presets resolve XYZ. Discover ranges in this schema.', schema: object({ options: object(optionProperties) }, ['options']) },
   apply_style: { description: 'Apply a dissolve style. preview=true explicitly prepares particleization, fine particles and mid-dissolve motion; false preserves progress and appearance.', schema: object({ style, preview: boolean }, ['style']) },
@@ -55,7 +146,7 @@ function validate(value, schema, at = 'params') {
       }
       break;
     case 'array':
-      if (!Array.isArray(value) || value.length < schema.minItems || value.length > schema.maxItems) fail(`expected ${schema.minItems} values`);
+      if (!Array.isArray(value) || value.length < schema.minItems || value.length > schema.maxItems) fail(`expected ${schema.minItems} to ${schema.maxItems} values`);
       value.forEach((item, i) => validate(item, schema.items, `${at}[${i}]`));
       break;
     case 'number': case 'integer':
@@ -71,6 +162,15 @@ function validate(value, schema, at = 'params') {
 export function validateAutomationRequest(method, params = {}) {
   if (!Object.hasOwn(AUTOMATION_METHODS, method)) throw new AutomationError('UNKNOWN_METHOD', `Unknown method: ${method}`);
   validate(params, AUTOMATION_METHODS[method].schema);
+  if (method === 'scene_apply' && !['blank','template','fixtures','removeFixtures','components','removeComponents','look','frame','camera','compose','select'].some(key=>Object.hasOwn(params,key)) &&
+      !params.objects?.length && !params.remove?.length && !Object.keys(params.set||{}).length) {
+    throw new AutomationError('INVALID_PARAMS','Pass a template or at least one scene edit.');
+  }
+  if (method==='scene_apply'&&params.blank&&params.template)throw new AutomationError('INVALID_PARAMS','Choose blank OR template.');
+  if (method==='scene_apply'&&params.camera&&params.compose)throw new AutomationError('INVALID_PARAMS','Choose camera keys OR compose, not both.');
+  if (method==='scene_apply'&&params.retime&&!params.set?.duration)throw new AutomationError('INVALID_PARAMS','retime requires set.duration.');
+  if (method==='scene_preview'&&params.looks&&(params.subject||params.frames?.length>1))throw new AutomationError('INVALID_PARAMS','Compare full scene looks on one frame.');
+  if (method === 'scene_preview' && (params.width??960)*(params.height??540)>3840*2160)throw new AutomationError('INVALID_PARAMS','Preview exceeds 4K.');
   if (method === 'set_options' && !Object.keys(params.options).length) throw new AutomationError('INVALID_PARAMS', 'options must not be empty');
   if (method === 'set_camera' && params.position.every((v, i) => v === params.target[i])) throw new AutomationError('INVALID_PARAMS', 'Camera position and target must differ');
   return params;

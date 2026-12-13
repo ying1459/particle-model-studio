@@ -9,8 +9,17 @@ import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ffmpegStaticPath from 'ffmpeg-static';
 import { injectSphericalMetadata } from './spatial-metadata.js';
+import { documentScope } from '../src/core/studio-session.js';
+import { compositeTimeline } from '../src/core/live-composite-timeline.js';
+import { exportResolution, normalizeExportFormat } from '../src/core/export-resolution.js';
 import { startAutomationServer } from '../automation/server.js';
 import { absoluteArtifactPath, writeAutomationArtifact } from '../automation/files.js';
+import { CompositeVideoExport, decodeCompositePng, modelingNvencArgs } from './live-composite-export.js';
+import { CompositeBundle } from './composite-bundle.js';
+import { CompositeSampler, inspectMovie } from './composite-sampler.js';
+import { SceneJobs } from './scene-jobs.js';
+import { readShotOptions, runShot } from '../automation/shot-runner.js';
+import { runPlanarTrack } from './live-composite-tracking.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -22,11 +31,20 @@ const runtimeAssetDirs = new Set();
 const runtimeAssetMap = new Map();
 const videoProxyCache = new Map();
 const projectPaths = new Map();
+const sceneJobs = new SceneJobs();
+// Batch authoring uses isolated batch storage. Never
+// announce a second control pipe over the user's running interactive editor.
+const batchMode=process.argv.includes('--studio-shot');
+const batchPartition='studio-shot-batch';
 const LARGE_PROJECT_STREAM_THRESHOLD_BYTES = 480 * 1024 * 1024;
 const PROJECT_DATA_URL_PATTERN = Buffer.from('"dataUrl":"data:', 'utf8');
 const MIN_SHARP_CHECKPOINT_BYTES = 1024 * 1024 * 1024;
 let mainWindow;
 let automationServer;
+let compositeExporter;
+let bundleExporter;
+let drainingCompositeExports = false;
+const compositeReaders=[];
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -41,12 +59,26 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.whenReady().then(async () => {
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(permission === 'media' || permission === 'camera');
+  const webSession=batchMode?session.fromPartition(batchPartition,{cache:false}):session.defaultSession;
+  webSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(!batchMode && (permission === 'media' || permission === 'camera'));
   });
-  registerAppProtocol();
+  registerAppProtocol(webSession);
   registerIpc();
-  createMainWindow();
+  const ready=createMainWindow();
+  if (batchMode) {
+    try {
+      const options=readShotOptions(process.argv);
+      await ready;
+      const report=await runShot(options,dispatchAutomation);
+      console.log(JSON.stringify(report));
+      app.quit();
+    } catch(error) {
+      console.error('Shot:',error.message);
+      app.exit(1);
+    }
+    return;
+  }
   if (process.env.PARTICLE_STUDIO_AUTOMATION !== '0') {
     try { automationServer = await startAutomationServer(dispatchAutomation); }
     catch (error) { console.error('Local automation startup failed:', error.message); }
@@ -65,6 +97,15 @@ app.on('window-all-closed', () => {
   }
 });
 
+app.on('before-quit', (event) => {
+  const active = [compositeExporter,bundleExporter,...compositeReaders].filter(queue=>queue?.jobs.size);
+  if (!drainingCompositeExports && active.length) {
+    event.preventDefault();drainingCompositeExports = true;
+    const pending=active.flatMap(queue=>[...new Set([...queue.jobs.values()].map(job=>job.owner))].map(owner=>queue.cancelOwner(owner)));
+    Promise.allSettled(pending).finally(()=>app.quit());
+  }
+});
+
 app.on('will-quit', () => {
   void automationServer?.close().catch(() => {});
   for (const dir of runtimeAssetDirs) {
@@ -77,6 +118,7 @@ app.on('will-quit', () => {
 
 function createMainWindow() {
   const window = new BrowserWindow({
+    show: !batchMode && process.env.PARTICLE_STUDIO_BACKGROUND !== '1',
     width: 1440,
     height: 920,
     minWidth: 1000,
@@ -85,6 +127,7 @@ function createMainWindow() {
     icon: existsSync(appIconPath) ? appIconPath : undefined,
     backgroundColor: '#090a0c',
     webPreferences: {
+      ...(batchMode && {partition:batchPartition}),
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
@@ -92,10 +135,14 @@ function createMainWindow() {
     }
   });
   mainWindow = window;
+  const ownerId = window.webContents.id;
+  window.webContents.once('destroyed', () => { void compositeExporter?.cancelOwner(ownerId);void bundleExporter?.cancelOwner(ownerId); });
   // The editor supplies its own localized, state-aware menu bar.
   window.setMenu(null);
 
-  window.loadURL('particle://app/index.html');
+  const particleStart = process.argv.find(arg => /^--particles=(point|orb|mist|smoke)$/.test(arg));
+  const query = batchMode ? '?particles=point' : particleStart ? '?' + particleStart.slice(2) : '';
+  return window.loadURL('particle://app/index.html' + query);
 }
 
 async function dispatchAutomation(method, params) {
@@ -111,6 +158,27 @@ async function dispatchAutomation(method, params) {
   if (['save_project', 'open_project', 'import_model'].includes(method) && !(await run('status')).ready) {
     throw new Error('Renderer is still loading. Poll status until ready=true.');
   }
+  const owner=mainWindow.webContents.id;
+  if (method === 'scene_export') {
+    const info = await run('scene_read');
+    if (!info.active || info.busy) throw Error('Run scene_apply or open a modeling project first; wait for any output to finish.');
+    if (params.revision!=null && params.revision!==info.revision) throw Error('The modeling shot changed. Read it again.');
+    return sceneJobs.issue(owner,{...params,revision:info.revision},run);
+  }
+  if (method === 'scene_job') {
+    const job=sceneJobs.get(owner,params.id);
+    const result=sceneJobs.summary(job);
+    if (job.status==='running') result.progress=await run('scene_progress',{ticket:job.id});
+    return result;
+  }
+  if (method === 'scene_cancel') return sceneJobs.cancel(owner,params.id,run);
+  if (method === 'scene_import') {
+    const source=absoluteArtifactPath(params.path,['.glb']);
+    const stats=statSync(source);
+    if(!stats.isFile()||stats.size>32*1024*1024)throw Error('Choose a self-contained GLB of at most 32 MiB.');
+    const {path:ignored,...options}=params;
+    return run('scene_import',{...options,url:registerRuntimeAsset(source),name:path.basename(source)});
+  }
   if (method === 'save_project') {
     const destination = absoluteArtifactPath(params.path, ['.pms']);
     const snapshot = await mainWindow.webContents.executeJavaScript('window.particleStudio.captureRecoveryProject()');
@@ -122,8 +190,8 @@ async function dispatchAutomation(method, params) {
     const { document } = await readProjectDocument(source);
     validateProjectDocument(document);
     materializeProjectAssetPaths(document);
-    await mainWindow.webContents.executeJavaScript(`window.particleStudio.applyProject(${JSON.stringify(document)})`);
-    projectPaths.set(mainWindow.webContents.id, source);
+    await mainWindow.webContents.executeJavaScript(`window.particleStudio.applyProject(${JSON.stringify(document)},${JSON.stringify(path.basename(source))})`);
+    projectPaths.set(mainWindow.webContents.id, { file: source, scope: documentScope(document) });
     mainWindow.setTitle(`${path.basename(source)} - Particle Model Studio`);
     return run('status');
   }
@@ -134,19 +202,20 @@ async function dispatchAutomation(method, params) {
     return run('import_model', { url: registerRuntimeAsset(source), name: path.basename(source), extension: path.extname(source).slice(1) });
   }
   const result = await run(method, params);
-  if (method === 'render_frame' && params.outputPath) {
+  if (['scene_preview','render_frame'].includes(method) && params.outputPath) {
     const destination = absoluteArtifactPath(params.outputPath, ['.png']);
     const bytes = Buffer.from(result.dataUrl.split(',')[1], 'base64');
     const file = await writeAutomationArtifact(destination, params.overwrite, async (temporary) => {
       await writeFile(temporary, bytes); return bytes.length;
     });
-    return { ...file, width: result.width, height: result.height, mimeType: 'image/png' };
+    const {dataUrl,...metadata}=result;
+    return { ...file, ...metadata, mimeType: 'image/png' };
   }
   return result;
 }
 
-function registerAppProtocol() {
-  protocol.handle('particle', async (request) => {
+function registerAppProtocol(webSession) {
+  webSession.protocol.handle('particle', async (request) => {
     const url = new URL(request.url);
     const pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
     let filePath;
@@ -250,7 +319,174 @@ function createRangedFileResponse(request, filePath) {
   });
 }
 
+const encoderChecks = new Map();
+async function canEncodeModel(width, height) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width<16 || height<16 ||
+      width>4096 || height>4096 || width*height>3840*2160 || width%2 || height%2) return false;
+  const size = width + 'x' + height;
+  if (!encoderChecks.has(size)) {
+    // The binary can list an encoder even when the hardware/driver is absent.
+    const probe = runProcess(getFfmpegPath(), ['-nostdin','-hide_banner','-v','error','-f','lavfi',
+      '-i','color=c=black:s='+size+':r=30','-frames:v','2','-an',...modelingNvencArgs,'-f','null','-'],
+      {timeoutMs:6500}).then(()=>true,()=>false);
+    if (encoderChecks.size>12) encoderChecks.clear();
+    encoderChecks.set(size, probe);
+  }
+  return encoderChecks.get(size);
+}
+
 function registerIpc() {
+  ipcMain.handle('composite-track-plane',async(_event,payload)=>runPlanarTrack(app.isPackaged?path.join(process.resourcesPath,'tools','composite-track.py'):path.join(appRoot,'tools','composite-track.py'),String(payload?.path||''),payload?.roi));
+  compositeExporter = new CompositeVideoExport(getFfmpegPath());
+  const compositeOwner = (event) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('合成操作仅接受主编辑器请求。');
+    return event.sender.id;
+  };
+  const localSource = asset => {
+    const token=/^\/__runtime-asset\/([^/]+)\//.exec(String(asset?.url || ''))?.[1];
+    const registeredPath = token ? runtimeAssetMap.get(token) : undefined;
+    return {registeredPath,dataUrl:asset?.dataUrl,convertAudio:!!asset?.audioCodec&&asset.audioCodec!=='aac'};
+  };
+  function checkCompositeDestination(file){
+    const name=p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resolve(p);
+    const destination=name(file);
+    for(const source of runtimeAssetMap.values()){
+      if(name(source)===destination)throw Error('该文件是已载入的原始素材，请改用其他输出文件名。');
+    }
+  }
+  const player=app.isPackaged&&process.env.PORTABLE_EXECUTABLE_FILE&&existsSync(process.env.PORTABLE_EXECUTABLE_FILE)
+    ?path.resolve(process.env.PORTABLE_EXECUTABLE_FILE):null;
+  bundleExporter=new CompositeBundle(getFfmpegPath(),{player,writeProject:async(file,live)=>{
+    // Only include media actually authorized through the editor or embedded in
+    // this project. No 3D models, temporary paths or original directory names.
+    const assets=live.assets.map(a=>{
+      const {registeredPath,dataUrl}=localSource(a);
+      if(!registeredPath&&!dataUrl)throw Error('工程素材需要重新导入：'+a.name);
+      return {id:a.id,name:path.basename(String(a.name)),extension:a.extension,size:a.size,
+        ...(/^[a-z0-9_]{1,32}$/.test(a.audioCodec||'')?{audioCodec:a.audioCodec}:{}),
+        ...(registeredPath?{path:registeredPath}:{dataUrl})};
+    });
+    const {document,streamedAssets}=await prepareProjectDocumentForSave({
+      format:'particle-model-studio-project',schemaVersion:1,appVersion:app.getVersion(),savedAt:new Date().toISOString(),
+      scene:{model:null,sceneModels:null,options:{}},liveComposite:{...live,openOnLoad:true,standalone:true,assets}
+    });
+    for (const asset of document.liveComposite.assets) delete asset.sourcePath;
+    return writeProjectDocument(file,document,streamedAssets);
+  }});
+  ipcMain.handle('composite-bundle-features',event=>{compositeOwner(event);return {player:!!player}});
+  ipcMain.handle('composite-bundle-begin',async(event,payload)=>{
+    const owner=compositeOwner(event);
+    const {width,height,frames,fps,live,alpha,layer,recipe,player:includePlayer}=payload;
+    if(compositeExporter.jobs.size||bundleExporter.jobs.size)throw Error('已有合成任务正在运行。');
+    const clip=live?.graph?.nodes?.find(n=>n.id==='plate');
+    const plateName=live?.assets?.find(a=>a.id===clip?.params?.asset)?.name;
+    const name=plateName?sanitizeFilename(path.parse(String(plateName)).name).slice(0,72):'实景合成';
+    const target=await dialog.showSaveDialog(mainWindow,{title:'打包实景合成',defaultPath:name+'_交接.zip',filters:[{name:'ZIP 交接包',extensions:['zip']}]});
+    if(target.canceled||!target.filePath)return {cancelled:true};
+    let source=null;
+    if(live.keepAudio){
+      const plate=live.graph.nodes.find(n=>n.id==='plate'), asset=live.assets.find(a=>a.id===plate?.params.asset);
+      if(!asset||plate.params.speed!==1||plate.params.offset||plate.params.loop!=='hold')throw Error('底片原声需要原速、零偏移、非循环的视频。');
+      source=localSource(asset);
+    }
+    return bundleExporter.begin(owner,{width,height,frames,fps,path:target.filePath,alpha:!!alpha,layer,recipe,player:!!includePlayer},live,source);
+  });
+  ipcMain.handle('composite-bundle-frame',(event,payload)=>bundleExporter.write(compositeOwner(event),payload));
+  ipcMain.handle('composite-bundle-finish',(event,{id})=>bundleExporter.finish(compositeOwner(event),id));
+  ipcMain.handle('composite-bundle-cancel',(event,{id})=>bundleExporter.cancel(compositeOwner(event),id));
+  // Reader 0 is for interactive analysis. Readers 1 and 2 are bounded to
+  // an active export and stream the plate and holdout at their native sizes.
+  for(let i=0;i<3;i++)compositeReaders.push(new CompositeSampler(getFfmpegPath()));
+  const reader=slot=>{
+    if(!Number.isInteger(slot)||!compositeReaders[slot])throw Error('视频解码通道无效。');
+    return compositeReaders[slot];
+  };
+  ipcMain.handle('composite-inspect-movie', (event, asset) => {
+    compositeOwner(event);return inspectMovie(getFfmpegPath(),localSource(asset));
+  });
+  ipcMain.handle('composite-plate-proxy',(event,asset)=>{
+    compositeOwner(event);
+    const source=localSource(asset);
+    if(!['mp4','m4v'].includes(asset?.extension)||!source.registeredPath&&!source.dataUrl)
+      throw Error('需要本地 MP4 底片。');
+    return prepareVideoProxy({path:source.registeredPath,dataUrl:source.dataUrl,name:asset.name,extension:asset.extension,opaquePlate:true});
+  });
+  ipcMain.handle('composite-sample-start', async (event, {asset,options,slot=0}) => {
+    const owner=compositeOwner(event);
+    if(slot&&![...compositeExporter.jobs.values(),...bundleExporter.jobs.values()].some(j=>j.owner===owner))
+      throw Error('请先创建视频输出任务。');
+    const sampler=reader(slot);
+    const job=await sampler.start(owner,localSource(asset),options,slot!==0);
+    if (event.sender.isDestroyed()) {await sampler.stop(owner,job.id);throw Error('窗口已关闭。');}
+    return job;
+  });
+  app.on('web-contents-created',(_,contents)=>{
+    const id=contents.id;
+    contents.once('destroyed',()=>compositeReaders.forEach(s=>void s.stop(id).catch(()=>{})));
+  });
+  ipcMain.handle('composite-sample-read', (event,id,slot=0)=>reader(slot).read(compositeOwner(event),id));
+  ipcMain.handle('composite-sample-stop', (event,id,slot=0)=>reader(slot).stop(compositeOwner(event),id));
+  ipcMain.handle('composite-register-media', (event, payload = {}) => {
+    compositeOwner(event);
+    const source = path.resolve(String(payload.path || ''));
+    const extension = path.extname(source).slice(1).toLowerCase();
+    if (!['png','jpg','jpeg','webp','mp4','m4v','mov','webm'].includes(extension) || !statSync(source).isFile()) throw new Error('请选择图片或视频文件。');
+    return { name: path.basename(source), extension, path: source, size: statSync(source).size, url: registerRuntimeAsset(source) };
+  });
+  ipcMain.handle('modeling-save-glb', async (event, payload = {}) => {
+    compositeOwner(event);
+    if (!(payload.bytes instanceof Uint8Array) || payload.bytes.byteLength > 128 * 1024 * 1024) {
+      throw Error('导出模型超出大小限制。');
+    }
+    const data = Buffer.from(payload.bytes.buffer, payload.bytes.byteOffset, payload.bytes.byteLength);
+    if (data.length < 20 || data.readUInt32LE(0) !== 0x46546c67 || data.readUInt32LE(4) !== 2 ||
+        data.readUInt32LE(8) !== data.length) throw Error('模型数据不完整。');
+    if (payload.ticket) {
+      const destination=sceneJobs.claim(event.sender.id,payload.ticket,'glb');
+      await writeFile(destination,data,{flag:'wx'});
+      return {ok:true};
+    }
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: '导出建模部件', defaultPath: sanitizeFilename(payload.name || '建模场景') + '.glb',
+      filters: [{name:'glTF 二进制模型',extensions:['glb']}]
+    });
+    if (result.canceled || !result.filePath) return { cancelled: true };
+    const file = /\.glb$/i.test(result.filePath) ? result.filePath : result.filePath + '.glb';
+    checkCompositeDestination(file);
+    const temporary = file + '.' + Date.now() + '.partial';
+    try {
+      await writeFile(temporary, data, { flag:'wx' });
+      await rename(temporary, file);
+    } finally { await rm(temporary, { force:true }); }
+    return { path: file };
+  });
+  ipcMain.handle('composite-save-png', async (event, payload = {}) => {
+    compositeOwner(event);const png = decodeCompositePng(payload.dataUrl);
+    const result = await dialog.showSaveDialog(mainWindow, { title: payload.source === 'modeling' ? '保存建模画面 PNG' : '保存合成 PNG', defaultPath: payload.source === 'modeling' ? '湖畔建模.png' : '实景合成.png', filters: [{ name: 'PNG 图像', extensions: ['png'] }] });
+    if(result.canceled)return {cancelled:true};
+    checkCompositeDestination(result.filePath);
+    await writeFile(result.filePath,png);return {path:result.filePath};
+  });
+  ipcMain.handle('composite-export-begin', async (event, payload = {}) => {
+    const owner = compositeOwner(event), format = payload.format === 'mov' ? 'mov' : 'mp4';
+    const result = payload.ticket && payload.source==='modeling' && format==='mp4'
+      ? { filePath:sceneJobs.claim(owner,payload.ticket,'mp4') }
+      : await dialog.showSaveDialog(mainWindow, { title: payload.source === 'modeling' ? '渲染建模镜头' : '渲染实景合成视频', defaultPath: `${payload.source === 'modeling' ? '建模镜头' : '实景合成'}.${format}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
+    if(result.canceled)return {cancelled:true};
+    checkCompositeDestination(result.filePath);
+    const {width,height,fps,frames}=payload;
+    const options={width,height,fps,frames,format,path:result.filePath,raw:payload.raw===true};
+    if (payload.source === 'modeling' && options.raw && format==='mp4' && !payload.plateAudio) {
+      options.opaque = true;
+      options.nvenc = payload.hardware !== false && await canEncodeModel(width,height);
+      if(event.sender.isDestroyed())return {cancelled:true};
+    }
+    if (!payload.plateAudio) return compositeExporter.begin(owner,options);
+    return compositeExporter.beginWithAudio(owner, options, localSource(payload.plateAudio));
+  });
+  ipcMain.handle('composite-export-frame', (event,payload) => compositeExporter.write(compositeOwner(event),payload));
+  ipcMain.handle('composite-export-finish', (event,payload) => compositeExporter.finish(compositeOwner(event),payload));
+  ipcMain.handle('composite-export-cancel', (event,payload) => compositeExporter.cancel(compositeOwner(event),payload));
   ipcMain.handle('export-mov', async (event, payload) => {
     return exportMov(payload || {}, (progress) => {
       if (!event.sender.isDestroyed()) event.sender.send('export-progress', progress);
@@ -284,8 +520,8 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('open-project', async (event) => {
-    return openProjectFile(event);
+  ipcMain.handle('open-project', async (event, payload) => {
+    return openProjectFile(event, payload);
   });
 
   ipcMain.handle('prepare-video-proxy', async (_event, payload) => {
@@ -318,7 +554,9 @@ function registerIpc() {
 async function saveProjectFile(event, payload) {
   const owner = BrowserWindow.fromWebContents(event.sender);
   const ownerId = event.sender.id;
-  let outputPath = payload.saveAs ? '' : projectPaths.get(ownerId) || '';
+  const previous = projectPaths.get(ownerId);
+  const scope = documentScope(payload.document);
+  let outputPath = !payload.saveAs && previous?.scope === scope ? previous.file : '';
   const suggestedName = sanitizeFilename(payload.suggestedName || 'untitled-project');
 
   if (!outputPath) {
@@ -338,7 +576,7 @@ async function saveProjectFile(event, payload) {
 
   const { document, streamedAssets } = await prepareProjectDocumentForSave(payload.document || {});
   const bytes = await writeProjectDocument(outputPath, document, streamedAssets);
-  projectPaths.set(ownerId, outputPath);
+  projectPaths.set(ownerId, { file: outputPath, scope });
   if (owner && !owner.isDestroyed()) {
     owner.setTitle(`${path.basename(outputPath)} - Particle Model Studio`);
   }
@@ -365,8 +603,14 @@ async function saveProjectRecoveryFile(_event, payload) {
   };
 }
 
-async function openProjectFile(event) {
+async function openProjectFile(event, payload) {
   const owner = BrowserWindow.fromWebContents(event.sender);
+  let inputPath;
+  if (payload?.path !== undefined) {
+    if (typeof payload.path !== 'string' || !path.isAbsolute(payload.path) || !['.pms','.json'].includes(path.extname(payload.path).toLowerCase())) throw new Error('请拖入有效的 PMS 工程文件。');
+    inputPath = path.resolve(payload.path);
+    if (!statSync(inputPath).isFile()) throw new Error('请拖入工程文件，而不是目录。');
+  } else {
   const result = await dialog.showOpenDialog(owner || undefined, {
     title: '打开 Particle Model Studio 工程',
     properties: ['openFile'],
@@ -379,11 +623,12 @@ async function openProjectFile(event) {
     return { ok: false, canceled: true };
   }
 
-  const inputPath = result.filePaths[0];
+  inputPath = result.filePaths[0];
+  }
   const { document, largeProject } = await readProjectDocument(inputPath);
   validateProjectDocument(document);
   materializeProjectAssetPaths(document);
-  projectPaths.set(event.sender.id, inputPath);
+  projectPaths.set(event.sender.id, { file: inputPath, scope: documentScope(document) });
   if (owner && !owner.isDestroyed()) {
     owner.setTitle(`${path.basename(inputPath)} - Particle Model Studio`);
   }
@@ -687,6 +932,7 @@ function materializeProjectAssetPaths(document) {
   if (Array.isArray(scene.sceneModels?.models)) {
     scene.sceneModels.models.forEach(materialize);
   }
+  if (Array.isArray(document.liveComposite?.assets)) document.liveComposite.assets.forEach(materialize);
 }
 
 function validateProjectDocument(document) {
@@ -728,6 +974,11 @@ async function prepareProjectDocumentForSave(document) {
       models.push(await prepareProjectAsset(model, streamedAssets));
     }
     scene.sceneModels = { ...scene.sceneModels, models };
+  }
+  if (Array.isArray(document.liveComposite?.assets)) {
+    const assets = [];
+    for (const asset of document.liveComposite.assets) assets.push(await prepareProjectAsset(asset, streamedAssets));
+    embedded.liveComposite = { ...document.liveComposite, assets };
   }
   return { document: embedded, streamedAssets };
 }
@@ -869,7 +1120,7 @@ async function prepareVideoProxy(payload = {}) {
     path.extname(String(payload.path || payload.name || '')).slice(1)
   );
   const sourcePath = payload.path ? path.resolve(String(payload.path)) : '';
-  const cacheKey = sourcePath && existsSync(sourcePath) ? getVideoProxyCacheKey(sourcePath) : '';
+  const cacheKey = sourcePath && existsSync(sourcePath) ? getVideoProxyCacheKey(sourcePath)+(payload.opaquePlate?'|plate':'') : '';
 
   if (cacheKey) {
     const cached = videoProxyCache.get(cacheKey);
@@ -929,9 +1180,15 @@ async function buildVideoProxy({ payload = {}, sourceExtension = 'mov', sourcePa
       path.basename(String(payload.name || inputPath), path.extname(String(payload.name || inputPath))) ||
       'video'
     );
-    const outputName = `${basename}-proxy.webm`;
+    const outputName = basename+(payload.opaquePlate?'-preview.mp4':'-proxy.webm');
     const outputPath = path.join(runtimeDir, outputName);
-    const log = await transcodeVideoToWebm(inputPath, outputPath);
+    const log = payload.opaquePlate
+      ? await runProcess(getFfmpegPath(),[
+          '-y','-nostdin','-hide_banner','-protocol_whitelist','file,pipe','-f','mov','-i',inputPath,
+          '-map','0:v:0','-an','-t','120','-c:v','libx264','-preset','veryfast','-crf','15',
+          '-g','24','-pix_fmt','yuv420p','-movflags','+faststart',outputPath
+        ],{cwd:runtimeDir,timeoutMs:20*60*1000})
+      : await transcodeVideoToWebm(inputPath, outputPath);
 
     if (!existsSync(outputPath) || statSync(outputPath).size <= 0) {
       throw new Error('MOV 代理转码没有生成可读取的视频。');
@@ -946,7 +1203,7 @@ async function buildVideoProxy({ payload = {}, sourceExtension = 'mov', sourcePa
       path: outputPath,
       url: `/__runtime-asset/${token}/${encodeURIComponent(outputName)}`,
       name: outputName,
-      extension: 'webm',
+      extension: payload.opaquePlate?'mp4':'webm',
       sourceExtension,
       size: statSync(outputPath).size,
       cached: false,
@@ -1030,21 +1287,13 @@ async function transcodeVideoToWebm(inputPath, outputPath) {
 async function exportMov(payload, onProgress = () => {}) {
   const format = normalizeExportFormat(payload.format);
   const duration = clampNumber(payload.duration, 0.25, 120, 5);
-  const fps = clampNumber(payload.fps, 1, 60, 30);
-  let width = Math.round(clampNumber(payload.width, 128, 7680, 1920));
-  let height = Math.round(clampNumber(payload.height, 128, 4320, 1080));
-  if (format !== 'mov') {
-    width -= width % 2;
-    height -= height % 2;
-  }
-  if (format === 'mp4-360') {
-    height = Math.max(128, Math.round(width / 2));
-  }
+  const fps = Math.round(clampNumber(payload.fps, 1, 60, 30));
+  const { width, height } = exportResolution(format, payload.width, payload.height);
   const pixelRatio = clampNumber(payload.pixelRatio, 0.5, 2, 1);
   const startTime = clampNumber(payload.startTime, 0, 120, 0);
   const cameraStartTime = clampNumber(payload.cameraStartTime, 0, 120, startTime);
   const effectStartTime = clampNumber(payload.effectStartTime, 0, 86400, startTime);
-  const frameCount = Math.max(2, Math.round(duration * fps));
+  const frameCount = compositeTimeline(duration, fps).frames;
   onProgress({ phase: 'preparing', completed: 0, total: frameCount });
   const outputDir = path.join(app.getPath('videos'), 'Particle Model Studio');
   const extension = format === 'mov' ? 'mov' : 'mp4';
@@ -1076,7 +1325,7 @@ async function exportMov(payload, onProgress = () => {}) {
       const base64 = String(payload.model.dataUrl).replace(/^data:[^;]+;base64,/, '');
       await writeFile(modelPath, Buffer.from(base64, 'base64'));
       modelUrl = `/__export-model/${modelName}`;
-    } else if ((payload.options?.effectMode || 'particles') !== 'image' && !payload.sceneModels?.models?.length && !payload.videoPlanes?.items?.length) {
+    } else if (!payload.particleSource && (payload.options?.effectMode || 'particles') !== 'image' && !payload.sceneModels?.models?.length && !payload.videoPlanes?.items?.length) {
       throw new Error('当前模型没有可用于导出的文件数据，请重新导入模型后再导出。');
     }
 
@@ -1220,6 +1469,7 @@ async function exportMov(payload, onProgress = () => {}) {
       pixelRatio: String(pixelRatio),
       t: String(Date.now())
     });
+    if (payload.particleSource) params.set('particles', payload.particleSource.preset);
     if (modelUrl) {
       params.set('model', modelUrl);
     }
@@ -1242,7 +1492,11 @@ async function exportMov(payload, onProgress = () => {}) {
       );
     }
 
-    if (sceneModelsForRenderer?.models?.length) {
+    if (payload.particleSource) {
+      await hiddenWindow.webContents.executeJavaScript(
+        `window.particleStudio.setParticleSource(${JSON.stringify(payload.particleSource)})`
+      );
+    } else if (sceneModelsForRenderer?.models?.length) {
       await hiddenWindow.webContents.executeJavaScript(
         `window.particleStudio.setSceneModels(${JSON.stringify(sceneModelsForRenderer)})`
       );
@@ -1908,10 +2162,6 @@ async function encodeMp4(framesDir, outputPath, fps) {
   if (code !== 0) {
     throw new Error(stderr || `FFmpeg exited with code ${code}`);
   }
-}
-
-function normalizeExportFormat(value) {
-  return value === 'mp4-360' ? 'mp4-360' : value === 'mp4' ? 'mp4' : 'mov';
 }
 
 function getFfmpegPath() {

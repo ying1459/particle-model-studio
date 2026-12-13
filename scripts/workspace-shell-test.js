@@ -75,7 +75,8 @@ try {
   assert.equal(await page.locator('#workspaceCurrentFrame').inputValue(), '1');
   await page.locator('.workspace-app-mark').click();
   await page.keyboard.press('End');
-  await page.waitForFunction(() => Number(document.querySelector('#timeline').value) >= 4.99);
+  await page.waitForFunction(() => Math.abs(Number(document.querySelector('#timeline').value) - 149 / 30) < 1e-6 &&
+    document.querySelector('#timelineValue').value.endsWith('F150'));
   await page.keyboard.press('Home');
   await page.keyboard.press('Space');
   await page.waitForFunction(() => document.querySelector('#playTimeline span').textContent === '暂停');
@@ -89,11 +90,18 @@ try {
   assert.equal(await page.locator('#exportWidth').inputValue(), '1080');
   assert.equal(await page.locator('#exportHeight').inputValue(), '1920');
   await menu('edit', 'undo');
-  await page.waitForFunction(() => document.querySelector('#status').textContent === 'Undone');
+  await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('已撤销：'));
   await page.waitForFunction(() => document.querySelector('#exportWidth').value === '1920');
   await page.locator('#exportFormat').selectOption('mp4-360');
   await page.waitForFunction(() => document.querySelector('#workspacePreset1080x1920').disabled);
+  await page.locator('#exportWidth').fill('2048');
+  await page.locator('#exportWidth').press('Tab');
+  assert.equal(await page.locator('#exportHeight').inputValue(), '1024');
+  assert.equal(await page.locator('#exportHeight').isEditable(), false);
+  assert.match(await page.locator('#workspaceOutputSummary').textContent(), /2048 × 1024/);
+  assert.match(await page.locator('#cameraPreviewInfo').textContent(), /2048 x 1024/);
   await page.locator('#exportFormat').selectOption('mp4');
+  assert.equal(await page.locator('#exportHeight').isEditable(), true);
   assert.equal(await page.locator('#exportFormat').inputValue(), 'mp4');
   await page.locator('#workspacePreset1920x1080').click();
   await snapshot('output');
@@ -118,7 +126,8 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 720));
   for (const workspace of ['animation', 'output', 'layout', 'graph', 'layout']) {
     await mode(workspace);
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    // Hidden Windows surfaces may stop rAF entirely. Reading the bounds below
+    // forces layout synchronously; the same overflow assertions still apply.
     const bounds = await page.evaluate(() => {
       const topbar = document.querySelector('.workspace-topbar');
       const timeline = document.querySelector('.workspace-timeline-dock');
@@ -128,13 +137,16 @@ try {
         topbarOverflow: topbar.scrollWidth - topbar.clientWidth,
         propertyOverflow: properties.scrollWidth - properties.clientWidth,
         timelineOverflow: timeline.scrollWidth - timeline.clientWidth,
-        actionsRight: cameraActions.getBoundingClientRect().right,
-        timelineRight: timeline.getBoundingClientRect().right
+        controlsGap: cameraActions.getBoundingClientRect().top - document.querySelector('#timeline').getBoundingClientRect().bottom,
+        verticalOverflow: timeline.scrollHeight - timeline.clientHeight,
+        statusGap: timeline.getBoundingClientRect().top - document.querySelector('.hud').getBoundingClientRect().bottom
       };
     });
     assert.ok(bounds.topbarOverflow < 3, `${workspace}: topbar clipped ${JSON.stringify(bounds)}`);
     assert.ok(bounds.propertyOverflow < 3, `${workspace}: property controls clipped ${JSON.stringify(bounds)}`);
     assert.ok(bounds.timelineOverflow < 3, `${workspace}: timeline clipped ${JSON.stringify(bounds)}`);
+    assert.ok(bounds.verticalOverflow < 3 && bounds.controlsGap >= 0, `${workspace}: timeline controls overlap ${JSON.stringify(bounds)}`);
+    if (workspace !== 'graph') assert.ok(bounds.statusGap >= 0, `${workspace}: feedback covered by timeline`);
   }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 920));
   const modelCount = () => page.evaluate(() => window.particleStudio.getSceneModels().models.length);
@@ -144,7 +156,7 @@ try {
   await menu('edit', 'undo');
   // Model count changes before asynchronous geometry restoration finishes.
   // Wait for the command, not just its intermediate list state, before editing.
-  await page.waitForFunction(() => document.querySelector('#status').textContent === 'Undone');
+  await page.waitForFunction(() => document.querySelector('#status').textContent.startsWith('已撤销：'));
   await page.waitForFunction((n) => window.particleStudio.getSceneModels().models.length === n, beforeDuplicate);
   checks.push('minimum-size workspace controls and duplicate/undo');
 

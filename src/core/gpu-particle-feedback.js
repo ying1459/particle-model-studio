@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { GPUComputationRenderer } from 'three/examples/jsm/misc/GPUComputationRenderer.js';
 
+import {
+  normalizeEmitterParams, normalizeAttributeParams, normalizeFlockParams, normalizeFluidParams,
+  normalizeSphereParams, normalizeVortexParams, normalizeTrailParams, normalizeConvectionParams, PARTICLE_EMITTER_DEFAULTS
+} from './particle-simulation-modifiers.js';
+import { bakeParticleAttributes, packEmitters } from './particle-attributes.js';
+import { createNeighborGrid } from './gpu-neighbor-grid.js';
+import { createFluidGrid, FLUID_SAMPLING_GLSL } from './gpu-fluid-grid.js';
+import { CONVECTION_GLSL } from './particle-convection.js';
+
 export const GPU_PARTICLE_FEEDBACK_DEFAULTS = Object.freeze({
   enabled: true,
   resetVersion: 0,
@@ -16,24 +25,7 @@ export const GPU_PARTICLE_FEEDBACK_DEFAULTS = Object.freeze({
   attraction: 0.48,
   maxVelocity: 0.72,
   life: 5.5,
-  emitter: Object.freeze({
-    enabled: true,
-    mode: 'all',
-    rate: 5000,
-    burstCount: 20000,
-    startTime: 0,
-    duration: 0,
-    loop: false,
-    loopInterval: 1,
-    directionX: 0,
-    directionY: 1,
-    directionZ: 0,
-    speed: 0,
-    spread: 0.18,
-    positionSpread: 0,
-    seed: 1,
-    nodeId: ''
-  }),
+  emitter: Object.freeze({ ...PARTICLE_EMITTER_DEFAULTS, nodeId: '' }),
   birthLife: Object.freeze({
     enabled: true,
     lifetimeMin: 3.96,
@@ -60,18 +52,45 @@ export const GPU_PARTICLE_FEEDBACK_DEFAULTS = Object.freeze({
 
 const MAX_GPU_PARTICLE_ATTRACTORS = 4;
 const MAX_GPU_PARTICLE_COLLISION_PLANES = 4;
-const MAX_GPU_PARTICLE_TRAIL_SAMPLES = 8;
+const MAX_VORTICES = 4;
 
 const COPY_POSITION_SHADER = `
   uniform sampler2D uSource;
+  uniform int uStride;
+  uniform int uHistoryWidth;
+  uniform int uHistoryCount;
 
   void main() {
-    vec2 uv = gl_FragCoord.xy / resolution.xy;
-    gl_FragColor = texture2D(uSource, uv);
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    if (uStride == 1) {
+      gl_FragColor = texelFetch(uSource, pixel, 0);
+      return;
+    }
+    int width = textureSize(uSource, 0).x;
+    uint slot = uint(pixel.y * uHistoryWidth + pixel.x);
+    if (slot >= uint(uHistoryCount)) { gl_FragColor = vec4(0.0,0.0,0.0,-1.0); return; }
+    uint stride = uint(uStride);
+    // Same stratified sample as ribbonParticleIndex(). Avoid selecting only
+    // even indices (one of a pair of parallel emitters) on an even stride.
+    int id = int(slot * stride + ((slot * 2654435761u) >> 16u) % stride);
+    gl_FragColor = texelFetch(uSource, ivec2(id % width, id / width), 0);
   }
 `;
 
 const SIMULATION_SHADER_COMMON = `
+  ${FLUID_SAMPLING_GLSL}
+  ${CONVECTION_GLSL}
+  uniform sampler2D uFluidField;
+  uniform float uCoupling;
+  uniform float uMicroCurl;
+  uniform sampler2D uLaunch;
+  uniform vec4 uSphere;
+  uniform vec3 uSphereResponse;
+  uniform float uRimWidth;
+  uniform int uVortexCount;
+  uniform vec4 uVortices[${MAX_VORTICES}];
+  uniform vec3 uAxes[${MAX_VORTICES}];
+  uniform vec3 uVortexForce[${MAX_VORTICES}];
   uniform float uDeltaTime;
   uniform float uTime;
   uniform float uDrag;
@@ -81,20 +100,38 @@ const SIMULATION_SHADER_COMMON = `
   uniform vec3 uForce;
   uniform float uAttraction;
   uniform float uMaxVelocity;
-  uniform float uLife;
   uniform float uParticleCount;
-  uniform float uEmitterMode;
-  uniform float uEmitterRate;
-  uniform float uEmitterBurstCount;
-  uniform float uEmitterStartTime;
-  uniform float uEmitterDuration;
-  uniform float uEmitterLoop;
-  uniform float uEmitterLoopInterval;
-  uniform vec3 uEmitterDirection;
-  uniform float uEmitterSpeed;
-  uniform float uEmitterSpread;
-  uniform float uEmitterPositionSpread;
-  uniform float uEmitterSeed;
+  uniform sampler2D uEmitters;
+  uniform sampler2D uTraits;
+  uniform sampler2D uNeighborForces;
+  uniform bool uUseTraits;
+  uniform bool uUseNeighbors;
+  float uEmitterMode, uEmitterRate, uEmitterBurstCount, uEmitterSeed;
+  float uEmitterStartTime, uEmitterDuration, uEmitterLoopInterval, uEmitterSpread;
+  float uEmitterSpeed, uEmitterPositionSpread, emitterCapacity;
+  vec3 uEmitterDirection, emitterOffset;
+
+  void selectEmitter(float particleIndex) {
+    int count = textureSize(uEmitters, 0).y;
+    int slot = int(particleIndex) % count;
+    emitterCapacity = floor((uParticleCount + float(count - 1 - slot)) / float(count));
+    vec4 schedule = texelFetch(uEmitters, ivec2(0, slot), 0);
+    vec4 motion = texelFetch(uEmitters, ivec2(1, slot), 0);
+    vec4 timing = texelFetch(uEmitters, ivec2(2, slot), 0);
+    vec4 origin = texelFetch(uEmitters, ivec2(3, slot), 0);
+    uEmitterMode = schedule.x;
+    uEmitterRate = schedule.y;
+    uEmitterBurstCount = schedule.z;
+    uEmitterSeed = schedule.w;
+    uEmitterDirection = motion.xyz;
+    uEmitterSpeed = motion.w;
+    uEmitterStartTime = timing.x;
+    uEmitterDuration = timing.y;
+    uEmitterLoopInterval = timing.z;
+    uEmitterSpread = timing.w;
+    emitterOffset = origin.xyz;
+    uEmitterPositionSpread = origin.w;
+  }
   uniform float uLifetimeMin;
   uniform float uLifetimeMax;
   uniform float uRespawn;
@@ -120,14 +157,15 @@ const SIMULATION_SHADER_COMMON = `
   }
 
   float scheduledParticleAge(float particleIndex, float seed, float time) {
-    if (uLifecycleEnabled < 0.5 || particleIndex >= uParticleCount) return -1.0;
+    selectEmitter(particleIndex);
+    if (uEmitterMode < 0.0 || uLifecycleEnabled < 0.5 || particleIndex >= uParticleCount) return -1.0;
     float rankedSeed = emitterSeed(seed);
     float life = particleLifetime(seed);
     float firstBirth = uEmitterStartTime;
     if (uEmitterMode > 1.5) {
-      if (rankedSeed * uParticleCount >= uEmitterBurstCount || time < uEmitterStartTime) return -1.0;
+      if (rankedSeed * emitterCapacity >= uEmitterBurstCount || time < uEmitterStartTime) return -1.0;
       float burstBirth = uEmitterStartTime;
-      if (uEmitterLoop > 0.5) {
+      if (uEmitterLoopInterval > 0.0) {
         float eventIndex = floor((time - uEmitterStartTime) / max(uEmitterLoopInterval, 0.0041667));
         burstBirth += eventIndex * max(uEmitterLoopInterval, 0.0041667);
       }
@@ -136,7 +174,7 @@ const SIMULATION_SHADER_COMMON = `
       return burstAge >= 0.0 && burstAge < life ? burstAge : -1.0;
     }
     if (uEmitterMode > 0.5) {
-      firstBirth += rankedSeed * uParticleCount / max(uEmitterRate, 0.001);
+      firstBirth += rankedSeed * emitterCapacity / max(uEmitterRate, 0.001);
     }
     if (uEmitterDuration > 0.0 && firstBirth > uEmitterStartTime + uEmitterDuration + 0.00001) return -1.0;
     float elapsed = time - firstBirth;
@@ -158,12 +196,13 @@ const SIMULATION_SHADER_COMMON = `
   }
 
   vec3 spawnPosition(vec3 basePosition, float seed) {
-    return basePosition + seededDirection(seed + 0.417) *
+    return basePosition + emitterOffset + seededDirection(seed + 0.417) *
       uEmitterPositionSpread * feedbackHash(seed * 83.91 + 0.27);
   }
 
   vec3 spawnVelocity(float seed) {
-    return seededDirection(seed) * uEmitterSpeed * mix(0.72, 1.28, feedbackHash(seed * 71.31 + 0.61));
+    vec3 launch = texelFetch(uLaunch, ivec2(gl_FragCoord.xy), 0).xyz;
+    return launch + seededDirection(seed) * uEmitterSpeed * mix(0.72, 1.28, feedbackHash(seed * 71.31 + 0.61));
   }
 
   vec3 feedbackCurl(vec3 p, float time, float seed) {
@@ -204,14 +243,43 @@ const SIMULATION_SHADER_COMMON = `
     return acceleration;
   }
 
-  vec3 nextVelocity(vec3 position, vec3 basePosition, vec3 velocity, float seed) {
+  vec3 nextVelocity(vec3 position, vec3 basePosition, vec3 velocity, float seed, float age) {
     vec3 fieldPosition = position + vec3(seed * 0.73, seed * 1.17, seed * 1.91);
     vec3 acceleration = uForce;
+    if (uMicroCurl > 0.0) {
+      // Sub-cell eddies are shared by nearby particles, unlike seeded
+      // turbulence. Each component is independent of its own axis.
+      vec3 q = (position-uFluidCenter) * (0.91/uCell) + vec3(0.63,-0.48,0.36)*uTime;
+      acceleration += uMicroCurl * (sin(q.yzx+cos(q.zxy)) - cos(q.zxy*1.61)
+        + 0.37*sin(2.51*q.yzx - q.zxy));
+    }
     acceleration += feedbackCurl(fieldPosition, uTime, seed) * uTurbulence * (0.32 + uCurl * 0.56);
     acceleration -= (position - basePosition) * uAttraction;
     acceleration += attractorAcceleration(position);
-    velocity += acceleration * uDeltaTime;
-    velocity *= exp(-max(uDrag + uDamping * 2.6, 0.0) * uDeltaTime);
+    for (int i = 0; i < uVortexCount; i++) {
+      vec3 axis = uAxes[i];
+      vec3 r = (position - uVortices[i].xyz) / uVortices[i].w;
+      vec3 radial = r - axis * dot(axis, r);
+      vec3 force = uVortexForce[i];
+      float weight = 1.0 - smoothstep(0.0, 1.0, dot(r,r));
+      acceleration += weight * (2.0 * (cross(axis, radial) * force.x - radial * force.y) + axis * force.z);
+    }
+    ivec2 ij = ivec2(gl_FragCoord.xy);
+    if (uUseNeighbors) acceleration += texelFetch(uNeighborForces, ij, 0).xyz;
+    vec2 traits = uUseTraits ? texelFetch(uTraits, ij, 0).xy : vec2(1.0);
+    velocity += acceleration * uDeltaTime / max(traits.x, 0.05);
+    if (uDraft.x > 0.0) {
+      vec3 air = convectionVelocity(position-emitterOffset,basePosition,uTime,age);
+      velocity = mix(velocity,air,1.0-exp(-5.1*uDeltaTime/max(0.05,traits.x)));
+    }
+    if (uCoupling > 0.0) {
+      vec3 c = fluidCoord(position);
+      if (inFluid(c)) {
+        vec3 transport = readFluid(uFluidField, c).xyz;
+        velocity = mix(velocity, transport, 1.0 - exp(-uCoupling * uDeltaTime / max(traits.x, 0.05)));
+      }
+    }
+    velocity *= exp(-max(uDrag * traits.y + uDamping * 2.6, 0.0) * uDeltaTime);
     float speed = length(velocity);
     if (speed > uMaxVelocity) {
       velocity *= uMaxVelocity / max(speed, 0.00001);
@@ -219,7 +287,29 @@ const SIMULATION_SHADER_COMMON = `
     return velocity;
   }
 
-  void resolveCollisions(inout vec3 position, inout vec3 velocity) {
+  void resolveCollisions(inout vec3 position, inout vec3 velocity, vec3 basePosition) {
+    if (uSphere.w > 0.0) {
+      vec3 d = position - uSphere.xyz;
+      float distanceToCenter = length(d);
+      float side = uSphereResponse.x;
+      float sdf = (distanceToCenter - uSphere.w) * side;
+      vec3 n = (distanceToCenter > 1e-6 ? d / distanceToCenter : vec3(0.0,1.0,0.0)) * side;
+      if (sdf < 0.0) {
+        position -= n * sdf;
+        float vn = dot(velocity,n);
+        velocity = (velocity - n * vn) * (1.0 - uSphereResponse.z)
+                 + n * (vn < 0.0 ? -uSphereResponse.y * vn : vn);
+      }
+      if (uRimWidth > 0.0) {
+        // Tangential flow for particles born within the optional boundary
+        // layer. Smoothly blend back to free motion away from the wall.
+        float initial = (length(basePosition - uSphere.xyz) - uSphere.w) * side;
+        float width = uRimWidth * uSphere.w;
+        float lock = 1.0 - smoothstep(0.55*width, width, abs(initial));
+        position += lock * n * (max(0.0,initial) - max(0.0,sdf));
+        velocity -= lock * n * dot(velocity,n);
+      }
+    }
     for (int i = 0; i < ${MAX_GPU_PARTICLE_COLLISION_PLANES}; i++) {
       float enabled = step(float(i) + 0.5, uCollisionPlaneCount);
       vec3 normal = normalize(uCollisionPlanes[i].xyz);
@@ -254,12 +344,16 @@ const POSITION_SHADER = `${SIMULATION_SHADER_COMMON}
     }
     bool spawned = positionState.a < 0.0 || scheduledAge + max(uDeltaTime, 0.00001) * 0.5 < positionState.a;
     if (spawned) {
-      gl_FragColor = vec4(spawnPosition(basePosition, emitterSeed(seed)), scheduledAge);
+      vec3 born = spawnPosition(basePosition, emitterSeed(seed));
+      vec3 initial = spawnVelocity(emitterSeed(seed));
+      if (uDraft.x > 0.0) born += initial * min(scheduledAge, uDeltaTime);
+      if (uSphere.w > 0.0) resolveCollisions(born, initial, basePosition);
+      gl_FragColor = vec4(born, scheduledAge);
       return;
     }
-    vec3 velocity = nextVelocity(positionState.xyz, basePosition, velocityState.xyz, seed);
+    vec3 velocity = nextVelocity(positionState.xyz, basePosition, velocityState.xyz, seed, scheduledAge);
     vec3 nextPosition = positionState.xyz + velocity * uDeltaTime;
-    resolveCollisions(nextPosition, velocity);
+    resolveCollisions(nextPosition, velocity, basePosition);
     gl_FragColor = vec4(nextPosition, scheduledAge);
   }
 `;
@@ -279,12 +373,15 @@ const VELOCITY_SHADER = `${SIMULATION_SHADER_COMMON}
     }
     bool spawned = positionState.a < 0.0 || scheduledAge + max(uDeltaTime, 0.00001) * 0.5 < positionState.a;
     if (spawned) {
-      gl_FragColor = vec4(spawnVelocity(emitterSeed(seed)), seed);
+      vec3 born = spawnPosition(basePosition, emitterSeed(seed));
+      vec3 initial = spawnVelocity(emitterSeed(seed));
+      if (uSphere.w > 0.0) resolveCollisions(born, initial, basePosition);
+      gl_FragColor = vec4(initial, seed);
       return;
     }
-    vec3 velocity = nextVelocity(positionState.xyz, basePosition, velocityState.xyz, seed);
+    vec3 velocity = nextVelocity(positionState.xyz, basePosition, velocityState.xyz, seed, scheduledAge);
     vec3 nextPosition = positionState.xyz + velocity * uDeltaTime;
-    resolveCollisions(nextPosition, velocity);
+    resolveCollisions(nextPosition, velocity, basePosition);
     gl_FragColor = vec4(velocity, seed);
   }
 `;
@@ -341,53 +438,14 @@ function normalizeCollisionPlanes(value) {
 
 function normalizeTrail(value) {
   const source = value && typeof value === 'object' ? value : {};
-  const defaults = GPU_PARTICLE_FEEDBACK_DEFAULTS.trail;
   return {
-    enabled: source.enabled === undefined ? defaults.enabled : Boolean(source.enabled),
-    samples: Math.round(clampNumber(source.samples, defaults.samples, 1, MAX_GPU_PARTICLE_TRAIL_SAMPLES)),
-    interval: clampNumber(source.interval, defaults.interval, 1 / 240, 2),
-    opacity: clampNumber(source.opacity, defaults.opacity, 0, 1),
-    fade: clampNumber(source.fade, defaults.fade, 0.1, 8),
-    size: clampNumber(source.size, defaults.size, 0.1, 2),
+    ...normalizeTrailParams({ ...GPU_PARTICLE_FEEDBACK_DEFAULTS.trail, ...source }),
     nodeId: String(source.nodeId || '')
   };
 }
 
 function normalizeEmitter(value) {
-  const source = value && typeof value === 'object' ? value : {};
-  const defaults = GPU_PARTICLE_FEEDBACK_DEFAULTS.emitter;
-  const mode = ['all', 'continuous', 'burst'].includes(source.mode) ? source.mode : defaults.mode;
-  let directionX = finiteNumber(source.directionX, defaults.directionX);
-  let directionY = finiteNumber(source.directionY, defaults.directionY);
-  let directionZ = finiteNumber(source.directionZ, defaults.directionZ);
-  const directionLength = Math.hypot(directionX, directionY, directionZ);
-  if (directionLength < 0.000001) {
-    directionX = defaults.directionX;
-    directionY = defaults.directionY;
-    directionZ = defaults.directionZ;
-  } else {
-    directionX /= directionLength;
-    directionY /= directionLength;
-    directionZ /= directionLength;
-  }
-  return {
-    enabled: source.enabled === undefined ? defaults.enabled : Boolean(source.enabled),
-    mode,
-    rate: clampNumber(source.rate, defaults.rate, 0.001, 1_000_000),
-    burstCount: Math.round(clampNumber(source.burstCount, defaults.burstCount, 1, 10_000_000)),
-    startTime: clampNumber(source.startTime, defaults.startTime, -3600, 3600),
-    duration: clampNumber(source.duration, defaults.duration, 0, 3600),
-    loop: source.loop === undefined ? defaults.loop : Boolean(source.loop),
-    loopInterval: clampNumber(source.loopInterval, defaults.loopInterval, 1 / 240, 3600),
-    directionX,
-    directionY,
-    directionZ,
-    speed: clampNumber(source.speed, defaults.speed, 0, 50),
-    spread: clampNumber(source.spread, defaults.spread, 0, 1),
-    positionSpread: clampNumber(source.positionSpread, defaults.positionSpread, 0, 100),
-    seed: Math.round(clampNumber(source.seed, defaults.seed, 0, 1_000_000)),
-    nodeId: String(source.nodeId || '')
-  };
+  return { ...normalizeEmitterParams(value || {}), nodeId: String(value?.nodeId || '') };
 }
 
 function normalizeBirthLife(value, legacyLife) {
@@ -409,6 +467,8 @@ function normalizeBirthLife(value, legacyLife) {
 }
 
 export function normalizeGpuParticleFeedbackParams(params = {}) {
+  const emitters = Array.isArray(params.emitters) ? params.emitters.filter(Boolean).map(normalizeEmitter).filter(e => e.enabled) : [];
+  if (!emitters.length) emitters.push(normalizeEmitter(params.emitter));
   const life = clampNumber(params.life, GPU_PARTICLE_FEEDBACK_DEFAULTS.life, 0.05, 120);
   return {
     enabled: params.enabled === undefined ? GPU_PARTICLE_FEEDBACK_DEFAULTS.enabled : Boolean(params.enabled),
@@ -435,7 +495,16 @@ export function normalizeGpuParticleFeedbackParams(params = {}) {
     attractors: normalizeAttractors(params.attractors),
     collisionPlanes: normalizeCollisionPlanes(params.collisionPlanes),
     trail: normalizeTrail(params.trail),
-    emitter: normalizeEmitter(params.emitter),
+    emitter: emitters.at(-1),
+    emitters,
+    attributes: Array.isArray(params.attributes)
+      ? params.attributes.filter(Boolean).map(normalizeAttributeParams).filter(a => a.enabled) : [],
+    flock: params.flock?.enabled === false || !params.flock ? null : normalizeFlockParams(params.flock),
+    fluid: params.fluid && params.fluid.enabled !== false ? normalizeFluidParams(params.fluid) : null,
+    convection: params.convection && params.convection.enabled !== false ? normalizeConvectionParams(params.convection) : null,
+    sphere: params.sphere && params.sphere.enabled !== false ? normalizeSphereParams(params.sphere) : null,
+    vortices: Array.isArray(params.vortices)
+      ? params.vortices.filter(item => item && item.enabled !== false).slice(0, MAX_VORTICES).map(normalizeVortexParams) : [],
     birthLife: normalizeBirthLife(params.birthLife, life)
   };
 }
@@ -454,7 +523,9 @@ export function getGpuParticleLifecycleSample(index, count, time, params = {}) {
   const safeCount = Math.max(1, Math.floor(finiteNumber(count, 1)));
   const numericTime = finiteNumber(time, 0);
   const seed = deterministicSeed(safeIndex);
-  const emitter = normalized.emitter;
+  const emitterIndex = safeIndex % normalized.emitters.length;
+  const emitter = normalized.emitters[emitterIndex];
+  const capacity = Math.ceil((safeCount - emitterIndex) / normalized.emitters.length);
   const birthLife = normalized.birthLife;
   const rankSeed = getEmitterRankSeed(seed, emitter.seed);
   const lifetime = Math.max(
@@ -465,9 +536,9 @@ export function getGpuParticleLifecycleSample(index, count, time, params = {}) {
   let cycle = -1;
   let birthTime = Number.NaN;
 
-  if (emitter.enabled && birthLife.enabled) {
+  if (safeIndex < safeCount && emitter.enabled && birthLife.enabled) {
     if (emitter.mode === 'burst') {
-      const eligible = rankSeed * safeCount < emitter.burstCount;
+      const eligible = rankSeed * capacity < emitter.burstCount;
       if (eligible && numericTime >= emitter.startTime) {
         const event = emitter.loop
           ? Math.floor((numericTime - emitter.startTime) / emitter.loopInterval)
@@ -483,7 +554,7 @@ export function getGpuParticleLifecycleSample(index, count, time, params = {}) {
     } else {
       birthTime = emitter.startTime;
       if (emitter.mode === 'continuous') {
-        birthTime += rankSeed * safeCount / Math.max(emitter.rate, 0.001);
+        birthTime += rankSeed * capacity / Math.max(emitter.rate, 0.001);
       }
       const firstBirthInsideDuration = emitter.duration <= 0 ||
         birthTime <= emitter.startTime + emitter.duration + 0.00001;
@@ -517,6 +588,7 @@ export function getGpuParticleLifecycleSample(index, count, time, params = {}) {
     opacity: active ? Math.max(0, Math.min(fadeIn, fadeOut)) : 0,
     cycle,
     birthTime: active ? birthTime : null,
+    emitterIndex, emitterNodeId: emitter.nodeId, capacity,
     seed,
     rankSeed
   };
@@ -621,10 +693,16 @@ function createSimulation(renderer, layout, params, geometry, resetCount = 0, in
   const positionSource = writeGpuParticleBasePositions(positionTexture, geometry, layout);
   const positionData = positionTexture.image.data;
   const velocityData = velocityTexture.image.data;
+  const launch = geometry.getAttribute('aLaunchVelocity');
   for (let index = 0; index < layout.texelCount; index += 1) {
     // Mark every slot unborn so the first zero-delta GPU step uses exactly the
     // same spawn position and velocity path as later lifecycle cycles.
     positionData[index * 4 + 3] = -1;
+    if (launch && index < launch.count) {
+      velocityData[index * 4] = launch.getX(index);
+      velocityData[index * 4 + 1] = launch.getY(index);
+      velocityData[index * 4 + 2] = launch.getZ(index);
+    }
     velocityData[index * 4 + 3] = deterministicSeed(index);
   }
   positionTexture.needsUpdate = true;
@@ -635,7 +713,29 @@ function createSimulation(renderer, layout, params, geometry, resetCount = 0, in
   gpuCompute.setVariableDependencies(positionVariable, [positionVariable, velocityVariable]);
   gpuCompute.setVariableDependencies(velocityVariable, [positionVariable, velocityVariable]);
 
+  const emitterTexture = new THREE.DataTexture(packEmitters(params.emitters), 4, params.emitters.length, THREE.RGBAFormat, THREE.FloatType);
+  emitterTexture.needsUpdate = true;
+  const bindings = params.attributes.length
+    ? bakeParticleAttributes(params.attributes, positionData, velocityData, layout, params.emitters.length)
+    : null;
+  const traits = bindings ? new THREE.DataTexture(bindings.data, layout.width, layout.height, THREE.RGBAFormat, THREE.FloatType) : null;
+  if (traits) traits.needsUpdate = true;
   const sharedUniforms = {
+    uLaunch: { value: velocityTexture },
+    uFluidField: { value: null }, uFluidSize: { value: 0 },
+    uCell: { value: 1 }, uFluidCenter: { value: new THREE.Vector3() },
+    uCoupling: { value: 0 },
+    uMicroCurl: { value: 0 },
+    uDraft: { value: new THREE.Vector4(0,0,0,0) },
+    uPlume: { value: new THREE.Vector3() },
+    uDiffusion: { value: 0 },
+    uSphere: { value: new THREE.Vector4(0,0,0,0) },
+    uSphereResponse: { value: new THREE.Vector3() },
+    uRimWidth: { value: 0 },
+    uVortexCount: { value: 0 },
+    uVortices: { value: Array.from({ length: MAX_VORTICES }, () => new THREE.Vector4()) },
+    uAxes: { value: Array.from({ length: MAX_VORTICES }, () => new THREE.Vector3()) },
+    uVortexForce: { value: Array.from({ length: MAX_VORTICES }, () => new THREE.Vector3()) },
     uDeltaTime: { value: 0 },
     uTime: { value: 0 },
     uDrag: { value: params.drag },
@@ -645,26 +745,16 @@ function createSimulation(renderer, layout, params, geometry, resetCount = 0, in
     uForce: { value: new THREE.Vector3(params.forceX, params.forceY, params.forceZ) },
     uAttraction: { value: params.attraction },
     uMaxVelocity: { value: params.maxVelocity },
-    uLife: { value: params.life },
     uParticleCount: { value: layout.particleCount },
-    uEmitterMode: { value: params.emitter.mode === 'burst' ? 2 : params.emitter.mode === 'continuous' ? 1 : 0 },
-    uEmitterRate: { value: params.emitter.rate },
-    uEmitterBurstCount: { value: params.emitter.burstCount },
-    uEmitterStartTime: { value: params.emitter.startTime },
-    uEmitterDuration: { value: params.emitter.duration },
-    uEmitterLoop: { value: params.emitter.loop ? 1 : 0 },
-    uEmitterLoopInterval: { value: params.emitter.loopInterval },
-    uEmitterDirection: {
-      value: new THREE.Vector3(params.emitter.directionX, params.emitter.directionY, params.emitter.directionZ)
-    },
-    uEmitterSpeed: { value: params.emitter.speed },
-    uEmitterSpread: { value: params.emitter.spread },
-    uEmitterPositionSpread: { value: params.emitter.positionSpread },
-    uEmitterSeed: { value: params.emitter.seed },
+    uEmitters: { value: emitterTexture },
+    uUseTraits: { value: !!traits },
+    uTraits: { value: traits },
+    uUseNeighbors: { value: false },
+    uNeighborForces: { value: null },
     uLifetimeMin: { value: params.birthLife.lifetimeMin },
     uLifetimeMax: { value: params.birthLife.lifetimeMax },
     uRespawn: { value: params.birthLife.respawn ? 1 : 0 },
-    uLifecycleEnabled: { value: params.emitter.enabled && params.birthLife.enabled ? 1 : 0 },
+    uLifecycleEnabled: { value: params.birthLife.enabled ? 1 : 0 },
     uBasePosition: { value: positionTexture },
     uAttractorCount: { value: 0 },
     uAttractors: {
@@ -686,11 +776,28 @@ function createSimulation(renderer, layout, params, geometry, resetCount = 0, in
   const error = gpuCompute.init();
   if (error) {
     gpuCompute.dispose();
+    emitterTexture.dispose();
+    traits?.dispose();
     throw new Error(error);
   }
   sharedUniforms.uDeltaTime.value = 0;
   sharedUniforms.uTime.value = initialTime;
+  const sphere = params.sphere;
+  if (sphere) {
+    sharedUniforms.uRimWidth.value = sphere.rimWidth;
+    sharedUniforms.uSphere.value.set(sphere.centerX, sphere.centerY, sphere.centerZ, sphere.radius);
+    sharedUniforms.uSphereResponse.value.set(sphere.side === 'inside' ? -1 : 1, sphere.restitution, sphere.friction);
+  }
   gpuCompute.compute();
+  const fluid = params.fluid ? createFluidGrid(renderer, gpuCompute, layout, geometry, params.fluid) : null;
+  if (fluid) {
+    sharedUniforms.uFluidField.value = fluid.field.texture;
+    sharedUniforms.uFluidSize.value = fluid.size;
+    sharedUniforms.uCell.value = fluid.cell;
+    sharedUniforms.uFluidCenter.value.copy(fluid.center);
+    fluid.step(gpuCompute.getCurrentRenderTarget(positionVariable).texture,
+      gpuCompute.getCurrentRenderTarget(velocityVariable).texture, params.fluid, 0, initialTime);
+  }
   return {
     supported: true,
     gpuCompute,
@@ -698,6 +805,10 @@ function createSimulation(renderer, layout, params, geometry, resetCount = 0, in
     velocityVariable,
     uniforms: sharedUniforms,
     basePositionTexture: positionTexture,
+    emitterTexture, traits, bindings,
+    colors: bindings?.colors?.map(hex => new THREE.Color(hex)) || null,
+    grid: params.flock ? createNeighborGrid(renderer, gpuCompute, layout, geometry) : null,
+    fluid,
     positionAttribute: positionSource.attribute,
     positionAttributeVersion: positionSource.version,
     positionArray: positionSource.array,
@@ -741,21 +852,30 @@ function disposeHistoryTargets(state) {
     state.historyTargets = [];
     state.historyCursor = -1;
     state.historyCaptureCount = 0;
+    state.historyTimes = [];
     state.lastHistoryTime = Number.NaN;
   }
 }
 
 function ensureHistoryTargets(state, trail, numericTime) {
   const capacity = trail.enabled && trail.opacity > 0 ? trail.samples : 0;
-  if (state.historyTargets.length === capacity) return;
+  const stride = trail.style === 'ribbon' ? Math.ceil(state.layout.particleCount / trail.strands) : 1;
+  if (state.historyTargets.length === capacity && stride === state.historyStride) return;
   disposeHistoryTargets(state);
+  state.historyStride = stride;
+  state.historyLayout = stride > 1
+    ? getGpuParticleFeedbackLayout(Math.floor(state.layout.particleCount / stride)) : state.layout;
   if (!capacity) return;
   if (!state.historyCopyMaterial) {
     state.historyCopyMaterial = state.gpuCompute.createShaderMaterial(COPY_POSITION_SHADER, {
-      uSource: { value: null }
+      uSource: { value: null }, uStride: { value: stride },
+      uHistoryWidth: { value: 0 }, uHistoryCount: { value: 0 }
     });
   }
-  state.historyTargets = Array.from({ length: capacity }, () => createHistoryTarget(state.layout));
+  state.historyCopyMaterial.uniforms.uStride.value = stride;
+  state.historyCopyMaterial.uniforms.uHistoryWidth.value = state.historyLayout.width;
+  state.historyCopyMaterial.uniforms.uHistoryCount.value = state.historyLayout.particleCount;
+  state.historyTargets = Array.from({ length: capacity }, () => createHistoryTarget(state.historyLayout));
   state.lastHistoryTime = numericTime;
 }
 
@@ -768,6 +888,7 @@ function captureHistoryPosition(state, captureTime) {
     .texture;
   state.gpuCompute.doRenderTarget(state.historyCopyMaterial, state.historyTargets[state.historyCursor]);
   state.historyCaptureCount = Math.min(capacity, state.historyCaptureCount + 1);
+  state.historyTimes[state.historyCursor] = captureTime;
   state.lastHistoryTime = captureTime;
   return true;
 }
@@ -775,6 +896,12 @@ function captureHistoryPosition(state, captureTime) {
 function disposeSimulation(state) {
   disposeHistoryTargets(state);
   state?.historyCopyMaterial?.dispose?.();
+  state?.traits?.dispose();
+  state?.emitterTexture?.dispose();
+  state?.grid?.dispose();
+  state?.fluid?.dispose();
+  state?.positionVariable?.material?.dispose();
+  state?.velocityVariable?.material?.dispose();
   if (state?.gpuCompute) {
     state.gpuCompute.dispose();
   }
@@ -853,25 +980,46 @@ export class GpuParticleFeedbackManager {
     const states = this.getRendererStates(renderer);
     const key = stateKey(scope, nodeId);
     let state = states.get(key);
-    const numericTime = finiteNumber(time, 0);
+    // Timeline mode advances on a fixed simulation clock. The viewport catches
+    // up in small batches when scrubbing; the sequential exporter never skips
+    // integration steps. Existing free-running graphs retain the original clock.
+    const fixed = params.timeSource === 'timeline';
+    const hz = clampNumber(params.timelineFps, 30, 24, 120);
+    const targetTick = Math.round(Math.max(0, finiteNumber(time, 0)) * normalized.timeScale * hz);
+    const numericTime = fixed ? targetTick / hz : finiteNumber(time, 0);
     let resetReason = '';
+    // Re-bake static birth attributes and spawn parameters only on edits.
+    const signature = JSON.stringify([
+      normalized.emitters, normalized.birthLife, normalized.attributes, !!normalized.flock,
+      normalized.fluid?.gridSize, normalized.fluid?.extent, normalized.fluid?.gridOffsetY, normalized.sphere,
+      fixed && [hz, normalized.substeps, normalized.drag, normalized.damping, normalized.turbulence,
+        normalized.curl, normalized.forceX, normalized.forceY, normalized.forceZ, normalized.attraction,
+        normalized.maxVelocity, normalized.attractors, normalized.vortices, normalized.collisionPlanes,
+        normalized.trail.enabled && normalized.trail.opacity > 0 &&
+          [normalized.trail.style,normalized.trail.samples,normalized.trail.strands,normalized.trail.interval],
+        normalized.flock, normalized.convection, normalized.fluid && { ...normalized.fluid, densityGlow: undefined }]
+    ]);
     const resetNeeded = !state ||
+      state.signature !== signature ||
+      state.layout?.particleCount !== layout.particleCount ||
       state.layout?.width !== layout.width ||
       state.layout?.height !== layout.height ||
       state.geometry !== geometry ||
       state.resetVersion !== normalized.resetVersion ||
-      (Number.isFinite(state.lastTime) && (numericTime < state.lastTime - 0.0001 || numericTime - state.lastTime > 0.75));
+      (Number.isFinite(state.lastTime) && (numericTime < state.lastTime - 0.0001 || (!fixed && numericTime - state.lastTime > 0.75)));
 
     if (resetNeeded) {
       if (!state) resetReason = 'created';
       else if (state.resetVersion !== normalized.resetVersion) resetReason = 'reset-version';
       else if (state.geometry !== geometry) resetReason = 'geometry-changed';
-      else if (state.layout?.width !== layout.width || state.layout?.height !== layout.height) resetReason = 'layout-changed';
+      else if (state.layout?.particleCount !== layout.particleCount || state.layout?.width !== layout.width || state.layout?.height !== layout.height) resetReason = 'layout-changed';
+      else if (state.signature !== signature) resetReason = 'profile-changed';
       else resetReason = 'timeline-seek';
       const resetCount = (state?.resetCount || 0) + (state ? 1 : 0);
       disposeSimulation(state);
       try {
-        state = createSimulation(renderer, layout, normalized, geometry, resetCount, numericTime);
+        state = createSimulation(renderer, layout, normalized, geometry, resetCount, fixed ? 0 : numericTime);
+        state.tick = 0;
         state.geometry = geometry;
       } catch (error) {
         state = {
@@ -884,6 +1032,7 @@ export class GpuParticleFeedbackManager {
           error: error?.message || String(error)
         };
       }
+      state.signature = signature;
       states.set(key, state);
     }
 
@@ -917,43 +1066,40 @@ export class GpuParticleFeedbackManager {
     }
 
     const rawDelta = Number.isFinite(state.lastTime) ? Math.max(0, numericTime - state.lastTime) : 0;
-    const scaledDelta = Math.min(rawDelta * normalized.timeScale, 0.2);
-    const stepCount = scaledDelta > 0.000001 ? normalized.substeps : 0;
-    const stepDelta = stepCount ? scaledDelta / stepCount : 0;
-    ensureHistoryTargets(state, normalized.trail, numericTime - scaledDelta);
+    // Offline frames can be requested non-sequentially. Never return an
+    // incomplete frame from the exporter, even for a seek past ten seconds.
+    const ticks = fixed ? Math.min(targetTick - state.tick, scope === 'export-frame' ? Infinity : 4) : 0;
+    const scaledDelta = fixed ? ticks / hz : Math.min(rawDelta * normalized.timeScale, 0.2);
+    const stepCount = fixed ? ticks * normalized.substeps : scaledDelta > 0.000001 ? normalized.substeps : 0;
+    const stepDelta = fixed ? 1 / (hz * normalized.substeps) : stepCount ? scaledDelta / stepCount : 0;
+    const startTime = fixed ? state.tick / hz : numericTime - scaledDelta;
+    ensureHistoryTargets(state, normalized.trail, startTime);
     state.uniforms.uDrag.value = normalized.drag;
     state.uniforms.uDamping.value = normalized.damping;
     state.uniforms.uTurbulence.value = normalized.turbulence;
     state.uniforms.uCurl.value = normalized.curl;
     state.uniforms.uForce.value.set(normalized.forceX, normalized.forceY, normalized.forceZ);
     state.uniforms.uAttraction.value = normalized.attraction;
+    state.uniforms.uCoupling.value = state.fluid ? normalized.fluid.coupling : 0;
+    state.uniforms.uMicroCurl.value = state.fluid ? normalized.fluid.microCurl : 0;
+    const convection = normalized.convection;
+    if (convection) {
+      state.uniforms.uDraft.value.set(convection.rise, convection.breeze, convection.sway, convection.roll);
+      state.uniforms.uPlume.value.set(convection.transitionHeight, convection.plumeWidth, convection.pulse);
+      state.uniforms.uDiffusion.value = convection.diffusion;
+    } else state.uniforms.uDraft.value.x = 0;
+    state.uniforms.uVortexCount.value = normalized.vortices.length;
+    normalized.vortices.forEach((v,i) => {
+      state.uniforms.uVortices.value[i].set(v.centerX, v.centerY, v.centerZ, v.radius);
+      state.uniforms.uAxes.value[i].set(v.axisX, v.axisY, v.axisZ);
+      state.uniforms.uVortexForce.value[i].set(v.spin, v.pull, v.lift);
+    });
     state.uniforms.uMaxVelocity.value = normalized.maxVelocity;
-    state.uniforms.uLife.value = normalized.life;
     state.uniforms.uParticleCount.value = layout.particleCount;
-    state.uniforms.uEmitterMode.value = normalized.emitter.mode === 'burst'
-      ? 2
-      : normalized.emitter.mode === 'continuous'
-        ? 1
-        : 0;
-    state.uniforms.uEmitterRate.value = normalized.emitter.rate;
-    state.uniforms.uEmitterBurstCount.value = normalized.emitter.burstCount;
-    state.uniforms.uEmitterStartTime.value = normalized.emitter.startTime;
-    state.uniforms.uEmitterDuration.value = normalized.emitter.duration;
-    state.uniforms.uEmitterLoop.value = normalized.emitter.loop ? 1 : 0;
-    state.uniforms.uEmitterLoopInterval.value = normalized.emitter.loopInterval;
-    state.uniforms.uEmitterDirection.value.set(
-      normalized.emitter.directionX,
-      normalized.emitter.directionY,
-      normalized.emitter.directionZ
-    );
-    state.uniforms.uEmitterSpeed.value = normalized.emitter.speed;
-    state.uniforms.uEmitterSpread.value = normalized.emitter.spread;
-    state.uniforms.uEmitterPositionSpread.value = normalized.emitter.positionSpread;
-    state.uniforms.uEmitterSeed.value = normalized.emitter.seed;
     state.uniforms.uLifetimeMin.value = normalized.birthLife.lifetimeMin;
     state.uniforms.uLifetimeMax.value = normalized.birthLife.lifetimeMax;
     state.uniforms.uRespawn.value = normalized.birthLife.respawn ? 1 : 0;
-    state.uniforms.uLifecycleEnabled.value = normalized.emitter.enabled && normalized.birthLife.enabled ? 1 : 0;
+    state.uniforms.uLifecycleEnabled.value = normalized.birthLife.enabled ? 1 : 0;
     state.uniforms.uAttractorCount.value = normalized.attractors.length;
     state.uniforms.uAttractors.value.forEach((uniformValue, index) => {
       const attractor = normalized.attractors[index];
@@ -984,7 +1130,9 @@ export class GpuParticleFeedbackManager {
     });
     state.uniforms.uDeltaTime.value = stepDelta;
     for (let index = 0; index < stepCount; index += 1) {
-      const substepStartTime = numericTime - scaledDelta + stepDelta * index;
+      const substepStartTime = fixed
+        ? (state.tick * normalized.substeps + index) * stepDelta
+        : startTime + stepDelta * index;
       if (
         state.historyTargets.length &&
         (
@@ -994,25 +1142,45 @@ export class GpuParticleFeedbackManager {
       ) {
         captureHistoryPosition(state, substepStartTime);
       }
+      if (state.fluid && index % normalized.substeps === 0) {
+        state.fluid.step(
+          state.gpuCompute.getCurrentRenderTarget(state.positionVariable).texture,
+          state.gpuCompute.getCurrentRenderTarget(state.velocityVariable).texture,
+          normalized.fluid, stepDelta * normalized.substeps, substepStartTime
+        );
+      }
+      if (state.grid) {
+        state.grid.step(
+          state.gpuCompute.getCurrentRenderTarget(state.positionVariable).texture,
+          state.gpuCompute.getCurrentRenderTarget(state.velocityVariable).texture,
+          normalized.flock
+        );
+        state.uniforms.uNeighborForces.value = state.grid.texture;
+        state.uniforms.uUseNeighbors.value = true;
+      }
       state.uniforms.uTime.value = substepStartTime + stepDelta;
       state.gpuCompute.compute();
     }
-    if (stepCount) state.computeFrames += 1;
+    if (stepCount) state.computeFrames += fixed ? ticks : 1;
+    if (fixed) state.tick += ticks;
     state.computeSteps += stepCount;
     state.lastDelta = rawDelta;
-    state.lastTime = numericTime;
+    state.lastTime = fixed ? state.tick / hz : numericTime;
     state.resetVersion = normalized.resetVersion;
 
     const bytesPerTexel = 4 * 4;
     const pingPongByteLength = layout.texelCount * bytesPerTexel * 4;
     const basePositionByteLength = layout.texelCount * bytesPerTexel;
-    const trailByteLength = state.historyTargets.length * layout.texelCount * bytesPerTexel;
-    const stateByteLength = pingPongByteLength + basePositionByteLength + trailByteLength;
-    const historyTextures = getGpuParticleTrailHistoryIndices(
+    const trailByteLength = state.historyTargets.length * state.historyLayout.texelCount * bytesPerTexel;
+    const fieldBytes = (state.grid?.bytes || 0) + (state.fluid?.bytes || 0) + (state.bindings?.data.byteLength || 0)
+      + state.emitterTexture.image.data.byteLength + layout.texelCount * bytesPerTexel; // launch velocity + seed
+    const stateByteLength = pingPongByteLength + basePositionByteLength + trailByteLength + fieldBytes;
+    const historyIndices = getGpuParticleTrailHistoryIndices(
       state.historyCursor,
       state.historyCaptureCount,
       state.historyTargets.length
-    ).map((index) => state.historyTargets[index].texture);
+    );
+    const historyTextures = historyIndices.map((index) => state.historyTargets[index].texture);
     return {
       supported: true,
       enabled: true,
@@ -1028,12 +1196,31 @@ export class GpuParticleFeedbackManager {
       trailByteLength,
       stateByteLength,
       stateSpace: 'model-local-position',
+      attributeNames: state.bindings?.names || [],
+      missingAttributes: state.bindings?.missing || [],
+      traitTexture: state.traits,
+      colors: state.colors,
+      neighborGrid: state.grid ? 64 : 0,
+      neighborUnavailable: !!normalized.flock && !state.grid,
+      fluidGrid: state.fluid?.size || 0,
+      fluidFrames: state.fluid?.frames || 0,
+      fluidByteLength: state.fluid?.bytes || 0,
+      fluidUnavailable: !!normalized.fluid && !state.fluid,
+      fluidTexture: state.fluid?.field.texture,
+      fluidCenter: state.fluid?.center,
+      fluidCell: state.fluid?.cell,
+      baseTexture: state.basePositionTexture,
+      simulatedTime: state.lastTime,
+      pendingTicks: fixed ? targetTick - state.tick : 0,
       lifecycleTimeModel: 'absolute-cycle-v1',
       lifecycleSeekDeterministic: true,
-      motionSeekDeterministic: false,
+      motionSeekDeterministic: fixed && state.tick === targetTick && !!geometry.userData.freeParticles,
       positionTexture: state.gpuCompute.getCurrentRenderTarget(state.positionVariable).texture,
       velocityTexture: state.gpuCompute.getCurrentRenderTarget(state.velocityVariable).texture,
       historyTextures,
+      historyDelays: historyIndices.map((index) => state.lastTime - state.historyTimes[index]),
+      historyLayout: state.historyLayout,
+      historyStride: state.historyStride,
       historySampleCount: historyTextures.length,
       historyCapacity: state.historyTargets.length,
       computeFrames: state.computeFrames,

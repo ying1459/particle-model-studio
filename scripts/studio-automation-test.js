@@ -20,7 +20,11 @@ test('automation validates unknown methods, fields, types, ranges and confirmati
     ['render_frame', { width: 8192 }]
   ]) assert.throws(() => validateAutomationRequest(method, params));
   assert.doesNotThrow(() => validateAutomationRequest('set_options', { options: { dissolve: 0.5, speed: 0 } }));
-  assert.equal(Object.keys(AUTOMATION_METHODS).length, 11);
+  assert.deepEqual(Object.keys(AUTOMATION_METHODS).sort(),[
+    'status','set_options','apply_style','select_model','set_camera','undo','redo','get_graph',
+    'render_frame','save_project','open_project','import_model','scene_catalog','scene_read','scene_apply',
+    'scene_import','scene_preview','scene_export','scene_job','scene_cancel'
+  ].sort());
 });
 
 test('local bridge authenticates, serializes operations and reports structured errors', async () => {

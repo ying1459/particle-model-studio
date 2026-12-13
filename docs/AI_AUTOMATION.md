@@ -1,27 +1,35 @@
 # AI 控制：CLI 与 MCP
 
-1.0.24 已加入 11 个操作。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+1.3.0 提供 20 个操作（含 1.0.24 的 11 个原操作）。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+
+## 按效果核对能力
+
+`node automation/director.js --support GI` 离线可用。连接桌面程序后可用 `node automation/cli.js scene-catalog '{"support":"PCSS"}'` 或 MCP `studio_scene_catalog({support:"WA03"})`，不改变正在编辑的镜头。不传 support 仍返回原建模目录与参数范围。指定 `*` 才列出全部能力记录。
+
+查询按实际工作区和实现范围解释，不按命中数排名。V 为示例或专项测试已用、C 为代码中有实现、P 为部分覆盖或近似、A 为导入可承载、N 为本版未发现对应实现、D 为创作方法。N 的 file 和 symbol 是相关排查位置，proof 为空。未命中时返回空数组及说明。
 
 ## 启动
 
-先安装 Node.js，检出 v1.0.24 源码并在项目目录运行 `npm ci`。桌面端可以直接启动 1.0.24 安装版或 Lite 版，也可以从源码启动：
+**只做离线镜头**：先看[单命令交付与 .pms 续改](STUDIO_WORKFLOW.md)。此模式无需提前打开桌面应用。[建模和物理工作流](FORM_FORGE.md)含空白起稿、组件包、SVG、引用查询、试光和工程拆解。
+
+**操作当前工程**：使用同版本应用与工具包。直接启动桌面程序并在工具包目录执行 Node 命令，或从源码构建启动：
 
 ```powershell
 npm ci
 npm run electron
 ```
 
-安装包内置桌面连接桥；外部 CLI / MCP 脚本使用检出的源码与 Node.js 依赖。保持桌面应用打开，在另一个终端调用（以下路径按实际检出目录修改）：
+安装包内置桌面连接桥。工具包的 CLI 与 MCP 已备好依赖，使用 Node.js 22+ 运行即可。保持桌面应用打开，在另一个终端调用（以下路径按实际检出目录修改）：
 
 ```powershell
-node E:/ai/lizi/automation/cli.js status
-node E:/ai/lizi/automation/cli.js schema
-node E:/ai/lizi/automation/cli.js apply-style '{"style":"fluid-ribbon","preview":true}'
-node E:/ai/lizi/automation/cli.js set-options '{"options":{"dissolve":0.55,"speed":0,"flowDirectionPreset":"right"}}'
-node E:/ai/lizi/automation/cli.js render-frame '{"outputPath":"E:/ai/lizi/exports/preview.png","width":1280,"height":720}'
+node automation/cli.js status
+node automation/cli.js schema
+node automation/cli.js apply-style '{"style":"fluid-ribbon","preview":true}'
+node automation/cli.js set-options '{"options":{"dissolve":0.55,"speed":0,"flowDirectionPreset":"right"}}'
+node automation/cli.js render-frame '{"outputPath":"D:/Exports/preview.png","width":1280,"height":720}'
 ```
 
-也可以 `npm run cli -- status`。复杂参数建议保存为 UTF-8 JSON 文件，使用 `node E:/ai/lizi/automation/cli.js set-options @E:/ai/lizi/options.json`，避免不同 shell 的引号差异。成功返回 `{ "ok": true, "result": ... }`；失败输出 JSON 到 stderr，并以退出码 1 结束。`schema` 离线可用，包含所有字段与范围。
+也可以 `npm run cli -- status`。复杂参数建议保存为 UTF-8 JSON 文件，使用 `node automation/cli.js set-options "@options.json"`，避免不同 shell 的引号差异。成功返回 `{ "ok": true, "result": ... }`；失败输出 JSON 到 stderr，并以退出码 1 结束。`schema` 离线可用，包含所有字段与范围。
 
 ## MCP 配置
 
@@ -32,7 +40,7 @@ node E:/ai/lizi/automation/cli.js render-frame '{"outputPath":"E:/ai/lizi/export
   "mcpServers": {
     "particle-model-studio": {
       "command": "node",
-      "args": ["E:/ai/lizi/automation/mcp-server.js"]
+      "args": ["D:/Particle Studio 1.3/AI镜头工具包/automation/mcp-server.js"]
     }
   }
 }
@@ -51,7 +59,15 @@ CLI 命令使用连字符；MCP 工具使用 `studio_` 前缀和下划线。
 | `apply-style` / `apply_style` | 应用三种风格；可明确准备预览外观 | `style`, `preview` |
 | `select-model` / `select_model` | 选择模型，不推进或重置流动 | `id` |
 | `set-camera` / `set_camera` | 修改镜头姿态与可选焦距 | `position`, `target`, `focalLength` |
-| `undo` | 撤销最近一次编辑（也包括人工 UI 编辑） | 无 |
+| `undo` / `redo` | 按活动工作区撤销、重做（也包括人工 UI 编辑） | 无 |
+| `scene-catalog` / `scene_catalog` | 起始样板、类型、参数范围、自动机位 | 无 |
+| `scene-read` / `scene_read` | 读取建模配方、帧、revision、GLB 片段、警告，不含素材字节 | 无 |
+| `scene-apply` / `scene_apply` | 一次应用差量，或只校验 | blank 或 template、look、set、objects、components、fixtures、remove、removeComponents、removeFixtures、select、camera 或 compose、retime、frame、revision、dryRun |
+| `scene-import` / `scene_import` | 添加自包含 GLB，返回角色 ID 与动画片段 | 绝对 path、id、position、height、revision |
+| `scene-preview` / `scene_preview` | 实际机位或单件近景 PNG；返回投影边界和提示 | frames（1–9 项）、subject、looks（同一帧 2–9 组）、audit、width、height、outputPath、overwrite、revision |
+| `scene-export` / `scene_export` | 创建异步建模视频 / 静态几何任务 | 绝对 path（.mp4 或 .glb）、selectedOnly（仅 GLB）、overwrite、revision |
+| `scene-job` / `scene_job` | running / complete / cancelled / failed | id |
+| `scene-cancel` / `scene_cancel` | 请求取消任务并等待清理 | id |
 | `get-graph` / `get_graph` | 读取节点图 | 无 |
 | `render-frame` / `render_frame` | 渲染当前场景/镜头为 PNG | `time`, `dissolve`, `width`, `height`, `outputPath`, `overwrite` |
 | `save-project` / `save_project` | 无对话框保存可移植工程 | 绝对 `path`, `overwrite` |
@@ -60,7 +76,15 @@ CLI 命令使用连字符；MCP 工具使用 `studio_` 前缀和下划线。
 
 `preview: true` 会重设当前模型的粒子化、消散进度、速度、颗粒尺寸与适量辉光，保留颜色、数量、镜头及关键帧；普通风格切换保留这些创作参数。`set_options` 与 `apply_style` 当前面向 **Creator**，在自定义 Graph 模式中返回明确错误，避免悄悄改写图谱。
 
-## 推荐 AI 工作流
+## 推荐建模工作流
+
+1. `studio_status` 核对工作区和就绪状态，`studio_scene_catalog` 查询能力，`studio_scene_read` 读取原始 ID 与 revision。
+2. 已有内容先备份。将[样例](../examples/shots/studio-push.json)或差量提交给 `studio_scene_apply`，先用 `dryRun:true`、确认 warnings 和帧数，再带相同 revision 正式提交。blank:true 从零重建，template 会重建样板；只改天色用 look。scene-read 和预检可查看 links 与 build。一次应用可撤销。
+3. `studio_scene_preview` 取 1–9 帧，按需用 subject 参数查看动作，再看完整画面。检查图是实渲，不会改变当前帧。投影范围按几何框判断；audit:true 另用 GPU 蒙版比较遮挡比例。两者都不能代替目视检查。
+4. 用 `studio_save_project` 保存独立副本。调用 `studio_scene_export` 后，按 id 调用 `studio_scene_job`，直到 complete 并验证文件；需要时用 `studio_scene_cancel`。**拿到任务 ID 不等于文件已生成。**
+5. 配方校验、取景、输出由软件执行；自然语言解析由用户选用的助手负责，不需要在应用中配置模型账户。
+
+## 推荐粒子工作流
 
 1. `studio_status` 确认 `ready: true`，获得实际模型 ID。
 2. 必要时 `studio_save_project` 保存备份，再选中目标模型。
@@ -72,18 +96,18 @@ CLI 命令使用连字符；MCP 工具使用 `studio_` 前缀和下划线。
 
 - `render_frame.time` 只指定流场采样时间（按速度积分），**不执行时间轴 seek**；不传 `time` 时使用各模型当前流动相位。使用当前镜头和模型姿态，结束后恢复消散进度及输出分辨率。运动中的视口仍可能在两次请求之间变化，精确比较前应暂停自动旋转、播放和流动。
 - PNG 最大 3840 × 2160；粒子数量最大 100 万；本轮模型入口支持独立 GLB / OBJ / STL / FBX，最大 256 MiB。不解析 OBJ 外置 MTL 或外置贴图依赖。
-- 目前 CLI/MCP 提供 PNG 静帧导出，视频导出继续使用桌面界面；未开放图谱写入、批量任务与时间轴编排。
+- 建模支持 PNG、静态 GLB 和异步 MP4。建模中的 `scene_import` 为 32 MiB 自包含 GLB 入口，与粒子工作区的 `import_model` 不同。建模活动时不对隐藏的三维场景执行粒子参数修改和 PNG 导出。
 - 文件默认不覆盖；已存在时返回 `FILE_EXISTS`。明确 `overwrite: true` 后才替换；写入使用同目录临时文件，失败时保留原文件。
-- `open_project` 的 `confirm: true` 是明确替换意图，不是“自动保存”。
-- API 修改只影响当前所选对象；已有关键帧在时间轴播放时仍优先于手动参数。
+- `open_project` 的 `confirm: true` 是明确替换意图，不是“自动保存”。`save_project` 另存当前工作区的副本，不改用户原有 Ctrl+S 目标或手工编辑的未保存标记。
+- 粒子参数修改只影响当前所选模型；已有关键帧在时间轴播放时仍优先于手动参数。
 
 ## 本地连接与故障排查
 
 - Windows 使用随机命名管道，其他平台使用 Unix socket；**不监听 TCP / HTTP 端口**。
-- 每次桌面启动生成随机 token，连接信息保存在用户主目录 `.particle-model-studio/automation.json`。这是凭据，不要提交到 Git 或发送给别人。
-- 多实例默认连接到最近启动的应用。需要隔离实例时，在应用和 CLI/MCP **两端**设置同一个 `PARTICLE_STUDIO_CONNECTION` 文件路径。
+- 每次交互式桌面启动生成随机 token，连接信息保存在用户主目录 `.particle-model-studio/automation.json`。这是凭据，不要提交到 Git 或发送给别人。
+- 多实例默认连接到最近启动的交互式应用。原生独立批处理不注册连接。需要隔离实例时，在应用和 CLI/MCP **两端**设置同一个 `PARTICLE_STUDIO_CONNECTION` 文件路径。
 - `PARTICLE_STUDIO_AUTOMATION=0` 可在启动桌面时关闭接口。纯 `npm run dev` 网页没有 Electron 连接桥。
-- 请求限制 64 KiB，排队上限 16；操作串行执行。客户端 120 秒超时；超时不代表写入已回滚，请先检查状态与输出文件。
+- 请求限制 512 KiB，排队上限 16；操作串行执行。客户端 120 秒超时；超时不代表写入已回滚，请先检查状态与输出文件。
 - `NOT_RUNNING` / `CONNECTION_FAILED`：启动 1.0.24 或更新的桌面应用，检查连接文件路径；1.0.23 及更早的 exe 不含这个接口。
 - 未知字段、非有限数字、越界参数和未知方法都返回错误，不会默默忽略。
 

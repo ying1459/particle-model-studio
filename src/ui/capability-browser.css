@@ -1,0 +1,104 @@
+/* Kept self-contained so the offline reference and the live help dialog
+   share the very same view. No global input/button overrides. */
+dialog.pms-check-dialog{
+  padding:0;width:min(1068px,96vw);height:min(752px,92vh);max-width:none;max-height:none;
+  background:#141d25;border:1px solid #3b4b58;border-radius:12px;box-shadow:0 24px 76px #0007;
+  margin:auto;overflow:hidden;
+}
+dialog.pms-check-dialog::backdrop{background:#030b13b8;backdrop-filter:blur(4px)}
+.pms-check{
+  --c-bg:#fff;--c-panel:#f1f4ef;--c-mid:#f7f9f6;--c-line:#d7ded8;--c-ink:#172e2c;
+  --c-muted:#536865;--c-green:#006253;--c-active:#d9f1e7;--c-level:#506161;
+  --c-btn:#e6ede8;--c-v:#007458;--c-c:#345db2;--c-p:#9a5a0a;--c-a:#7850a9;--c-d:#72544c;
+  font:14px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+  display:flex;flex-direction:column;min-height:0;height:100%;padding:24px 26px 15px;
+  background:var(--c-bg);color:var(--c-ink);isolation:isolate;
+}
+.pms-check-dialog .pms-check{
+  --c-bg:#141d25;--c-panel:#111922;--c-mid:#17242e;--c-line:#354453;
+  --c-ink:#eaf3fa;--c-muted:#9bb1c4;--c-green:#91e3cb;--c-active:#1c3d3c;--c-level:#b4c3d0;
+  --c-btn:#1d2a36;--c-v:#80dfbc;--c-c:#91b9fa;--c-p:#f8bd74;--c-a:#d7adfb;--c-d:#dfad9b;
+}
+.pms-check,.pms-check *{box-sizing:border-box}
+.pms-check [data-level=V]{--c-level:var(--c-v)}
+.pms-check [data-level=C]{--c-level:var(--c-c)}
+.pms-check [data-level=P]{--c-level:var(--c-p)}
+.pms-check [data-level=A]{--c-level:var(--c-a)}
+.pms-check [data-level=D]{--c-level:var(--c-d)}
+.pms-check input,.pms-check select,.pms-check button{
+  font:inherit;letter-spacing:normal;padding:0;margin:0;color:var(--c-ink);
+  border:1px solid transparent;border-radius:5px;background:none;cursor:pointer;min-width:0;min-height:0;
+}
+.pms-check button:hover{background:var(--c-btn);border-color:var(--c-line)}
+.pms-check :is(a,button,input,select):focus-visible{outline:2px solid var(--c-green);outline-offset:-1px}
+.pms-check .cp-header,.pms-check .cp-tools,.pms-check .cp-filters,.pms-check .cp-top,.pms-check .cp-headings,.pms-check .cp-footer,.pms-check .cp-command{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pms-check h2,.pms-check h3,.pms-check p{margin:0;padding:0;border:0;text-transform:none;color:var(--c-ink)}
+.pms-check h2{font-weight:640;font-size:22px;line-height:1.4;letter-spacing:-.01em}
+.pms-check h2 small{font:12px/1.5 Consolas,monospace;margin-left:8px;color:var(--c-muted)}
+.pms-check .cp-header p{font-size:13px;color:var(--c-muted);margin:4px 0 0}
+.pms-check .cp-corner{align-self:flex-start;white-space:nowrap}
+.pms-check button.cp-close{width:32px;height:32px;color:var(--c-muted);font-size:23px;line-height:1}
+.pms-check .cp-tools{margin-top:18px}
+.pms-check .cp-tools input,.pms-check .cp-tools select{background:var(--c-panel);border-color:var(--c-line);padding:0 10px;height:38px;outline-offset:1px}
+.pms-check .cp-tools input{flex:1;width:100%;cursor:text;font-size:14px;user-select:text}
+.pms-check .cp-tools input::placeholder{color:var(--c-muted)}
+.pms-check .cp-tools select{width:210px}
+.pms-check .cp-tools .cp-reset{font-size:13px;padding:7px 11px;color:var(--c-green)}
+.pms-check .cp-filters{justify-content:flex-start;flex-wrap:wrap;gap:4px 6px;margin:12px 0 16px}
+.pms-check .cp-filter{color:var(--c-level);font-size:13px;padding:5px 10px;background:var(--c-mid);white-space:nowrap}
+.pms-check .cp-filter span{font:12px Consolas,monospace;margin-left:7px}
+.pms-check .cp-filter[aria-pressed=true]{background:var(--c-active);color:var(--c-green);border-color:var(--c-green);font-weight:600}
+.pms-check .cp-columns{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:0;flex:1;border:1px solid var(--c-line);border-radius:8px;overflow:hidden}
+.pms-check .cp-column{display:flex;min-height:0;min-width:0;flex-direction:column}
+.pms-check .cp-headings{font-size:12px;padding:9px 15px;flex:none;color:var(--c-muted);border-bottom:1px solid var(--c-line)}
+.pms-check .cp-headings output{font:12px Consolas,monospace;color:inherit;min-width:0;margin:0;padding:0}
+.pms-check .cp-rows,.pms-check .cp-detail{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--c-line) transparent}
+.pms-check .cp-entry{display:grid;width:100%;grid-template-columns:45px minmax(0,1fr) auto;align-items:center;text-align:left;padding:11px 12px;gap:8px;border:0;border-radius:0;border-bottom:1px solid var(--c-line)}
+.pms-check .cp-entry[aria-pressed=true]{background:var(--c-active);box-shadow:inset 3px 0 var(--c-green)}
+.pms-check .cp-id{font:12px/1.5 Consolas,"Microsoft YaHei UI",monospace;color:var(--c-muted)}
+.pms-check .cp-name{font-size:14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.pms-check .cp-name small{font:11px Consolas,monospace;color:var(--c-muted);margin-left:7px}
+.pms-check .cp-state{font-size:12px;line-height:1.5;font-weight:570;color:var(--c-level);white-space:nowrap}
+.pms-check .cp-state::before{content:'';display:inline-block;width:6px;height:6px;margin:0 6px 2px 0;border-radius:50%;background:currentColor}
+.pms-check .cp-detail{background:var(--c-mid);border-left:1px solid var(--c-line);padding:20px 22px;user-select:text}
+.pms-check .cp-kicker{display:block;margin-top:17px;color:var(--c-muted);font-size:12px;letter-spacing:.06em}
+.pms-check h3{margin:3px 0 10px;font-size:21px;line-height:1.43;font-weight:630}
+.pms-check .cp-info{font-size:15px;line-height:1.72}
+.pms-check .cp-note{margin:10px 0 17px;font-size:13px;line-height:1.6;color:var(--c-muted)}
+.pms-check .cp-fact{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;padding:9px 0;border-top:1px solid var(--c-line);font-size:13px}
+.pms-check .cp-fact b{font-weight:500;color:var(--c-muted)}
+.pms-check .cp-fact span,.pms-check code{overflow-wrap:anywhere}
+.pms-check code{color:var(--c-ink);font:12px/1.58 Consolas,monospace;white-space:normal;padding:0;background:none}
+.pms-check .cp-command{border-radius:6px;background:var(--c-panel);padding:9px 10px;margin-top:8px;border:1px solid var(--c-line)}
+.pms-check .cp-command .cp-copy,.pms-check .cp-link{color:var(--c-green);font-weight:600;white-space:nowrap;font-size:12px;text-decoration:none}
+.pms-check .cp-copy{padding:3px 5px}
+.pms-check .cp-link:hover{text-decoration:underline}
+.pms-check .cp-footer{color:var(--c-muted);font-size:12px;padding-top:12px}
+.pms-check .cp-empty{font-size:14px;color:var(--c-muted);padding:22px 16px}
+@media(max-width:920px),(max-height:720px){
+  .pms-check{padding:14px 16px 12px}
+  .pms-check h2{font-size:19px}
+  .pms-check .cp-tools{margin-top:12px}
+  .pms-check .cp-filters{margin:8px 0 10px}
+  .pms-check .cp-filter{padding:4px 7px;font-size:12px}
+  .pms-check .cp-detail{padding:14px}
+  .pms-check .cp-kicker{margin-top:10px}
+  .pms-check h3{font-size:18px}
+  .pms-check .cp-note{margin:7px 0 10px}
+  .pms-check .cp-info,.pms-check .cp-name{font-size:13px}
+  .pms-check .cp-entry{padding:9px;gap:6px;grid-template-columns:39px minmax(0,1fr) auto}
+}
+@media(max-width:700px){
+  .pms-check{padding:13px}
+  .pms-check .cp-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+  .pms-check .cp-tools input{grid-column:1/-1}
+  .pms-check .cp-tools select{height:32px;width:100%}
+  .pms-check .cp-header p{font-size:12px}
+  .pms-check h2 small{font-size:11px}
+  .pms-check .cp-columns{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(110px,36%) 1fr}
+  .pms-check .cp-detail{border:0;border-top:1px solid var(--c-line)}
+  .pms-check .cp-headings{padding:5px 11px}
+  .pms-check .cp-filters{gap:4px}
+  .pms-check .cp-fact{padding:7px 0}
+  .pms-check .cp-footer{font-size:11px;gap:4px;flex-wrap:wrap}
+}

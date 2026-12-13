@@ -1,0 +1,1942 @@
+{
+  "blank": true,
+  "set": {
+    "pipeline": "physical",
+    "occlusion": 1.71,
+    "shafts": 1.094,
+    "bloom": 1.062,
+    "contrast": 1.201,
+    "temperature": 0.008,
+    "saturation": 0.932,
+    "diffraction": 1.43,
+    "defocus": 0.43,
+    "focusDistance": 5.5,
+    "reflectionGain": 0.813,
+    "atmosphere": "mist",
+    "sunX": 0.195,
+    "sunY": 0.248,
+    "clouds": 0.28,
+    "haze": 0.49,
+    "lights": 0.2,
+    "glow": 1.03,
+    "exposure": 1.004,
+    "lightPower": 5.9,
+    "fillPower": 0.207,
+    "branch": 0,
+    "duration": 6,
+    "height": 1080,
+    "environment": true,
+    "horizon": "sky",
+    "quality": "fine",
+    "probe": [0.32, 1.35, 1.01],
+    "softness": 0.64
+  },
+  "fixtures": [
+    {
+      "id": "skyfill",
+      "kind": "panel",
+      "name": "天窗散射",
+      "position": [0, 10.346, 0],
+      "target": [0, 0, 0],
+      "power": 2.072,
+      "width": 2.88,
+      "height": 25.6,
+      "range": 10,
+      "color": "#d5eeff",
+      "visible": true
+    },
+    {
+      "id": "side-light",
+      "kind": "panel",
+      "name": "南向窗光",
+      "position": [-7.614, 2.2, -2.41],
+      "target": [1.76, 1.731, 1.664],
+      "power": 0.986,
+      "width": 14.87,
+      "height": 1.76,
+      "range": 10,
+      "color": "#ffe8c3",
+      "visible": true
+    },
+    {
+      "id": "end-fill",
+      "kind": "panel",
+      "name": "端景透光",
+      "position": [0, 3.34, -13.588],
+      "target": [0, 0.34, 0.5],
+      "power": 3.12,
+      "width": 9.866,
+      "height": 4.669,
+      "range": 10,
+      "color": "#fff1d8",
+      "visible": true
+    }
+  ],
+  "objects": [
+    {
+      "id": "arches",
+      "type": "assembly",
+      "source": "portal",
+      "repeat": [
+        {
+          "count": 9,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "连续钢架",
+      "position": [0, 0.71, -14]
+    },
+    {
+      "id": "left-roof",
+      "type": "box",
+      "pbr": {
+        "pattern": "timber",
+        "axis": "y",
+        "accent": "#3a1d0a",
+        "size": 0.153,
+        "roughness": 0.5,
+        "metalness": 0.025,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "西侧玻璃天棚",
+      "position": [-4.865, 8.51, 0],
+      "rotation": [0, 0, 25.78],
+      "scale": [7.31, 0.091, 28.2],
+      "color": "#ad7d55",
+      "shape": 0
+    },
+    {
+      "id": "right-roof",
+      "type": "box",
+      "pbr": {
+        "pattern": "timber",
+        "axis": "y",
+        "accent": "#3a1d0a",
+        "size": 0.153,
+        "roughness": 0.5,
+        "metalness": 0.025,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "东侧玻璃天棚",
+      "position": [4.865, 8.51, 0],
+      "rotation": [0, 0, -25.78],
+      "scale": [7.31, 0.091, 28.2],
+      "color": "#ad7d55",
+      "shape": 0
+    },
+    {
+      "id": "rafters-a",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 13,
+          "step": [0.665, 0.3219, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "纵向龙骨 A",
+      "position": [-7.98, 6.95, 0],
+      "scale": [0.064, 0.09, 28.42],
+      "color": "#3f6057",
+      "shape": 0
+    },
+    {
+      "id": "rafters-b",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 12,
+          "step": [-0.665, 0.3219, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "纵向龙骨 B",
+      "position": [7.98, 6.95, 0],
+      "scale": [0.064, 0.09, 28.42],
+      "color": "#3f6057",
+      "shape": 0
+    },
+    {
+      "id": "ties",
+      "type": "extrude",
+      "profile": "M-8.16 6.116L0 10.056L8.16 6.116L8.16 6.18L0 10.12L-8.16 6.18Z",
+      "repeat": [
+        {
+          "count": 32,
+          "step": [0, 0, 0.875],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "副梁",
+      "position": [0, 0.71, -13.125],
+      "color": "#365044",
+      "shape": 0.061
+    },
+    {
+      "id": "deck",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [13.54, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "两翼露台",
+      "position": [-6.77, 0.06, 0],
+      "scale": [3.48, 0.556, 28.28],
+      "color": "#c7b197",
+      "shape": 0
+    },
+    {
+      "id": "planks",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [13.08, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#6d5e47",
+        "size": 0.277,
+        "roughness": 0.22,
+        "metalness": 0.04,
+        "wet": 0.83,
+        "relief": 0.83,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "finish": "wood",
+      "name": "细拼柚木",
+      "position": [-6.54, 0.61, 0],
+      "scale": [2.622, 0.099, 28.34],
+      "color": "#d5c8ac",
+      "shape": 0
+    },
+    {
+      "id": "board",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [10.212, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#958d78",
+        "size": 0.363,
+        "roughness": 0.22,
+        "metalness": 0.04,
+        "wet": 0.36,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.019
+      },
+      "finish": "glaze",
+      "name": "两侧瓷砖压顶",
+      "position": [-5.106, 0.588, 0],
+      "scale": [0.356, 0.136, 28.35],
+      "color": "#e4dec8",
+      "shape": 0.018
+    },
+    {
+      "id": "ends",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [0, 0, 26.2],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "wood",
+      "name": "端部平台",
+      "position": [0, 0.02, -13.1],
+      "scale": [10.03, 0.683, 2.13],
+      "color": "#b09577",
+      "shape": 0.012
+    },
+    {
+      "id": "balcony",
+      "type": "box",
+      "pbr": {
+        "pattern": "timber",
+        "axis": "y",
+        "accent": "#4a2d18",
+        "size": 0.166,
+        "roughness": 0.5,
+        "metalness": 0.025,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.53,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "二层廊道",
+      "position": [-6.824, 3.655, 0],
+      "scale": [2.056, 0.244, 28.21],
+      "color": "#ae8264",
+      "shape": 0.02
+    },
+    {
+      "id": "sides",
+      "type": "assembly",
+      "source": "banister",
+      "repeat": [
+        {
+          "count": 23,
+          "step": [0, 0, 1.2],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "两翼栏杆",
+      "position": [-5.944, 3.89, -13.645]
+    },
+    {
+      "id": "supports",
+      "type": "extrude",
+      "profile": "M0 0L0 1.1L1.87 1.1L1.87 .96Q.52 .88 .14 0Z",
+      "repeat": [
+        {
+          "count": 9,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "廊道斜撑",
+      "position": [-7.74, 2.566, -14],
+      "color": "#2f6259",
+      "shape": 0.12
+    },
+    {
+      "id": "support-b",
+      "type": "extrude",
+      "profile": "M0 0L0 1.1L-1.87 1.1L-1.87 .96Q-.52 .88 -.14 0Z",
+      "repeat": [
+        {
+          "count": 7,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "廊道斜撑 B",
+      "position": [7.74, 2.566, -7],
+      "color": "#2f6259",
+      "shape": 0.12
+    },
+    {
+      "id": "pool",
+      "type": "water",
+      "surface": {
+        "depth": 1.56,
+        "caustics": 0.813,
+        "distortion": 1.088,
+        "length": 24.2,
+        "waves": 0.813,
+        "speed": 0.81,
+        "clarity": 0.965,
+        "reflection": 0.986,
+        "splash": 0.867,
+        "impulses": []
+      },
+      "name": "反射池",
+      "position": [0, 0.541, 0],
+      "color": "#118d9a",
+      "shape": 10.18
+    },
+    {
+      "id": "chute",
+      "type": "sweep",
+      "profile": "M-.738 .418Q-.73 -.188 0 -.211Q.73 -.188 .738 .418Q.787 .527 .826 .418Q.832 -.257 0 -.299Q-.832 -.257 -.826 .418Q-.787 .527 -.738 .418Z",
+      "detail": 12,
+      "rail": [
+        [6.44, 4.111, -4.8],
+        [5.07, 3.98, -4.1],
+        [4.28, 3.3, -2.75],
+        [4.24, 2.935, -1.2],
+        [4.38, 2.27, 0.71],
+        [3.87, 1.71, 2.18],
+        [2.99, 1.297, 2.39],
+        [1.31, 0.912, 1.93],
+        [0.26, 0.829, 0.96]
+      ],
+      "frame": "level",
+      "pbr": {
+        "pattern": "foil",
+        "axis": "y",
+        "accent": "#f4cf76",
+        "size": 1.361,
+        "roughness": 0.171,
+        "metalness": 0.123,
+        "wet": 0,
+        "relief": 0.73,
+        "wear": 0.479,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.028
+      },
+      "finish": "glaze",
+      "name": "瓷面滑道",
+      "position": [0, 0, -2.53],
+      "color": "#ec9220",
+      "shape": 0.85
+    },
+    {
+      "id": "stand",
+      "type": "cylinder",
+      "finish": "brushed",
+      "name": "随轨立柱 · 至池底",
+      "position": [0, -0.245, 0],
+      "scale": [0.241, 1, 0.241],
+      "color": "#4d8271",
+      "along": {
+        "track": "chute",
+        "count": 4,
+        "start": 0.232,
+        "end": 0.813,
+        "align": "span",
+        "level": -0.864
+      },
+      "pbr": {
+        "pattern": "metal",
+        "roughness": 0.348,
+        "metalness": 0.54
+      }
+    },
+    {
+      "id": "stand2",
+      "type": "cylinder",
+      "finish": "brushed",
+      "name": "管柱连接法兰",
+      "position": [0, -0.359, 0],
+      "scale": [0.373, 0.069, 0.373],
+      "color": "#d8b06b",
+      "along": {
+        "track": "chute",
+        "count": 4,
+        "start": 0.232,
+        "end": 0.813,
+        "align": "yaw"
+      }
+    },
+    {
+      "id": "float",
+      "type": "sphere",
+      "buoy": {
+        "water": "pool",
+        "release": "ballistic",
+        "draft": 0.334,
+        "rock": 0,
+        "drift": 0
+      },
+      "collider": "sphere",
+      "anchor": "center",
+      "pbr": {
+        "pattern": "segments",
+        "axis": "y",
+        "accent": "#f4ecd6",
+        "size": 0.1,
+        "roughness": 0.196,
+        "metalness": 0.05,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "motion": {
+        "to": [0, 0, 0],
+        "start": 0.1,
+        "end": 3.792,
+        "bend": 0,
+        "spin": 0,
+        "ease": "gravity",
+        "face": true,
+        "roll": true,
+        "track": "chute"
+      },
+      "finish": "glaze",
+      "name": "橙色浮球",
+      "position": [0, 0.186, 0],
+      "scale": [0.642, 0.642, 0.642],
+      "color": "#e94e21",
+      "shape": 48
+    },
+    {
+      "id": "rope",
+      "type": "sweep",
+      "rail": [
+        [0, 0.547, -12.25],
+        [0, 0.547, 12.28]
+      ],
+      "name": "分道线",
+      "position": [-3.18, 0, 0],
+      "color": "#c67238",
+      "shape": 0.024
+    },
+    {
+      "id": "markers",
+      "type": "sphere",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 61,
+          "step": [0, 0, 0.4],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "solid",
+        "axis": "y",
+        "accent": "#e8e3d7",
+        "size": 0.25,
+        "roughness": 0.285,
+        "metalness": 0.02,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.53,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "position": [-3.18, 0.45, -12],
+      "scale": [0.144, 0.15, 0.218],
+      "color": "#e6e2cf",
+      "shape": 12
+    },
+    {
+      "id": "lifebuoy",
+      "type": "torus",
+      "pbr": {
+        "pattern": "rubber",
+        "axis": "y",
+        "accent": "#f2dcb1",
+        "size": 0.13,
+        "roughness": 0.245,
+        "metalness": 0.02,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 4,
+        "seam": 0.025
+      },
+      "finish": "glaze",
+      "name": "泳圈",
+      "position": [-4, 0.55, -4],
+      "rotation": [90, 0, 0],
+      "scale": [0.584, 0.584, 0.584],
+      "color": "#e4723b",
+      "shape": 0.174
+    },
+    {
+      "id": "rail-a",
+      "type": "sweep",
+      "rail": [
+        [0, 0.714, 0],
+        [0, 1.28, 0],
+        [0.16, 1.42, 0],
+        [0.72, 1.42, 0],
+        [0.94, 1.22, 0],
+        [0.94, 0.192, 0],
+        [0.94, -0.56, 0],
+        [0.55, -0.593, 0]
+      ],
+      "repeat": [
+        {
+          "count": 2,
+          "step": [0, 0, 0.72],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "入水梯",
+      "position": [-5.57, 0, 2],
+      "color": "#e1d5b7",
+      "shape": 0.041
+    },
+    {
+      "id": "ladder",
+      "type": "sweep",
+      "rail": [
+        [0, 0, 0],
+        [0, 0, 0.72]
+      ],
+      "repeat": [
+        {
+          "count": 5,
+          "step": [0, 0.208, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "梯档",
+      "position": [-4.63, -0.392, 2],
+      "color": "#e1d5b7",
+      "shape": 0.031
+    },
+    {
+      "id": "tub",
+      "type": "box",
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#a0cad1",
+        "size": 0.16,
+        "roughness": 0.22,
+        "metalness": 0.04,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.037
+      },
+      "position": [0, -0.89, 0],
+      "scale": [10.14, 0.069, 24.69],
+      "color": "#2fa5a4",
+      "shape": 0
+    },
+    {
+      "id": "bands",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 4,
+          "step": [2.42, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#1f596b",
+        "size": 0.26,
+        "roughness": 0.22,
+        "metalness": 0.04,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "position": [-3.65, -0.854, 0],
+      "scale": [0.321, 0.054, 21.91],
+      "color": "#143f56",
+      "shape": 0
+    },
+    {
+      "id": "cross",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 4,
+          "step": [2.42, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [0, 0, 21.82],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "position": [-3.65, -0.855, -10.91],
+      "scale": [1.41, 0.054, 0.32],
+      "color": "#192a3c",
+      "shape": 0
+    },
+    {
+      "id": "green",
+      "type": "grove",
+      "scatter": {
+        "count": 7,
+        "seed": 41,
+        "spin": 180,
+        "size": 0.358,
+        "clearance": 2.98,
+        "spread": [15, 0, 2.5],
+        "tints": [
+          "#faf8ee",
+          "#c9eddb",
+          "#cbe3f4",
+          "#dfce8c"
+        ]
+      },
+      "name": "庭院树荫",
+      "position": [0, -0.841, -20.1],
+      "color": "#657f3a",
+      "shape": 8.98
+    },
+    {
+      "id": "green-l",
+      "type": "grove",
+      "scatter": {
+        "count": 6,
+        "seed": 34,
+        "spin": 180,
+        "size": 0.19,
+        "clearance": 3.68,
+        "spread": [1.5, 0, 13],
+        "tints": []
+      },
+      "name": "左侧枝叶",
+      "position": [-12.8, -0.55, -1.87],
+      "color": "#788443",
+      "shape": 8.16
+    },
+    {
+      "id": "green-r",
+      "type": "grove",
+      "scatter": {
+        "count": 7,
+        "seed": 947,
+        "spin": 180,
+        "size": 0.28,
+        "clearance": 3.76,
+        "spread": [1.85, 0, 16.4],
+        "tints": []
+      },
+      "name": "右侧枝叶",
+      "position": [14.46, -0.64, 0.2],
+      "color": "#647738",
+      "shape": 10.78
+    },
+    {
+      "id": "ground",
+      "type": "box",
+      "pbr": {
+        "pattern": "plaster",
+        "axis": "y",
+        "accent": "#3b542f",
+        "size": 1.54,
+        "roughness": 0.93,
+        "metalness": 0,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.87,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "position": [0, -1.1, 0],
+      "scale": [84, 0.183, 84],
+      "color": "#939872",
+      "shape": 0
+    },
+    {
+      "id": "balls",
+      "type": "sphere",
+      "scatter": {
+        "count": 10,
+        "seed": 35,
+        "spin": 180,
+        "size": 0.359,
+        "clearance": 1.965,
+        "spread": [3.695, 0, 8.76],
+        "tints": [
+          "#a63929",
+          "#1965a9",
+          "#ecb12a",
+          "#14856a",
+          "#e96532",
+          "#7d3341"
+        ]
+      },
+      "buoy": {
+        "water": "pool",
+        "draft": 0.215,
+        "rock": 0.88,
+        "drift": 0.11
+      },
+      "pbr": {
+        "pattern": "segments",
+        "axis": "y",
+        "accent": "#f0e8d2",
+        "size": 0.1,
+        "roughness": 0.196,
+        "metalness": 0.05,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 6,
+        "seam": 0.025
+      },
+      "name": "泳池彩球",
+      "position": [-0.04, 0.54, -1.2],
+      "scale": [0.473, 0.473, 0.473],
+      "color": "#ffffff",
+      "shape": 28
+    },
+    {
+      "id": "laps",
+      "type": "torus",
+      "scatter": {
+        "count": 7,
+        "seed": 432,
+        "spin": 180,
+        "size": 0.18,
+        "clearance": 1.744,
+        "spread": [3.258, 0, 8.59],
+        "tints": [
+          "#db4a29",
+          "#065e79",
+          "#cf5729",
+          "#1b907f",
+          "#b67a39"
+        ]
+      },
+      "buoy": {
+        "water": "pool",
+        "draft": 0.37,
+        "rock": 1,
+        "drift": 0.11
+      },
+      "pbr": {
+        "pattern": "rubber",
+        "axis": "y",
+        "accent": "#e8e3d7",
+        "size": 0.13,
+        "roughness": 0.245,
+        "metalness": 0.02,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 4,
+        "seam": 0.025
+      },
+      "finish": "glaze",
+      "name": "分色泳圈",
+      "position": [-0.75, 0.54, -2.75],
+      "rotation": [90, 0, 0],
+      "scale": [0.619, 0.619, 0.59],
+      "color": "#ffffff",
+      "shape": 0.169
+    },
+    {
+      "id": "far-end",
+      "type": "assembly",
+      "source": "rose-window",
+      "name": "山墙扇窗",
+      "position": [0, 0.71, -14.16]
+    },
+    {
+      "id": "left-wall",
+      "type": "assembly",
+      "source": "lunette",
+      "repeat": [
+        {
+          "count": 8,
+          "step": [3.5, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "西侧拱廊",
+      "position": [-7.93, 0.71, 12.25],
+      "rotation": [0, 90, 0]
+    },
+    {
+      "id": "right-wall",
+      "type": "assembly",
+      "source": "lunette",
+      "repeat": [
+        {
+          "count": 8,
+          "step": [3.5, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "东侧拱廊",
+      "position": [7.93, 0.71, -12.25],
+      "rotation": [0, -90, 0]
+    },
+    {
+      "id": "town",
+      "type": "assembly",
+      "source": "block",
+      "repeat": [
+        {
+          "count": 8,
+          "step": [7.53, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "街区远景",
+      "position": [-24, -0.52, -29.2],
+      "scale": [1, 0.781, 1]
+    },
+    {
+      "id": "town-r",
+      "type": "assembly",
+      "source": "block",
+      "repeat": [
+        {
+          "count": 7,
+          "step": [7.53, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "街区右侧",
+      "position": [19.4, -0.93, -25.3],
+      "rotation": [0, -90, 0]
+    },
+    {
+      "id": "town-l",
+      "type": "assembly",
+      "source": "block",
+      "repeat": [
+        {
+          "count": 7,
+          "step": [7.53, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "街区左侧",
+      "position": [-24.4, -0.93, 23.4],
+      "rotation": [0, 90, 0]
+    },
+    {
+      "id": "basepaths",
+      "type": "box",
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#756c60",
+        "size": 0.46,
+        "roughness": 0.22,
+        "metalness": 0.04,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "林荫路",
+      "position": [0, -0.7, -18.24],
+      "scale": [40, 0.118, 2.81],
+      "color": "#b7b4a2",
+      "shape": 0
+    },
+    {
+      "id": "sides-r",
+      "type": "assembly",
+      "source": "banister",
+      "repeat": [
+        {
+          "count": 4,
+          "step": [0, 0, 1.2],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "东侧护栏",
+      "position": [5.944, 3.89, -13.645]
+    },
+    {
+      "id": "sides-r2",
+      "type": "assembly",
+      "source": "banister",
+      "repeat": [
+        {
+          "count": 16,
+          "step": [0, 0, 1.2],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "东侧护栏",
+      "position": [5.944, 3.89, -5.28]
+    },
+    {
+      "id": "gardens",
+      "type": "grove",
+      "scatter": {
+        "count": 6,
+        "seed": 852,
+        "spin": 180,
+        "size": 0.34,
+        "clearance": 2.41,
+        "spread": [14, 0, 1.3],
+        "tints": []
+      },
+      "name": "庭院矮树",
+      "position": [0, -0.91, -16.5],
+      "color": "#556831",
+      "shape": 3.76
+    },
+    {
+      "id": "rest",
+      "type": "assembly",
+      "source": "recliner",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 3,
+          "step": [-1.35, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "休憩区",
+      "position": [-6.596, 0.714, -6.71],
+      "rotation": [0, 79, 0]
+    },
+    {
+      "id": "rest-end",
+      "type": "assembly",
+      "source": "recliner",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [1.093, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "休憩区",
+      "position": [-3.55, 0.704, -12.99],
+      "rotation": [0, 8, 0]
+    },
+    {
+      "id": "seat",
+      "type": "assembly",
+      "source": "bench",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [2.48, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "侧边木座",
+      "position": [-7.088, 0.713, 1.83],
+      "rotation": [0, 90, 0]
+    },
+    {
+      "id": "seat-l",
+      "type": "assembly",
+      "source": "bench",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [2.943, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "侧边木座",
+      "position": [7.193, 0.713, 2.924],
+      "rotation": [0, -90, 0]
+    },
+    {
+      "id": "planters",
+      "type": "assembly",
+      "source": "vessel",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [0, 0, 7.04],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "廊下花盆",
+      "position": [-7.27, 0.71, -12.09]
+    },
+    {
+      "id": "planters-2",
+      "type": "assembly",
+      "source": "vessel",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [11.38, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "门厅花盆",
+      "position": [-5.69, 0.713, -12.712]
+    },
+    {
+      "id": "locker",
+      "type": "assembly",
+      "source": "cart",
+      "name": "器材车",
+      "position": [-6.34, 0.71, -2.037],
+      "rotation": [0, 64, 0]
+    },
+    {
+      "id": "locker-2",
+      "type": "assembly",
+      "source": "cart",
+      "name": "器材车",
+      "position": [6.414, 0.714, 0.753],
+      "rotation": [0, -68, 0],
+      "color": "#98b8ce"
+    },
+    {
+      "id": "rope-deck",
+      "type": "sweep",
+      "detail": 5,
+      "rail": [
+        [-5.97, 4.59, 0],
+        [-4.756, 4.232, 0],
+        [0, 3.701, 0],
+        [4.756, 4.232, 0],
+        [5.97, 4.59, 0]
+      ],
+      "name": "两端分区索",
+      "position": [0, 0, -8.89],
+      "color": "#303f4b",
+      "shape": 0.019
+    },
+    {
+      "id": "pennants",
+      "type": "extrude",
+      "profile": "M0 -.556 L.278 0 H-.278Z",
+      "along": {
+        "track": "rope-deck",
+        "count": 18,
+        "start": 0.027,
+        "end": 0.974,
+        "align": "tangent",
+        "tints": [
+          "#ac3426",
+          "#f2e3ca",
+          "#17566e",
+          "#e9ac36",
+          "#416b57"
+        ]
+      },
+      "finish": "linen",
+      "name": "分区旗",
+      "color": "#fffcf0",
+      "shape": 0.01
+    },
+    {
+      "id": "light-rail",
+      "type": "sweep",
+      "detail": 4,
+      "rail": [
+        [0, 0, -14.15],
+        [0, 0, 14.15]
+      ],
+      "repeat": [
+        {
+          "count": 2,
+          "step": [13.848, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "metal",
+        "axis": "y",
+        "accent": "#877762",
+        "size": 0.09,
+        "roughness": 0.346,
+        "metalness": 0.86,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "桥架",
+      "position": [-6.924, 6.587, 0],
+      "color": "#9aa39e",
+      "shape": 0.184
+    },
+    {
+      "id": "joints",
+      "type": "cylinder",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [13.848, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "space": "assembly",
+          "count": 17,
+          "step": [0, 1.75, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "管夹",
+      "position": [-6.924, 6.587, -13.99],
+      "rotation": [90, 0, 0],
+      "scale": [0.425, 0.049, 0.425],
+      "color": "#535d59"
+    },
+    {
+      "id": "clip",
+      "type": "extrude",
+      "profile": "M-.691 .258 Q-.702 -.231 0 -.242 Q.702 -.231 .691 .258 L.726 .27 Q.734 -.292 0 -.304 Q-.734 -.292 -.726 .27Z",
+      "bevel": 0.008,
+      "along": {
+        "track": "chute",
+        "count": 8,
+        "start": 0.083,
+        "end": 0.923,
+        "align": "tangent",
+        "tints": []
+      },
+      "pbr": {
+        "pattern": "metal",
+        "axis": "y",
+        "accent": "#877762",
+        "size": 0.09,
+        "roughness": 0.325,
+        "metalness": 0.86,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "滑槽连接箍",
+      "rotation": [0, 90, 0],
+      "color": "#e8d49e",
+      "shape": 0.071
+    },
+    {
+      "id": "collar-a",
+      "type": "cylinder",
+      "anchor": "center",
+      "finish": "brushed",
+      "name": "随轨承托",
+      "position": [0, -0.291, 0],
+      "rotation": [0, 0, 0],
+      "scale": [0.425, 0.098, 0.418],
+      "color": "#45595e",
+      "shape": 0.47,
+      "along": {
+        "track": "chute",
+        "count": 4,
+        "start": 0.232,
+        "end": 0.813,
+        "align": "tangent"
+      }
+    },
+    {
+      "id": "markers-2",
+      "type": "cylinder",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 60,
+          "step": [0, 0.4, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "glaze",
+      "name": "浮标",
+      "position": [-3.18, 0.538, -11.879],
+      "rotation": [90, 0, 0],
+      "scale": [0.184, 0.125, 0.185],
+      "color": "#c85233",
+      "shape": 0.497
+    },
+    {
+      "id": "grates",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [10.624, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "panels",
+        "axis": "y",
+        "accent": "#483931",
+        "size": 0.059,
+        "roughness": 0.5,
+        "metalness": 0.46,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "沿池排水",
+      "position": [-5.312, 0.681, 0],
+      "scale": [0.169, 0.033, 28.135],
+      "color": "#6b6457",
+      "shape": 0
+    },
+    {
+      "id": "grout",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [10.412, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#8fc6ce",
+        "size": 0.081,
+        "roughness": 0.22,
+        "metalness": 0.04,
+        "wet": 0.62,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.044
+      },
+      "name": "马赛克镶边",
+      "position": [-5.206, 0.694, 0],
+      "scale": [0.061, 0.034, 28.135],
+      "color": "#125973",
+      "shape": 0
+    },
+    {
+      "id": "kickboards",
+      "type": "extrude",
+      "profile": "M-.158 -.29 H.158 Q.2 -.29 .2 -.246 L.2 .16 Q.199 .296 0 .297 Q-.199 .296 -.2 .16 L-.2 -.246 Q-.2 -.29 -.158 -.29 Z M-.102 .143 Q-.129 .179 -.102 .204H.102Q.129 .179 .102 .143Z",
+      "bevel": 0.017,
+      "scatter": {
+        "count": 4,
+        "seed": 465,
+        "spin": 180,
+        "size": 0.17,
+        "clearance": 1.45,
+        "spread": [3.289, 0, 7.95],
+        "tints": [
+          "#dfb234",
+          "#ba4535",
+          "#dca62d",
+          "#488776"
+        ]
+      },
+      "buoy": {
+        "water": "pool",
+        "draft": 0.54,
+        "rock": 1.46,
+        "drift": 0.11
+      },
+      "name": "浮板",
+      "rotation": [-90, 0, 0],
+      "color": "#ffffff",
+      "shape": 0.065
+    },
+    {
+      "id": "cap-a",
+      "type": "revolve",
+      "profile": "M.034 0 H.117 V.022 Q.069 .047 .034 .052Z",
+      "repeat": [
+        {
+          "count": 2,
+          "step": [0, 0, 0.72],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "攀梯底圈",
+      "position": [-5.57, 0.711, 2],
+      "color": "#d5d6c2"
+    },
+    {
+      "id": "arch-light",
+      "type": "sweep",
+      "detail": 2,
+      "rail": [
+        [-4.36, 8.72, 0],
+        [-4.36, 6.316, 0]
+      ],
+      "repeat": [
+        {
+          "count": 8,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "count": 2,
+          "step": [8.72, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "高灯杆",
+      "position": [0, 0, -12.43],
+      "color": "#4b5157",
+      "shape": 0.019
+    },
+    {
+      "id": "housing",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 8,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [8.72, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "灯槽",
+      "position": [-4.36, 6.252, -12.43],
+      "scale": [0.36, 0.093, 1.961],
+      "color": "#294347",
+      "shape": 0.064
+    },
+    {
+      "id": "fluorescent",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 8,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [8.72, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "luminous",
+      "name": "条灯",
+      "position": [-4.36, 6.215, -12.43],
+      "scale": [0.182, 0.05, 1.845],
+      "color": "#d6eded",
+      "shape": 0.056
+    },
+    {
+      "id": "label",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 5,
+          "step": [-5.56, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "graphic": {
+        "caption": "1.60 m",
+        "ink": "#ffefc1",
+        "paper": "#204958",
+        "aspect": 2.77,
+        "textSize": 0.629,
+        "textY": 0,
+        "weight": 650,
+        "plane": "xy",
+        "layers": []
+      },
+      "name": "水深标牌",
+      "position": [-5.672, 3.625, -12.677],
+      "rotation": [0, 90, 0],
+      "scale": [0.812, 0.25, 0.049],
+      "color": "#ffffff",
+      "shape": 0.044
+    },
+    {
+      "id": "postal",
+      "type": "box",
+      "graphic": {
+        "caption": "02",
+        "ink": "#fff1ca",
+        "paper": "#8c3b20",
+        "aspect": 1.075,
+        "textSize": 0.782,
+        "textY": 0,
+        "weight": 650,
+        "plane": "xy",
+        "layers": []
+      },
+      "name": "号码牌",
+      "position": [6.686, 2.343, -13.907],
+      "scale": [0.632, 0.588, 0.045],
+      "color": "#ffffff",
+      "shape": 0.082
+    },
+    {
+      "id": "postal-b",
+      "type": "box",
+      "graphic": {
+        "caption": "01",
+        "ink": "#fff1ca",
+        "paper": "#8c3b20",
+        "aspect": 1.075,
+        "textSize": 0.782,
+        "textY": 0,
+        "weight": 650,
+        "plane": "xy",
+        "layers": []
+      },
+      "name": "号码牌",
+      "position": [-6.686, 2.343, -13.907],
+      "scale": [0.632, 0.588, 0.045],
+      "color": "#ffffff",
+      "shape": 0.082
+    },
+    {
+      "id": "rim-band",
+      "type": "box",
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#aa836b",
+        "size": 0.159,
+        "roughness": 0.22,
+        "metalness": 0.04,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "水深带",
+      "position": [0, 0.706, -11.991],
+      "scale": [9.84, 0.031, 0.112],
+      "color": "#986949",
+      "shape": 0
+    },
+    {
+      "id": "lifering",
+      "type": "torus",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [-7.025, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "anchor": "center",
+      "pbr": {
+        "pattern": "rubber",
+        "axis": "y",
+        "accent": "#eddfc9",
+        "size": 0.13,
+        "roughness": 0.245,
+        "metalness": 0.02,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 4,
+        "seam": 0.025
+      },
+      "name": "岸上救生圈",
+      "position": [-7.366, 2.006, -3.548],
+      "rotation": [0, 90, 0],
+      "scale": [0.534, 0.534, 0.534],
+      "color": "#d73a20",
+      "shape": 0.173
+    },
+    {
+      "id": "board-2",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 2,
+          "step": [11.552, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "ceramic",
+        "axis": "y",
+        "accent": "#629995",
+        "size": 0.197,
+        "roughness": 0.22,
+        "metalness": 0.04,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.018
+      },
+      "name": "泳道墙",
+      "position": [-5.776, 3.674, 0],
+      "scale": [0.145, 0.192, 27.96],
+      "color": "#245e78",
+      "shape": 0
+    },
+    {
+      "id": "rear-tread",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 18,
+          "step": [0, 0.186, 0.249],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "pbr": {
+        "pattern": "terrazzo",
+        "axis": "y",
+        "accent": "#aba79e",
+        "size": 0.32,
+        "roughness": 0.49,
+        "metalness": 0,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.32,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "登梯踏面",
+      "position": [6.732, 0.604, -13.146],
+      "scale": [1.09, 0.12, 0.241],
+      "color": "#d6bf97",
+      "shape": 0.024
+    },
+    {
+      "id": "arch-light2",
+      "type": "sweep",
+      "detail": 2,
+      "rail": [
+        [-4.36, 8.72, -0.745],
+        [-4.36, 6.316, -0.745]
+      ],
+      "repeat": [
+        {
+          "count": 8,
+          "step": [0, 0, 3.5],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "count": 2,
+          "step": [8.72, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "name": "灯具吊索",
+      "position": [0, 0, -12.43],
+      "color": "#293037",
+      "shape": 0.0095
+    },
+    {
+      "id": "label-r",
+      "type": "box",
+      "repeat": [
+        {
+          "space": "assembly",
+          "count": 3,
+          "step": [6, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "graphic": {
+        "caption": "N O R T H   •   02",
+        "ink": "#fdf1cc",
+        "paper": "#1a3944",
+        "aspect": 5.285,
+        "textSize": 0.512,
+        "textY": 0,
+        "weight": 650,
+        "plane": "xy",
+        "layers": []
+      },
+      "name": "看台标识牌",
+      "position": [5.672, 3.625, -2.843],
+      "rotation": [0, -90, 0],
+      "scale": [1.327, 0.248, 0.051],
+      "color": "#ffffff",
+      "shape": 0.025
+    },
+    {
+      "id": "pot-r",
+      "type": "assembly",
+      "source": "vessel",
+      "position": [7.18, 0.71, -3.476]
+    },
+    {
+      "id": "galleria",
+      "type": "extrude",
+      "profile": "M5.796 -14.115H7.846V14.115H5.796Z M6.042 8.789H7.411V13.284H6.042Z",
+      "bevel": 0.009,
+      "pbr": {
+        "pattern": "timber",
+        "axis": "y",
+        "accent": "#4a2d18",
+        "size": 0.183,
+        "roughness": 0.5,
+        "metalness": 0.025,
+        "wet": 0,
+        "relief": 0.72,
+        "wear": 0.51,
+        "variation": 0.24,
+        "divisions": 8,
+        "seam": 0.025
+      },
+      "name": "右廊与楼梯井",
+      "position": [0, 3.777, 0],
+      "rotation": [-90, 0, 0],
+      "color": "#b38a63",
+      "shape": 0.244
+    },
+    {
+      "id": "stair-rail",
+      "type": "sweep",
+      "rail": [
+        [0, 0.713, -13.146],
+        [0, 1.582, -13.146],
+        [0, 4.766, -8.913],
+        [0, 4.766, -8.521],
+        [0, 3.899, -8.521]
+      ],
+      "smooth": false,
+      "repeat": [
+        {
+          "count": 2,
+          "step": [1.208, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "斜扶手",
+      "position": [6.13, 0, 0],
+      "color": "#b5a57f",
+      "shape": 0.037
+    },
+    {
+      "id": "side-rail",
+      "type": "sweep",
+      "rail": [
+        [0, 0.566, -13.236],
+        [0, 3.738, -8.841]
+      ],
+      "repeat": [
+        {
+          "count": 2,
+          "step": [1.16, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "梯梁",
+      "position": [6.148, 0, 0],
+      "color": "#28534a",
+      "shape": 0.084
+    },
+    {
+      "id": "back-riser",
+      "type": "sweep",
+      "detail": 2,
+      "rail": [
+        [0, 0.716, -13.146],
+        [0, 1.601, -13.146]
+      ],
+      "repeat": [
+        {
+          "count": 2,
+          "step": [1.199, 0, 0],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        },
+        {
+          "count": 9,
+          "step": [0, 0.372, 0.498],
+          "axis": "y",
+          "pivot": [0, 0, 0],
+          "angle": 0
+        }
+      ],
+      "finish": "brushed",
+      "name": "扶手支架",
+      "position": [6.135, 0, 0],
+      "color": "#93805f",
+      "shape": 0.029
+    }
+  ],
+  "camera": {
+    "keys": [
+      {
+        "time": 0,
+        "position": [-4.63, 2.07, 8.08],
+        "target": [1.268, 3.01, -4.89],
+        "fov": 55
+      },
+      {
+        "time": 1.67,
+        "position": [-2.723, 3.9, 5.94],
+        "target": [1.934, 2.87, -4.141],
+        "fov": 55
+      },
+      {
+        "time": 2.56,
+        "position": [-0.727, 3.747, 3.888],
+        "target": [2.674, 1.974, -2.477],
+        "fov": 49
+      },
+      {
+        "time": 3.96,
+        "position": [-1.752, 1.933, 2.214],
+        "target": [1.16, 1.211, -1.643],
+        "fov": 54
+      },
+      {
+        "time": 6,
+        "position": [-3.134, 1.492, 5.856],
+        "target": [0.692, 2.514, -4.394],
+        "fov": 55
+      }
+    ],
+    "follow": "",
+    "ease": "spline"
+  },
+  "select": "float"
+}

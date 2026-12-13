@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import ffmpegPath from 'ffmpeg-static';
 import { chromium } from 'playwright';
 import { injectSphericalMetadata } from '../electron/spatial-metadata.js';
+import { exportResolution, normalizeExportFormat } from '../src/core/export-resolution.js';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const videoProxyDirs = [];
@@ -17,15 +18,8 @@ const config = await readConfig(readOption('config', null));
 const exportFormat = normalizeExportFormat(readOption('format', config.format ?? 'mov'));
 const fps = Number(readOption('fps', config.fps ?? 30));
 const duration = Number(readOption('duration', config.duration ?? 5));
-let width = Math.round(Number(readOption('width', config.width ?? 1920)));
-let height = Math.round(Number(readOption('height', config.height ?? 1080)));
-if (exportFormat !== 'mov') {
-  width -= width % 2;
-  height -= height % 2;
-}
-if (exportFormat === 'mp4-360') {
-  height = Math.max(128, Math.round(width / 2));
-}
+const { width, height } = exportResolution(exportFormat,
+  readOption('width', config.width ?? 1920), readOption('height', config.height ?? 1080));
 const pixelRatio = clampNumber(readOption('pixelRatio', config.pixelRatio ?? 1), 0.5, 2, 1);
 const startTime = Number(readOption('startTime', readOption('start-time', config.startTime ?? 0)));
 const cameraStartTime = Number(readOption('cameraStartTime', readOption('camera-start-time', config.cameraStartTime ?? startTime)));
@@ -52,6 +46,7 @@ const pageParams = new URLSearchParams({
   pixelRatio: String(pixelRatio),
   t: String(Date.now())
 });
+if (config.particleSource) pageParams.set('particles', config.particleSource.preset);
 if (modelUrl) {
   pageParams.set('model', modelUrl);
 }
@@ -137,7 +132,9 @@ if (options) {
   await page.evaluate((renderOptions) => window.particleStudio.setOptions(renderOptions), options);
 }
 
-if (sceneModels?.models?.length) {
+if (config.particleSource) {
+  await page.evaluate(source => window.particleStudio.setParticleSource(source), config.particleSource);
+} else if (sceneModels?.models?.length) {
   await page.evaluate((models) => window.particleStudio.setSceneModels(models), sceneModels);
 }
 
@@ -187,6 +184,9 @@ if (Array.isArray(config.cameraKeyframes)) {
 
 if (Array.isArray(config.parameterKeyframes)) {
   await page.evaluate((keyframes) => window.particleStudio.setParameterKeyframes(keyframes), config.parameterKeyframes);
+}
+if (config.operatorGraph?.metadata?.mode === 'graph') {
+  await page.evaluate(graph => window.particleStudio.setOperatorGraph(graph), config.operatorGraph);
 }
 
 const cameraSnapshot = exportFormat === 'mp4-360'
@@ -608,10 +608,6 @@ async function transcodeVideoToWebm(inputPath, outputPath) {
     '32',
     outputPath
   ]);
-}
-
-function normalizeExportFormat(value) {
-  return value === 'mp4-360' ? 'mp4-360' : value === 'mp4' ? 'mp4' : 'mov';
 }
 
 async function runFfmpeg(ffmpegArgs) {

@@ -1,0 +1,44 @@
+{
+ "format":"pms-kit/1",
+ "components":[
+  {"id":"lunette","name":"双层扇窗 · 标准开间",
+   "parts":[
+    {"id":"cut","type":"extrude","name":"砖墙与窗洞","profile":"M-1.75 -.2H1.75V6.25H-1.75Z M-1.49 .64L-1.49 4.275 A1.49 1.49 0 0 0 1.49 4.275L1.49 .64Z","shape":0.272,"bevel":0.015,"pbr":{"pattern":"plaster","variation":0.48,"wear":0.54,"size":1.74},"color":"#d7bf9d"},
+    {"id":"bottom","type":"box","name":"釉砖墙裙","scale":[3.5,0.68,0.34],"position":[0,-0.056,0],"shape":0,"color":"#a4c2b4","pbr":{"pattern":"ceramic","size":0.129,"seam":0.038,"roughness":0.39}},
+    {"id":"sill","type":"box","name":"石窗台","position":[0,0.574,0],"scale":[3.21,0.128,0.52],"shape":0.053,"color":"#d5cbb2","pbr":{"pattern":"terrazzo","size":0.68}},
+    {"id":"frame","type":"extrude","name":"内框","profile":"M-1.546 .666V4.27A1.546 1.546 0 0 0 1.546 4.27V.666H1.412V4.27A1.412 1.412 0 0 1 -1.412 4.27V.666Z","shape":0.213,"color":"#244044","finish":"brushed"},
+    {"id":"shaft","type":"box","name":"竖向窗框","position":[-0.705,0.67,0],"scale":[0.052,3.603,0.08],"shape":0,"color":"#293839","repeat":[{"count":3,"space":"assembly","step":[0.705,0,0]}]},
+    {"id":"cross","type":"box","name":"横向窗框","position":[0,0.676,0],"scale":[2.97,0.062,0.1],"shape":0,"color":"#293839","repeat":[{"count":5,"space":"assembly","step":[0,0.89,0]}]},
+    {"id":"slab","type":"box","name":"腰线","scale":[3.5,0.111,0.387],"position":[0,3.145,0],"shape":0.024,"color":"#945a33","finish":"brushed"},
+    {"id":"flutes","type":"sweep","name":"扇骨","rail":[[0.146,4.27,0],[1.442,4.27,0]],"smooth":false,"shape":0.033,"color":"#293539","detail":2,"repeat":[{"count":9,"axis":"z","angle":22.5,"pivot":[0,4.27,0]}]},
+    {"id":"rosette","type":"extrude","name":"圆扣","profile":"M-.194 4.268A.194 .194 0 0 0 .194 4.268Z","color":"#b27f47","finish":"brushed","shape":0.183},
+    {"id":"cap","type":"extrude","name":"券边","profile":"M-1.595 4.27A1.595 1.595 0 0 0 1.595 4.27L1.493 4.27A1.493 1.493 0 0 1 -1.493 4.27Z","shape":0.353,"bevel":0.009,"color":"#c6a177"},
+    {"id":"glass","type":"box","name":"窗玻璃","scale":[2.98,5.13,0.031],"position":[0,0.63,0],"shape":0,"color":"#b7dbeb","finish":"glass"}
+   ],
+   "controls":[{"key":"rays","label":"扇窗分格","min":3,"max":17,"value":8,"targets":[{"part":"flutes","field":"repeat.0.count","offset":1,"round":true},{"part":"flutes","field":"repeat.0.angle","factor":180,"reciprocal":true}]}]},
+  {"id":"rose-window","name":"大跨度拱券 · 铜质镶边",
+   "parts":[
+    {"id":"arch","type":"extrude","name":"主山墙","profile":"M-8.11 -.3V6.156 L0 10.02L8.11 6.156V-.3 Z M-5.51 .532V2.653 A5.51 5.51 0 0 0 5.51 2.653V.532Z","shape":0.353,"bevel":0.035,"color":"#d7bf97","pbr":{"pattern":"plaster","size":1.33,"variation":0.45,"wear":0.52}},
+    {"id":"archrim","type":"extrude","name":"铜拱","profile":"M-5.61 .422V2.653A5.61 5.61 0 0 0 5.61 2.653V.422H5.37V2.653A5.37 5.37 0 0 1 -5.37 2.653V.422Z","shape":0.409,"bevel":0.021,"color":"#4b554e","finish":"brushed"},
+    {"id":"band","type":"extrude","profile":"M-5.74 2.653A5.74 5.74 0 0 0 5.74 2.653H5.628A5.628 5.628 0 0 1 -5.628 2.653Z","shape":0.513,"bevel":0.011,"color":"#c49153","finish":"brushed"},
+    {"id":"light","type":"box","name":"窗玻璃","scale":[10.92,7.643,0.035],"position":[0,0.527,0],"color":"#bcd7d8","finish":"glass","shape":0},
+    {"id":"stile","type":"box","position":[-4.53,0.49,0.016],"scale":[0.07,2.15,0.122],"shape":0,"color":"#254341","repeat":[{"count":11,"space":"assembly","step":[0.906,0,0]}]},
+    {"id":"beams","type":"box","position":[0,0.541,0.04],"scale":[11,0.068,0.112],"shape":0,"color":"#254341","repeat":[{"count":3,"space":"assembly","step":[0,1.03,0]}]},
+    {"id":"radius","type":"sweep","name":"放射肋条","rail":[[0.64,2.653,0.033],[5.48,2.653,0.033]],"shape":0.042,"color":"#193433","detail":3,"repeat":[{"count":21,"axis":"z","angle":9,"pivot":[0,2.653,0]}]},
+    {"id":"circles","type":"extrude","profile":"M-1.266 2.653A1.266 1.266 0 0 0 1.266 2.653H1.177A1.177 1.177 0 0 1 -1.177 2.653Z M-3.366 2.653A3.366 3.366 0 0 0 3.366 2.653H3.283A3.283 3.283 0 0 1 -3.283 2.653Z","shape":0.155,"position":[0,0,0.042],"color":"#233839","detail":18},
+    {"id":"brass","type":"extrude","profile":"M-.7 2.653A.7 .7 0 0 0 .7 2.653Z","shape":0.233,"bevel":0.028,"color":"#d3a265","finish":"brushed"},
+    {"id":"base","type":"box","scale":[15.57,0.62,0.474],"position":[0,-0.096,0.061],"shape":0,"color":"#7fa7a7","pbr":{"pattern":"ceramic","size":0.124,"seam":0.033,"wet":0.09}},
+    {"id":"sill","type":"box","position":[0,0.481,0.134],"scale":[15.57,0.109,0.685],"shape":0.064,"color":"#d7c3a4","pbr":{"pattern":"terrazzo"}},
+    {"id":"decor","type":"extrude","profile":"M-7.262 .75H-6.149V4.79A.5565 .5565 0 0 1 -7.262 4.79Z","shape":0.084,"color":"#426a68","position":[0,0,0.203],"pbr":{"pattern":"panels","size":0.094},"repeat":[{"count":2,"step":[13.411,0,0]}]}
+   ]},
+  {"id":"block","name":"临街住宅单元","parts":[
+    {"id":"facade","type":"box","scale":[7.53,6.56,5.8],"shape":0,"color":"#ce996e","pbr":{"pattern":"plaster","size":1.45,"variation":0.7}},
+    {"id":"foot","type":"box","scale":[7.53,1.54,6],"shape":0,"color":"#7d624c"},
+    {"id":"line","type":"box","scale":[7.53,0.18,6.1],"shape":0,"position":[0,3.29,0],"color":"#b7ad91"},
+    {"id":"roof","type":"extrude","profile":"M-3.9 6.54H3.9L3.02 8.13H-3.14Z","shape":6.553,"color":"#51535a","pbr":{"pattern":"panels","size":0.248,"metalness":0.12}},
+    {"id":"door","type":"box","scale":[1.413,1.827,0.111],"shape":0,"position":[-2.4,0.72,2.94],"color":"#ebe0be","repeat":[{"count":3,"step":[2.4,0,0],"space":"assembly"},{"count":2,"step":[0,3.04,0],"space":"assembly"}]},
+    {"id":"window","type":"box","scale":[0.532,1.49,0.111],"shape":0,"position":[-2.705,0.921,3.005],"color":"#274451","finish":"glaze","repeat":[{"count":3,"step":[2.4,0,0],"space":"assembly"},{"count":2,"step":[0,3.04,0],"space":"assembly"}]},
+    {"id":"windowb","type":"box","scale":[0.532,1.49,0.111],"shape":0,"position":[-2.095,0.921,3.005],"color":"#2d444d","finish":"glaze","repeat":[{"count":3,"step":[2.4,0,0],"space":"assembly"},{"count":2,"step":[0,3.04,0],"space":"assembly"}]}
+   ]}
+ ]
+}

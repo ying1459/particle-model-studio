@@ -1,0 +1,229 @@
+import {
+  MODEL_LIMIT, MODEL_PRESETS, MODEL_TYPES, MODEL_SIZES, ENV_FIELDS, SHOT_FIELDS, SHAPE_FIELDS, STAGE_FIELDS, MODEL_FINISHES, STAGE_LOOKS, SKIES, relight,
+  makeModelObject, modelingPreset, normalizeModelingRecipe
+} from './modeling-recipe.js';
+import { LENS_FIELDS, PATTERNS, MATERIAL_FIELDS, STUDIO_PIPELINES } from './scene-look.js';
+import { SCATTER_FIELDS, formKeys, checkFormEdit, FORM_LIMITS, STATIC_TYPES, FORM_TYPES, ANCHORS, SIM_FIELDS, SURFACE_FIELDS, DEFAULT_RAIL, DEFAULT_PROFILE } from './form-tools.js';
+import { verifyBudget, KIT_FORMAT } from './assembly-kit.js';
+import { actorAt, shotAt } from './scene-motion.js';
+import { sceneLinks } from './scene-links.js';
+import { COMPOSITIONS, composeShot, retimeShot } from './shot-composition.js';
+import { sceneTimeline } from './studio-transport.js';
+
+export function sceneCatalog() {
+  const fields = specs => Object.fromEntries(Object.entries(specs).map(([key,[label,min,max,step]])=>
+    [key,{label,min,max,step}]));
+  return {
+    version:1,
+    support:'Check a feature separately: scene_catalog({support:"GI"}) or director.js --support GI. A near match is not full support.',
+    axes:'metres, Y up, +X forward for built-in actors. Euler rotation in degrees. Time in seconds. Frame 1 is time 0.',
+    templates:Object.entries(MODEL_PRESETS).map(([id,label])=>({id,label,
+      objects:modelingPreset(id).objects.map(o=>({id:o.id,type:o.type}))})),
+    objects:Object.entries(MODEL_TYPES).map(([type,label])=>{
+      const [parameter,min,max,step,initial]=SHAPE_FIELDS[type];
+      return {type,label,shape:{parameter,min,max,step,initial}};
+    }),
+    settings:fields({...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS}), sizes:MODEL_SIZES, limit:MODEL_LIMIT,
+    looks:{...SKIES,...Object.fromEntries(Object.entries(STAGE_LOOKS).map(([id,entry])=>[id,entry.label]))},
+    finishes:MODEL_FINISHES,
+    forge:{
+      version:1,pipeline:STUDIO_PIPELINES,fixtures:'Up to 8 light sources. Patch fixtures:[{id,kind:panel|point|spot,position,target,width,height,color,power,range,visible}]. removeFixtures:[id]. No visible geometry. Panel and spot face target. Spot: optional gobo (object ID with graphic), angle, penumbra.',
+      graphic:'On box/extrude: {aspect,plane:xy|xz|zy,paper,caption,ink,layers:[{profile,fill,stroke,outline,count,angle}]}. Horizontal range -1..1, +Y up. Print on the mesh or reference its ID from a spot projector.',
+      pbr:{patterns:PATTERNS,fields:fields(MATERIAL_FIELDS),units:'size in metres; accent=#rrggbb; axis=x|y|z; enabled:false restores finish'},empty:{blank:true},limits:FORM_LIMITS,static:STATIC_TYPES,
+      profile:'SVG path d, in metres Y up. M/L/H/V/A/Q/T/C/S/Z, even-odd holes. extrude: shape=depth along Z, bevel in m; revolve: x=radius, y=height, shape=degrees; sweep: shape multiplies XY profile along rail, smooth/twist/endScale, frame=transport|level (ramps or open channels).',
+      inputs:FORM_TYPES.map(type=>({type,profile:DEFAULT_PROFILE[type],...(type==='sweep'&&{rail:DEFAULT_RAIL})})),
+      along:'Even arc-length instances: {track:sweepId,count,start:0,end:1,align:none|yaw|tangent|span,level:0,tints:[#rrggbb]}. Object position is a world offset from the path. span fits each upright between the guide + offset and world Y=level (supports below, hangers above). Empty track detaches.',
+      scatter:{...fields(SCATTER_FIELDS),help:'Clones distributed inside +/-spread [x,y,z] in metres; tints:[#rrggbb]. Use enabled:false to remove.'},
+      buoy:'{water:id,draft:0..1,rock:0..3,drift:0..2,release:follow|ballistic} ballistic applies gravity, drag and immersion at route exit to a centered, uniformly scaled sphere with a sphere collider. Follow floats an object or scatter on a water field. Empty water ID detaches.',
+      repeat:'Up to two local modifiers [{count,step:[x,y,z],axis,angle,pivot:[x,y,z]}]. Linear, radial or helical. Empty [] clears.',
+      components:{file:KIT_FORMAT,definition:'components:[{id,name,parts:[...static objects],controls:[{key,label,min,max,value,targets:[{part,field,factor,offset,round,reciprocal}]}]}]',instance:'{id,type:"assembly",source:componentId,params:[{key,value}]}',patch:'Use the same component ID to replace its definition across every instance. Patch instance params by key; [] resets.'},
+      dynamics:{cloth:'shape=width, XY hangs down from top centre; sim.pin and wind vector. sim.handles:[{target:rigidId,u,v,radius}] moves independent UV patches with a target relative to its frame 1 pose, u/v from upper-left. Rotate X by -90 to drop a sheet. solver xpbd or nedo assisted (<=324 vertices).',cushion:'shape=radius, origin at base. sim.pressure sets volume ratio.',pin:ANCHORS,sim:fields(SIM_FIELDS),collider:'sphere or box proxy on static shapes; follows motion. off clears.',water:'Horizontal XZ plane. shape=width. surface.impulses:[{time,x,z,strength}] in local metres or use moving colliders.',surface:fields(SURFACE_FIELDS)}
+    },
+    output:'Use set.width and set.height as a pair. fps=1..60, duration=.25..120 s. quality=standard|fine|cinema. retime:true scales existing camera and object paths when changing duration.',
+    compose:{styles:COMPOSITIONS,help:'Optional instead of camera. Set subject to a visible ID, fill to a fraction 0.15..0.95. Generates editable camera keys from measured geometry. angle, tilt and orbit arc in degrees.'},
+    motion:'position = start; motion.to = absolute endpoint. bend = sideways metres. start/end in seconds, spin in degrees. ease=gravity uses downhill timing; roll:true spins a sphere with anchor=center by its travelled distance. Or motion.track is a static sweep ID, position becomes a world offset; clear track with an empty string. Set motion.enabled=false to remove.',
+    camera:'camera.ease=spline passes intermediate keys without stopping; camera.keys: [{time,position,target,fov}], follow: optional object ID for relative camera travel. Empty keys and follow clear the track.',
+    example:{template:'studio',set:{duration:4},objects:[{id:'object',type:'vase',finish:'glaze'}],compose:{subject:'object',style:'push'}}
+  };
+}
+
+// Minimal reproducible deltas keep a template with one changed actor small.
+// Embedded GLBs stay inside .pms. For those, omit template so links resolve
+// against the already-open project and never put media in the clipboard.
+export function compactShotPlan(recipe) {
+  const {schemaVersion,preset,seconds,objects,selected,camera,view,orbit,assets,components,fixtures,...values}=recipe;
+  const linked=objects.some(o=>o.type==='asset');
+  const base=modelingPreset(preset);
+  const delta=(target,source)=>Object.fromEntries(Object.entries(target)
+    .filter(([key,value])=>JSON.stringify(source[key])!==JSON.stringify(value)));
+  const set=linked ? values : delta(values,base);
+  const remove=base.objects.filter(o=>!objects.some(item=>item.id===o.id)).map(o=>o.id);
+  const patches=[];
+  for(const object of objects) {
+    if(linked){patches.push(object);continue;}
+    const prior=base.objects.find(o=>o.id===object.id&&o.type===object.type);
+    const defaults=prior||makeModelObject(object.type,object.id,object.type==='assembly'?{source:object.source}:{});
+    const change=delta(object,defaults);
+    if(!prior||Object.keys(change).length)patches.push({id:object.id,...(!prior&&{type:object.type}),...(object.source&&{source:object.source}),...change});
+  }
+  const frame=sceneTimeline(values.duration,values.fps).frameAt(seconds);
+  return {
+    ...(!linked&&(preset==='studio'?{blank:true}:{template:preset})),
+    ...(Object.keys(set).length&&{set}),...(!linked&&remove.length&&{remove}),
+    ...(fixtures&&{fixtures}),...(components&&{components}),...(patches.length&&{objects:patches}),...(camera&&{camera}),
+    ...(selected&&(linked||selected!==base.selected)&&{select:selected}),
+    ...(frame!==1&&{frame})
+  };
+}
+
+// Export a native project as a reusable component library and a small shot
+// file. Keep individual component members sparse and human-editable.
+export function splitShotSource(recipe){
+  if(recipe.objects.some(o=>o.type==='asset'))throw Error('含 GLB 的镜头请保留 .pms 底稿，用 --project + 差量继续编辑。');
+  const {components=[],...plan}=compactShotPlan(recipe);
+  const defs=components.map(d=>({...d,parts:d.parts.map(o=>{
+    const defaults=makeModelObject(o.type,o.id);
+    const result={id:o.id,type:o.type};
+    for(const [k,v] of Object.entries(o))if(JSON.stringify(v)!==JSON.stringify(defaults[k]))result[k]=v;
+    return result;
+  })}));
+  return {plan,components:defs};
+}
+
+function assertFields(data,allowed,where) {
+  if(!data||typeof data!=='object'||Array.isArray(data))throw Error(where+' 必须为对象。');
+  for (const key of Object.keys(data)) if (!Object.hasOwn(allowed,key))throw Error(where+' 包含未知字段：'+key);
+}
+
+export function sceneSummary(model, frames=[1]) {
+  const grid=sceneTimeline(model.duration,model.fps);
+  const warnings=[];
+  const used=new Set();
+  if (!model.objects.some(o=>o.visible))warnings.push('场景暂无可见部件。');
+  for (const item of model.objects) {
+    if (!item.visible)continue;
+    const route=actorAt(item,model.duration*.5,model.pace);
+    if (item.motion?.end>model.duration)warnings.push(item.name+' 的运动终点超出镜头时长。');
+    if (item.type==='walker' && (route.average??route.speed)>1.9)warnings.push(item.name+' 的行走速度偏快，请延长运动时间或缩短距离。');
+    if (item.type==='asset')used.add(item.asset);
+  }
+  if (model.camera?.keys.some(k=>k.time>model.duration))warnings.push('有机位位于成片结束之后。');
+  const samples=frames.map(frame=>{
+    const time=grid.timeAt(frame),camera=shotAt(model,time);
+    return {frame:grid.frameAt(time),time,camera,
+      subjects:model.objects.filter(o=>o.visible&&(o.motion||o.type==='walker'||o.type==='asset')).map(o=>({
+        id:o.id,position:actorAt(o,time,model.pace).position
+      }))};
+  });
+  return { frames:grid.frames,actors:model.objects.length,links:sceneLinks(model),assetCount:used.size,warnings,samples,
+    build:verifyBudget(model,makeModelObject) };
+}
+
+// Construct the complete next recipe before touching the renderer. Sparse updates
+// are by stable ID, so renaming or sorting a part cannot retarget an edit.
+export function applyShotPlan(current,plan={},measure) {
+  assertFields(plan,{fixtures:1,removeFixtures:1,blank:1,components:1,removeComponents:1,template:1,look:1,set:1,objects:1,remove:1,select:1,frame:1,camera:1,compose:1,retime:1,dryRun:1,revision:1},'镜头指令');
+  if(plan.blank&&plan.template)throw Error('空白工程与场景样板请二选一。');
+  const base=plan.blank?modelingPreset('studio'):plan.template?modelingPreset(plan.template):current;
+  if(!base)throw Error('需要指定空白工程、样板或现有建模工程。');
+  const {assets=[],...model}=base;
+  const next=structuredClone(model);
+  if (assets.length && !plan.template)next.assets=assets.slice();
+  if(plan.fixtures||plan.removeFixtures){
+    const lights=new Map((next.fixtures||[]).map(l=>[l.id,l])),changed=new Set();
+    for(const key of plan.removeFixtures||[]){
+      if(!lights.delete(key))throw Error('找不到灯具：'+key);
+      changed.add(key);
+    }
+    for(const lamp of plan.fixtures||[]){
+      if(changed.has(lamp.id))throw Error('灯具编辑重复：'+lamp.id);
+      lights.set(lamp.id,{...lights.get(lamp.id),...lamp});changed.add(lamp.id);
+    }
+    next.fixtures=[...lights.values()];
+  }
+  if(plan.components||plan.removeComponents) {
+    const defs=new Map((next.components||[]).map(d=>[d.id,d]));
+    const changed=new Set();
+    for(const id of plan.removeComponents||[]){
+      if(!defs.delete(id))throw Error('组件不存在：'+id);
+      changed.add(id);
+    }
+    for(const d of plan.components||[]){
+      if(changed.has(d.id))throw Error('组件 ID 重复或与移除列表冲突。');
+      defs.set(d.id,d);changed.add(d.id);
+    }
+    next.components=[...defs.values()];
+  }
+  if (plan.look)relight(next,plan.look);
+  const settings=plan.set||{};
+  assertFields(settings,{...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS,pipeline:1,probe:1,atmosphere:1,backdrop:1,width:1,height:1,fps:1,duration:1,hardware:1,quality:1,environment:1,horizon:1,floor:1},'场景参数');
+  if (plan.retime) {
+    if (!Number.isFinite(settings.duration))throw Error('等比伸缩需要指定时长。');
+    retimeShot(next,settings.duration);
+  }
+  Object.assign(next,settings);
+  if (!MODEL_SIZES.some(([w,h])=>w===next.width&&h===next.height))throw Error('请选择 scene-catalog 列出的有效分辨率组合。');
+  const removals=new Set(plan.remove||[]),seen=new Set();
+  for(const id of removals)if(!next.objects.some(o=>o.id===id))throw Error('删除目标不存在：'+id);
+  next.objects=next.objects.filter(o=>!removals.has(o.id));
+  for (const edit of plan.objects||[]) {
+    assertFields(edit,{id:1,type:1,name:1,position:1,rotation:1,scale:1,color:1,finish:1,visible:1,shape:1,variant:1,motion:1,
+      asset:1,clip:1,rate:1,stride:1,inPlace:1,bag:1,...Object.fromEntries(formKeys.map(k=>[k,1]))},'部件');
+    const id=edit.id;
+    if(!id||seen.has(id)||removals.has(id))throw Error('部件 ID 缺失、重复或同时删除：'+id);
+    seen.add(id);
+    const index=next.objects.findIndex(o=>o.id===id);
+    const previous=next.objects[index];
+    const type=edit.type??previous?.type;
+    if(!Object.hasOwn(MODEL_TYPES,type))throw Error('新部件需要有效的类型：'+id);
+    checkFormEdit(type,edit);
+    const changes={...edit};
+    if(previous?.type===type){
+      if(edit.pbr&&(!edit.pbr.pattern||edit.pbr.pattern===previous.pbr?.pattern))changes.pbr={...previous.pbr,...edit.pbr};
+      for(const key of ['sim','surface','scatter','buoy','along','graphic'])if(edit[key])changes[key]={...previous[key],...edit[key]};
+      if(edit.params?.length&&(!edit.source||edit.source===previous.source)){
+        const keys=new Set(edit.params.map(p=>p.key));
+        changes.params=[...(previous.params||[]).filter(p=>!keys.has(p.key)),...edit.params];
+      }else if(edit.source&&edit.source!==previous.source&&!edit.params)changes.params=[];
+    }
+    if (edit.motion) {
+      assertFields(edit.motion,{track:1,enabled:1,to:1,start:1,end:1,bend:1,spin:1,face:1,ease:1,roll:1},'运动路线');
+      changes.motion={end:next.duration,...previous?.motion,...edit.motion};
+    }
+    if (type==='asset'&&('finish' in changes))throw Error('GLB 保留自带材质。');
+    if(type==='asset'&&!(changes.asset||previous?.asset))throw Error('请使用 scene-import 导入 GLB。');
+    if(type==='walker' && edit.stride!==undefined && (edit.stride<.56 || edit.stride>1.36))throw Error('行人的双步距离需在 0.56～1.36 米之间。');
+    if(type!=='walker' && edit.bag!==undefined) throw Error('背包选项仅适用于行人。');
+    if(!['walker','asset'].includes(type) && edit.stride!==undefined)throw Error('步幅选项仅适用于行人或 GLB。');
+    if(type!=='asset' && ['asset','clip','rate','inPlace'].some(k=>Object.hasOwn(edit,k)))throw Error('动画片段设置只适用于 GLB 部件。');
+    if (edit.shape!==undefined) {
+      const [,min,max,step]=SHAPE_FIELDS[type];
+      if (!Number.isFinite(edit.shape)||edit.shape<min||edit.shape>max||(step===1&&!Number.isInteger(edit.shape))) {
+        throw Error(id+' 的形态值超出范围：'+min+'～'+max);
+      }
+    }
+    const updated=makeModelObject(type,id,{...(previous?.type===type?previous:{}),...changes});
+    if (index>=0)next.objects[index]=updated;
+    else next.objects.push(updated);
+  }
+  if (plan.compose) {
+    if(plan.camera)throw Error('自动取景与手动机位请二选一。');
+    delete next.camera;
+  }
+  if (plan.camera) {
+    assertFields(plan.camera,{follow:1,ease:1,keys:1},'机位');
+    next.camera={...next.camera,...plan.camera};
+  }
+  if(plan.select&&!next.objects.some(o=>o.id===plan.select))throw Error('选择目标不存在：'+plan.select);
+  next.selected=plan.select||next.selected;
+  const result=normalizeModelingRecipe(next);
+  for(const [key,value] of Object.entries(settings)) {
+    if(JSON.stringify(result[key])!==JSON.stringify(value))throw Error('不合法的场景参数：'+key);
+  }
+  if(plan.compose) result.camera=composeShot(result,plan.compose,measure);
+  const grid=sceneTimeline(result.duration,result.fps);
+  if(plan.frame!=null&&(!Number.isInteger(plan.frame)||plan.frame<1||plan.frame>grid.frames))throw Error('帧号超出镜头范围。');
+  result.seconds=plan.frame==null?grid.snap(result.seconds):grid.timeAt(plan.frame);
+  result.view='shot';
+  return result;
+}

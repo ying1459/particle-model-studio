@@ -26,6 +26,14 @@ lizi.rar
 *.rar
 *.mov
 *.mp4
+!/public/studio-demo/observatory.mp4
+
+# Local footage, tracking, shot-specific helpers and internal review notes.
+/public/composite-demo/
+/scripts/*-composite-shot.js
+/docs/COMPOSITING_RESEARCH_20261113.md
+/docs/GESTURE_STUDIO_VERIFICATION.md
+/docs/OPTIMIZATION_2026-11-14.md
 
 # Local test asset libraries. Keep app-ready assets in public/.
 glb/

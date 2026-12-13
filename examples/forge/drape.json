@@ -1,0 +1,12 @@
+{
+  "blank":true,
+  "set":{"pipeline":"physical","softness":3.82,"occlusion":1.16,"contrast":1.118,"reflectionGain":0.71,"bloom":0.51,"saturation":0.98,"defocus":0.73,"focusDistance":5.1,"quality":"fine","width":1920,"height":1080,"fps":30,"duration":4,"backdrop":"#3f5360","lightAngle":-55,"lightPower":2.5,"rimPower":3.75,"fillPower":1.12},
+  "objects":[
+    {"id":"table","name":"基台","type":"revolve","profile":"M0 0 L1.81 0L1.84 .03L1.84 .112 Q1.84 .17 1.79 .17L0 .17 Z","color":"#aa9886","pbr":{"pattern":"terrazzo","size":0.57,"accent":"#7a736b","roughness":0.53,"variation":0.26}},
+    {"id":"ring","name":"镶边","type":"revolve","profile":"M1.832 .048L1.841 .048L1.841 .065L1.832 .065Z","color":"#bf8556","finish":"brushed"},
+    {"id":"pearl","name":"移动碰撞球","type":"sphere","position":[-0.39,0.171,0],"scale":[1.03,1.03,1.03],"shape":64,"collider":"sphere","color":"#ddb672","pbr":{"pattern":"metal","roughness":0.26,"metalness":0.844},"motion":{"to":[0.54,0.171,-0.06],"start":0.65,"end":3.9,"ease":"smooth","face":false}},
+    {"id":"silk","name":"真丝 · 神经辅助","type":"cloth","shape":2.4,"rotation":[-90,5,0],"position":[-0.214,2.26,-1.094],"color":"#a82136","finish":"silk","sim":{"solver":"nedo","pin":"free","gravity":9.81,"floor":0.17,"resolution":18,"height":2.13,"self":true,"friction":0.38,"wind":[0.36,0,0],"pleat":0.082,"stiffness":0.967,"damping":0.78,"bend":0.57,"iterations":10}}
+  ],
+  "camera":{"ease":"spline","keys":[{"time":0,"position":[3.8,2.48,5.38],"target":[0,1.15,0],"fov":27.5},{"time":1,"position":[2.18,2.2,4.85],"target":[0,0.74,0],"fov":25},{"time":4,"position":[-2.25,2.16,4.78],"target":[0.06,0.75,0],"fov":24}]},
+  "frame":29,"select":"silk"
+}

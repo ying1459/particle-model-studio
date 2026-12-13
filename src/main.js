@@ -1,4 +1,5 @@
 import './styles.css';
+import './ui/capability-browser.css';
 import * as THREE from 'three';
 import * as GaussianSplats3D from '@mkkellogg/gaussian-splats-3d';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -28,6 +29,13 @@ import {
 import { OperatorResourcePool } from './core/operator-resource-pool.js';
 import { OperatorResourceLifetime } from './core/operator-resource-lifetime.js';
 import { GpuParticleFeedbackManager } from './core/gpu-particle-feedback.js';
+import { FLUID_SAMPLING_GLSL } from './core/gpu-fluid-grid.js';
+import { createParticleRibbonRenderer } from './core/gpu-particle-ribbons.js';
+import {
+  createFreeParticleGeometry, normalizeParticleSource, FREE_PARTICLE_PRESETS
+} from './core/free-particle-source.js';
+import { createFreeParticleGraph, freeParticleScene } from './core/free-particle-recipes.js';
+import { createFreeParticleWorkspace } from './ui/free-particle-workspace.js';
 import { getMaximumBokehRadiusPixels } from './core/depth-of-field.js';
 import { DISSOLVE_FLOW_GLSL, MODERN_DISSOLVE_GLSL } from './core/particle-dissolve-shader.js';
 import {
@@ -53,8 +61,21 @@ import {
   resolveParticleSimulationModifiers
 } from './core/particle-simulation-modifiers.js';
 import { createOperatorGraphWorkspace } from './ui/operator-graph-workspace.js';
+import { createLiveCompositeWorkspace } from './ui/live-composite-workspace.js';
+import { normalizeCompositeGraph } from './core/live-composite-graph.js';
+import { planFileDrop } from './core/file-drop.js';
+import { exportResolution as resolveExportSize, normalizeExportFormat } from './core/export-resolution.js';
+import { installFileDrop } from './ui/file-drop-overlay.js';
+import { StudioSession, documentScope } from './core/studio-session.js';
+import { sceneTimeline, transportCommand, isEditingField, keyframeCollision } from './core/studio-transport.js';
 import { createWorkspaceMenu } from './ui/workspace-menu.js';
 import { createWorkspaceTaskPanel, showWorkspaceHelp } from './ui/workspace-task-panel.js';
+import { createModelingWorkspace } from './ui/modeling-workspace.js';
+import { sceneBloom, prepareSnapshotBloom } from './core/scene-bloom.js';
+import { sceneCatalog } from './core/shot-director.js';
+import { MODEL_PRESETS, normalizeModelingRecipe } from './core/modeling-recipe.js';
+import { createTimelineNavigator } from './ui/studio-timeline.js';
+import { createStudioChrome } from './ui/studio-chrome.js';
 import {
   Box,
   Camera,
@@ -141,10 +162,27 @@ const qualityUi = {
   status: document.querySelector('#qualityStatus')
 };
 let operatorGraphDocument = null;
+let particleSource = null;
+let sourceWorkspace = null;
+let previousParticleProject = null;
+const studioSession = new StudioSession();
+let projectOperation = '';
+let sceneGridCache;
+let studioShell = null;
+let timelineNavigator = null;
+let feedbackEpoch = 0;
+let liveCompositeWorkspace = null;
+let modelingWorkspace = null;
+let fileDropBusy = false;
+let lastFileDropResult = null;
 let studioOperatorRuntime = null;
 let lastOperatorRuntimeResult = null;
 let lastOperatorRuntimeError = null;
 let lastOperatorResourceStats = null;
+let freeFrameDirty = true;
+let freeTimelineDebt = 0;
+const primedFrameSources = new WeakSet();
+function invalidateFreeFrame() { freeFrameDirty = true; }
 let operatorRuntimeErrorReported = false;
 const presetButtons = [...document.querySelectorAll('[data-preset]')];
 const effectModeButtons = [...document.querySelectorAll('[data-effect-mode]')];
@@ -167,6 +205,8 @@ const SHARP_PLY_EXPORT_LIMIT = 520000;
 const SHARP_DC_COLOR_FACTOR = 0.28209479177387814;
 const urlParams = new URLSearchParams(window.location.search);
 const exportHideUi = urlParams.get('export') === '1';
+const initialSourcePreset = Object.hasOwn(FREE_PARTICLE_PRESETS, urlParams.get('particles'))
+  ? urlParams.get('particles') : null;
 const exportSettings = {
   transparent: urlParams.get('transparent') === '1',
   hideUi: exportHideUi,
@@ -432,6 +472,9 @@ const controlsUi = {
   exportStatus: document.querySelector('#exportStatus')
 };
 
+// The renderer must not reallocate its targets for partial numbers while typing.
+let outputSize = resolveExportSize(controlsUi.exportFormat.value, controlsUi.exportWidth.value, controlsUi.exportHeight.value);
+
 const outputUi = {
   particleCount: document.querySelector('#particleCountValue'),
   pointSize: document.querySelector('#pointSizeValue'),
@@ -602,8 +645,9 @@ function clampLayoutValue(value, min, max) {
 function clampWorkspaceLayout(layout = workspaceLayoutState) {
   const viewportWidth = Math.max(760, window.innerWidth || 1280);
   const viewportHeight = Math.max(560, window.innerHeight || 780);
-  const rightWidth = clampLayoutValue(layout.rightWidth, 300, viewportWidth - 420);
-  const timelineHeight = clampLayoutValue(layout.timelineHeight, 112, viewportHeight - 220);
+  const compact = viewportWidth < 1180;
+  const rightWidth = clampLayoutValue(layout.rightWidth, compact ? 268 : 308, viewportWidth - (compact ? 730 : 550));
+  const timelineHeight = clampLayoutValue(layout.timelineHeight, 136, viewportHeight - 220);
   const outlinerHeight = clampLayoutValue(
     layout.outlinerHeight,
     116,
@@ -737,7 +781,7 @@ function createWorkspaceTimelineDock(cameraRow) {
   header.className = 'workspace-timeline-head';
   const title = document.createElement('div');
   title.className = 'workspace-timeline-title';
-  title.innerHTML = '<span>时间轴</span><small>拖动蓝色播放头，拖动菱形关键帧改变时间</small>';
+  title.innerHTML = '<span>时间轴</span><small>拖动菱形调整 · 右键删除</small>';
   const current = document.createElement('div');
   current.className = 'workspace-current-time';
   if (timelineValue) {
@@ -756,6 +800,7 @@ function createWorkspaceTimelineDock(cameraRow) {
   }
   if (controlsUi.timelineMarkers) {
     controlsUi.timelineMarkers.classList.add('workspace-keyframe-lane');
+    controlsUi.timelineMarkers.removeAttribute('aria-hidden');
   }
 
   const controls = document.createElement('div');
@@ -923,6 +968,7 @@ function setWorkspacePropertyTab(root, pageId, options = {}) {
     const active = button.dataset.propertyTab === activeId;
     button.classList.toggle('active', active);
     button.setAttribute('aria-selected', active ? 'true' : 'false');
+    button.tabIndex = active ? 0 : -1;
   });
   const targetEffectMode = WORKSPACE_PROPERTY_EFFECT_MODES[activeId];
   if (
@@ -948,6 +994,18 @@ function createWorkspacePropertyBrowser(children = []) {
   const tabs = document.createElement('nav');
   tabs.className = 'workspace-property-tabs';
   tabs.setAttribute('aria-label', '属性分类');
+  tabs.setAttribute('role', 'tablist');
+  tabs.addEventListener('keydown', event => {
+    if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    const buttons = [...tabs.querySelectorAll('[role=tab]')];
+    const i = buttons.indexOf(event.target);
+    const delta = { ArrowRight:1, ArrowLeft:-1, ArrowDown:6, ArrowUp:-6, Home:-i, End:buttons.length - i - 1 }[event.key];
+    if (i < 0 || delta == null) return;
+    event.preventDefault(); event.stopPropagation();
+    const next = buttons[(i + delta + buttons.length) % buttons.length];
+    next.focus();
+    setWorkspacePropertyTab(browser, next.dataset.propertyTab, { activateEffectMode:false });
+  });
 
   const pagesRoot = document.createElement('div');
   pagesRoot.className = 'workspace-property-pages';
@@ -976,11 +1034,21 @@ function createWorkspacePropertyBrowser(children = []) {
     button.type = 'button';
     button.className = 'workspace-property-tab';
     button.dataset.propertyTab = category.id;
+    button.id = 'studioTab-' + category.id;
+    page.id = 'studioPage-' + category.id;
+    page.setAttribute('role', 'tabpanel');
+    page.setAttribute('aria-labelledby', button.id);
+    button.setAttribute('aria-controls', page.id);
     button.title = `${category.label} - ${category.description}`;
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-selected', 'false');
     button.innerHTML = `<span class="workspace-property-tab-icon">${category.icon}</span><span class="workspace-property-tab-label">${category.label}</span>`;
-    button.addEventListener('click', () => setWorkspacePropertyTab(browser, category.id));
+    button.addEventListener('click', () => {
+      const mode = WORKSPACE_PROPERTY_EFFECT_MODES[category.id];
+      const before = mode && state.effectMode !== mode ? stageUndo('切换' + category.label + '效果') : null;
+      setWorkspacePropertyTab(browser, category.id);
+      if (before && state.effectMode === mode) recordUndoStep(before.label, before);
+    });
     tabs.append(button);
 
     const pageHeader = createWorkspacePaneHeader(category.label, category.description);
@@ -991,9 +1059,9 @@ function createWorkspacePropertyBrowser(children = []) {
   browser.append(tabs, pagesRoot);
   const savedTab = (() => {
     try {
-      return window.localStorage?.getItem(WORKSPACE_PROPERTY_TAB_STORAGE_KEY) || 'camera';
+      return window.localStorage?.getItem(WORKSPACE_PROPERTY_TAB_STORAGE_KEY) || 'particle';
     } catch {
-      return 'camera';
+      return 'particle';
     }
   })();
   setWorkspacePropertyTab(browser, savedTab, { persist: false, activateEffectMode: false });
@@ -1023,13 +1091,21 @@ function setupWorkspaceLayout() {
     <div class="workspace-tabs" role="tablist" aria-label="工作区">
       <button class="active" type="button" data-workspace-mode="layout">布局</button>
       <button type="button" data-workspace-mode="graph">图谱</button>
-      <button type="button" disabled title="后续里程碑：几何与建模算子">建模</button>
+      <button type="button" data-workspace-mode="composite">实景合成</button>
+      <button type="button" data-workspace-mode="modeling">建模</button>
       <button type="button" data-workspace-mode="animation">动画</button>
       <button type="button" data-workspace-mode="output">输出</button>
     </div>
   `;
 
   const graphWorkspace = createOperatorGraphWorkspace({
+    showScene: (message) => {
+      setWorkspaceMode('layout');
+      if (message) showStatusToast(message);
+    },
+    onEdit: revision => studioSession.edit('graph', revision),
+    getRevision: () => studioSession.revision('graph'),
+    canSimulate: () => state.effectMode === 'particles' || state.effectMode === 'morph',
     getGraph: () => captureOperatorGraphDocument(),
     setGraph: (graph, options = {}) => setStudioOperatorGraph(graph, options),
     resetGraph: () => resetStudioOperatorGraph(),
@@ -1037,13 +1113,48 @@ function setupWorkspaceLayout() {
     getPlan: (options = {}) => compileOperatorGraph(captureOperatorGraphDocument(), options),
     getRuntimeStats: () => getStudioOperatorRuntimeStats()
   });
+  liveCompositeWorkspace = createLiveCompositeWorkspace({
+    saveProject: () => saveProjectFromUi(false),
+    onEdit: revision => studioSession.edit('composite', revision),
+    getRevision: () => studioSession.revision('composite'),
+    onDemo: () => {
+      studioSession.newComposition();
+      studioSession.names.scene = '星仪环流示例.pms';
+      syncProjectName();
+    },
+    onGestureProject: (filename) => {
+      const stem=String(filename||'').split(/[\\/]/).pop().replace(/\.[^.]*$/,'').slice(0,80);
+      studioSession.newComposition((stem ? stem + '_' : '') + '手势水流.pms');
+      syncProjectName();
+    }
+  });
+  modelingWorkspace = createModelingWorkspace({
+    activate:()=>setWorkspaceMode('modeling'),
+    blocked:()=>Boolean(projectOperation||undoHistory.restoring||liveCompositeWorkspace?.getStats().exporting||!initialModelReady),
+    getRevision: () => studioSession.revision('modeling'),
+    onEdit: revision => studioSession.edit('modeling', revision),
+    transfer: createModeledParticleScene,
+    showScene: () => {
+      showParticleControls();
+      showStatusToast('部件已转换为粒子 · 从「文件」可回到转换前工程', 'success');
+    }
+  });
   const workspaceModeButtons = [...topbar.querySelectorAll('[data-workspace-mode]')];
+  canvas.tabIndex = -1;
   let activeWorkspaceMode = 'layout';
   let layoutBeforeTask = null;
   let cameraLockBeforeOutput = null;
   let taskPanel = null;
   const setWorkspaceMode = (mode) => {
-    if (!['layout', 'graph', 'animation', 'output'].includes(mode)) return;
+    if (!['layout', 'graph', 'composite', 'modeling', 'animation', 'output'].includes(mode)) return;
+    if (activeWorkspaceMode === 'modeling' && mode !== 'modeling' && modelingWorkspace.busy()) {
+      showStatusToast('建模正在处理，请完成或取消后再切换');
+      return;
+    }
+    if (activeWorkspaceMode === 'composite' && mode !== 'composite' && liveCompositeWorkspace.getStats().exporting) {
+      showStatusToast('合成正在处理，请先完成或取消任务');
+      return;
+    }
     const isTask = (value) => value === 'animation' || value === 'output';
     if (!isTask(activeWorkspaceMode) && isTask(mode)) {
       layoutBeforeTask = { ...workspaceLayoutState, collapsed: document.body.classList.contains('panel-collapsed'), propertyTab: document.querySelector('.workspace-property-tab.active')?.dataset.propertyTab };
@@ -1059,6 +1170,10 @@ function setupWorkspaceLayout() {
     activeWorkspaceMode = mode;
     document.body.dataset.workspaceView = mode;
     const graphMode = mode === 'graph';
+    if (mode === 'modeling') modelingWorkspace.activate();
+    else modelingWorkspace.deactivate();
+    if (mode === 'composite') liveCompositeWorkspace.activate();
+    else liveCompositeWorkspace.deactivate();
     workspaceModeButtons.forEach((button) => {
       const active = button.dataset.workspaceMode === mode;
       button.classList.toggle('active', active);
@@ -1073,7 +1188,11 @@ function setupWorkspaceLayout() {
     }
     if (isTask(mode)) {
       setPanelCollapsed(false, false);
-      applyWorkspaceLayout({ timelineHeight: mode === 'animation' ? 270 : 156, outlinerHeight: mode === 'animation' ? 310 : 260 }, { persist: false });
+      const short = window.innerHeight < 806;
+      applyWorkspaceLayout({
+        timelineHeight: mode === 'animation' ? (short ? 170 : 210) : 156,
+        outlinerHeight: mode === 'animation' ? 258 : 220
+      }, { persist: false });
       setWorkspacePropertyTab(document.querySelector('.workspace-property-browser'), mode === 'animation' ? 'camera' : 'export', { persist: false, activateEffectMode: false });
     } else if (layoutBeforeTask) {
       applyWorkspaceLayout(layoutBeforeTask, { persist: false });
@@ -1086,9 +1205,24 @@ function setupWorkspaceLayout() {
     const outlineSubtitle = document.querySelector('.workspace-outliner-pane .workspace-pane-subtitle');
     if (outlineTitle) outlineTitle.textContent = mode === 'animation' ? '动画与轨道' : mode === 'output' ? '渲染输出' : '场景集合';
     if (outlineSubtitle) outlineSubtitle.textContent = mode === 'animation' ? '关键帧导航 / 场景摄像机' : mode === 'output' ? '画幅 / 编码 / 输出检查' : '模型 / 视频素材';
+    if (studioShell) {
+      syncProjectName();
+      updatePreviewVisibility();
+    }
   };
   workspaceModeButtons.forEach((button) => {
-    button.addEventListener('click', () => setWorkspaceMode(button.dataset.workspaceMode));
+    button.addEventListener('click', event => {
+      if (activeWorkspaceMode === 'modeling' && button.dataset.workspaceMode === 'output') {
+        modelingWorkspace.focusExport();
+        return;
+      }
+      if (activeWorkspaceMode === 'composite' && button.dataset.workspaceMode === 'output') {
+        liveCompositeWorkspace.focusExport();
+        return;
+      }
+      setWorkspaceMode(button.dataset.workspaceMode);
+      if (event.detail && activeWorkspaceMode !== 'graph') focusStudioViewport();
+    });
     button.addEventListener('keydown', (event) => {
       if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
       event.preventDefault(); event.stopPropagation();
@@ -1110,6 +1244,11 @@ function setupWorkspaceLayout() {
   });
 
   const timelineDock = createWorkspaceTimelineDock(cameraRow);
+  timelineNavigator = createTimelineNavigator({
+    dock:timelineDock, wrap:timelineDock.querySelector('.timeline-wrap'), markers:controlsUi.timelineMarkers,
+    getGrid:getSceneGrid, getTime:()=>cameraAnimation.time, seek:time=>seek(time),
+    ticks:renderTimelineFrameTicks, dragging:()=>!!timelineMarkerDrag
+  });
 
   const rightWidthHandle = document.createElement('div');
   rightWidthHandle.className = 'workspace-resizer workspace-resizer-right';
@@ -1127,9 +1266,14 @@ function setupWorkspaceLayout() {
   const outlinerHeader = createWorkspacePaneHeader('场景集合', '模型 / 视频素材');
   const resetLayoutButton = document.createElement('button');
   resetLayoutButton.type = 'button';
-  resetLayoutButton.className = 'workspace-reset-layout';
+  resetLayoutButton.className = 'workspace-pane-action workspace-reset-layout';
   resetLayoutButton.textContent = '重置布局';
-  resetLayoutButton.addEventListener('click', () => applyWorkspaceLayout(workspaceLayoutDefaults));
+  function resetLayout() {
+    studioShell?.setFolded(false);
+    applyWorkspaceLayout(workspaceLayoutDefaults);
+    setPanelCollapsed(false);
+  }
+  resetLayoutButton.addEventListener('click', resetLayout);
   outlinerHeader.append(resetLayoutButton);
   const sceneCamerasPanel = createWorkspaceSceneCamerasPanel();
   outlinerPane.append(outlinerHeader, sceneModelsPanel, videoPlanesPanel, sceneCamerasPanel);
@@ -1143,7 +1287,7 @@ function setupWorkspaceLayout() {
   propertiesPane.className = 'workspace-properties-pane';
   propertiesPane.setAttribute('aria-label', 'Properties');
   const cameraPropertiesSection = createWorkspaceCameraProperties(cameraRow);
-  propertiesPane.append(createWorkspacePaneHeader('属性与特效', '粒子、材质、灯光、导出'));
+  propertiesPane.append(createWorkspacePaneHeader('属性与特效', '右键参数名固定'));
   const propertyChildren = [cameraPropertiesSection];
   [...panel.children].forEach((child) => {
     if (child !== sceneModelsPanel && child !== videoPlanesPanel && child !== sceneCamerasPanel && child !== cameraRow) {
@@ -1155,31 +1299,64 @@ function setupWorkspaceLayout() {
 
   app.prepend(topbar, leftToolbar);
   app.append(graphWorkspace.root);
+  app.append(liveCompositeWorkspace.root, modelingWorkspace.root);
   app.append(timelineHandle, timelineDock, rightWidthHandle);
 
-  const ready = () => initialModelReady && !undoHistory.restoring && !controlsUi.exportMov.disabled;
+  const ready = () => initialModelReady && !modelingWorkspace.busy() && !projectOperation && !fileDropBusy && !undoHistory.restoring && !controlsUi.exportMov.disabled && !liveCompositeWorkspace?.getStats().exporting;
   const click = (id) => document.getElementById(id)?.click();
   const isGraph = () => activeWorkspaceMode === 'graph';
+  const isComposite = () => activeWorkspaceMode === 'composite';
+  const isModeling = () => activeWorkspaceMode === 'modeling';
+  const sceneTools = () => !isComposite() && !isModeling() && !isGraph();
+  const activeEditor = () => isComposite() ? liveCompositeWorkspace : isModeling() ? modelingWorkspace : null;
+  sourceWorkspace = createFreeParticleWorkspace({
+    ready, show: showParticleControls,
+    create: newParticleScene, restore: restorePreviousParticleProject,
+    checkpoint: () => recordUndoStep('编辑发射线'),
+    async draw(value) {
+      await setParticleSource(value);
+      showParticleControls();
+      setCameraTime(0);
+      cameraAnimation.playing = true;
+      updatePlayButton();
+    },
+    async change(...args) {
+      recordUndoStep('调整粒子源');
+      await changeParticleSourceControl(...args);
+      if (isGraph()) graphWorkspace.refresh();
+    },
+    replay() {
+      setWorkspaceMode('layout');
+      setCameraTime(0);
+      cameraAnimation.playing = true;
+      updatePlayButton();
+    },
+    error: message => showStatusToast(message, 'error')
+  });
+  resetLayoutButton.before(sourceWorkspace.launch);
+  sceneModelsPanel.before(sourceWorkspace.outliner);
   const seek = (time) => {
     cameraAnimation.playing = false;
     updatePlayButton(); setCameraTime(time);
-    applyVideoPlaneKeyframesAtTime(cameraAnimation.time, true);
+    taskPanel?.refresh();
   };
   taskPanel = createWorkspaceTaskPanel({
     getState: () => ({
-      time: cameraAnimation.time, duration: cameraAnimation.duration,
-      times: [...new Set([...cameraAnimation.keyframes, ...parameterKeyframes, ...videoPlaneKeyframes].map((key) => key.time))].sort((a, b) => a - b),
+      time: cameraAnimation.time, duration: cameraAnimation.duration, lastTime: getSceneGrid().lastTime,
       frame: getTimelineFrameAtTime(), totalFrames: getTimelineTotalFrames(), fps: getTimelineFps(),
       cameraKeys: cameraAnimation.keyframes.length, parameterKeys: parameterKeyframes.length, videoKeys: videoPlaneKeyframes.length,
       ...getExportResolution(), panoramic: controlsUi.exportFormat.value === 'mp4-360', busy: !ready()
     }), seek,
+    seekFrame: (frame) => seek(getTimelineTimeAtFrame(frame)),
+    getKeyTimes: () => [...cameraAnimation.keyframes, ...parameterKeyframes, ...videoPlaneKeyframes]
+      .map((key) => key.time).sort((a, b) => a - b),
     addCameraKey: () => controlsUi.addKeyframe.click(),
     addDissolveKey: () => { recordUndoStep('消散关键帧'); addParameterKeyframe('dissolve'); },
     setResolution: (width, height) => { recordUndoStep('输出尺寸'); setExportResolution(width, height); }
   });
   outlinerHeader.after(taskPanel.root);
   panel.addEventListener('change', () => taskPanel.refresh());
-  const sceneCommand = (id, label, control) => ({ id, label, enabled: () => ready() && !isGraph() && !document.getElementById(control)?.disabled, run: () => click(control) });
+  const sceneCommand = (id, label, control) => ({ id, label, enabled: () => ready() && sceneTools() && !document.getElementById(control)?.disabled, run: () => click(control) });
   const exportPng = async () => {
     // Desktop export uses the chosen output resolution, not the bounded MCP
     // image-response size, and captures the current phase without seeking.
@@ -1190,52 +1367,78 @@ function setupWorkspaceLayout() {
     link.download = `particle-frame-${getTimelineFrameAtTime()}.png`;
     link.click();
   };
-  createWorkspaceMenu(topbar.querySelector('.workspace-menu'), [
+  const historyCommand = (redo) => {
+    const id = redo ? 'redo' : 'undo';
+    const check = redo ? 'canRedo' : 'canUndo';
+    const graphControl = redo ? 'operatorGraphRedo' : 'operatorGraphUndo';
+    return {
+      id, label: redo ? '重做' : '撤销', shortcut: redo ? 'Ctrl+Shift+Z' : 'Ctrl+Z',
+      enabled: () => ready() && (activeEditor()?.[check]() ?? (isGraph()
+        ? !document.getElementById(graphControl)?.disabled : (redo ? undoHistory.future : undoHistory.past).length > 0)),
+      run: () => activeEditor() ? activeEditor()[id]() : isGraph() ? click(graphControl) : undoLastAction(redo)
+    };
+  };
+  const menuGroups = [
     { id: 'file', label: '文件', items: [
       { id: 'open', label: '打开工程…', shortcut: 'Ctrl+O', enabled: ready, run: openProjectFromUi },
+      { id: 'new-particles', label: '新建纯粒子场景…', enabled: ready, run: () => sourceWorkspace.open() },
+      { id: 'new-gesture', label: '新建手势合成…', enabled: ready, run: () => { setWorkspaceMode('composite'); liveCompositeWorkspace.openGesture(); } },
+      { id: 'start-modeling', label: '参数化建模 · 场景样板', enabled: ready, run: () => setWorkspaceMode('modeling') },
+      { id: 'new-shot', label: '从镜头配方创建…', enabled: ready, run: () => {
+        setWorkspaceMode('modeling');
+        if(isModeling())modelingWorkspace.openDirector();
+      } },
+      { id: 'restore-previous', label: '返回转换前工程', enabled: () => ready() && !!previousParticleProject, run: restorePreviousParticleProject },
       { id: 'save', label: '保存工程', shortcut: 'Ctrl+S', enabled: ready, run: () => saveProjectFromUi(false) },
       { id: 'save-as', label: '工程另存为…', shortcut: 'Ctrl+Shift+S', enabled: ready, run: () => saveProjectFromUi(true) }, null,
-      sceneCommand('import', '导入素材…', 'addSceneModel')
+      { id: 'import', label: '导入素材…', enabled: ready, run: () => {
+        if (isComposite()) return liveCompositeWorkspace.pickFile();
+        if (isModeling()) return modelingWorkspace.pickAsset();
+        if (isGraph()) setWorkspaceMode('layout');
+        controlsUi.addSceneModel.click();
+      } }
     ] },
     { id: 'edit', label: '编辑', items: [
-      { id: 'undo', label: '撤销', shortcut: 'Ctrl+Z', enabled: () => ready() && (isGraph() ? !document.querySelector('#operatorGraphUndo')?.disabled : undoHistory.past.length > 0), run: () => isGraph() ? click('operatorGraphUndo') : undoLastAction() },
-      { id: 'redo', label: '重做（图谱）', shortcut: 'Ctrl+Shift+Z', enabled: () => ready() && isGraph() && !document.querySelector('#operatorGraphRedo')?.disabled, run: () => click('operatorGraphRedo') }, null,
+      historyCommand(false), historyCommand(true), null,
       sceneCommand('duplicate-model', '复制所选模型', 'duplicateSceneModel'),
       sceneCommand('delete-model', '删除所选模型', 'deleteSceneModel')
     ] },
     { id: 'render', label: '渲染', items: [
-      { id: 'output-settings', label: '输出设置', run: () => setWorkspaceMode('output') },
-      { id: 'camera-view', label: '相机视图', checked: () => cameraViewLocked, enabled: ready, run: () => setCameraViewLocked(!cameraViewLocked) }, null,
-      { id: 'png', label: '导出当前帧 PNG', enabled: ready, run: exportPng },
-      { id: 'video', label: '导出视频', enabled: ready, run: () => { setWorkspaceMode('output'); controlsUi.exportMov.click(); } }
+      { id: 'output-settings', label: '输出设置', run: () => activeEditor() ? activeEditor().focusExport() : setWorkspaceMode('output') },
+      { id: 'camera-view', label: '相机视图', checked: () => sceneTools() && cameraViewLocked, enabled: () => ready() && sceneTools(), run: () => setCameraViewLocked(!cameraViewLocked) }, null,
+      { id: 'png', label: '导出当前帧 PNG', enabled: ready, run: () => activeEditor() ? activeEditor().exportPng() : exportPng() },
+      { id: 'video', label: '导出视频', enabled: () => ready() && (!activeEditor() || activeEditor().supportsVideo),
+        run: () => {
+          if (activeEditor()) return activeEditor().exportVideo();
+          setWorkspaceMode('output');
+          controlsUi.exportMov.click();
+        } }
     ] },
     { id: 'window', label: '窗口', items: [
-      ...[['layout', '布局'], ['graph', '图谱'], ['animation', '动画'], ['output', '输出']].map(([id, label]) => ({ id: `workspace-${id}`, label: `${label}工作区`, checked: () => activeWorkspaceMode === id, run: () => setWorkspaceMode(id) })), null,
-      { id: 'properties', label: '属性面板', checked: () => !document.body.classList.contains('panel-collapsed'), run: () => setPanelCollapsed(!document.body.classList.contains('panel-collapsed')) },
-      { id: 'preview', label: '相机预览', checked: () => cameraPreviewVisible, run: () => setCameraPreviewVisible(!cameraPreviewVisible) },
-      { id: 'reset-layout', label: '重置工作区布局', run: () => { setWorkspaceMode('layout'); applyWorkspaceLayout(workspaceLayoutDefaults); setPanelCollapsed(false); } }
+      ...[['layout', '布局'], ['graph', '图谱'], ['composite', '实景合成'], ['modeling', '建模'], ['animation', '动画'], ['output', '三维输出']].map(([id, label]) => ({ id: `workspace-${id}`, label: `${label}工作区`, checked: () => activeWorkspaceMode === id, run: () => setWorkspaceMode(id) })), null,
+      { id: 'properties', label: '属性面板', enabled: sceneTools, checked: () => sceneTools() && !document.body.classList.contains('panel-collapsed'), run: () => setPanelCollapsed(!document.body.classList.contains('panel-collapsed')) },
+      { id: 'preview', label: '相机预览', enabled: sceneTools, checked: () => sceneTools() && isPreviewVisible(), run: () => setCameraPreviewVisible(!isPreviewVisible()) },
+      { id: 'pin-settings', label: '固定常用参数…', enabled: sceneTools, run: () => studioShell.open('pins') },
+      { id: 'fold', label: '收起时间轴', enabled: sceneTools, checked: () => document.body.classList.contains('studio-folded'), run: () => studioShell.setFolded(!document.body.classList.contains('studio-folded')) },
+      { id: 'reset-layout', label: '重置工作区布局', run: () => { setWorkspaceMode('layout'); resetLayout(); } }
     ] },
     { id: 'help', label: '帮助', items: [
-      { id: 'guide', label: '使用指南与快捷键', run: () => showWorkspaceHelp() },
+      { id: 'find', label: '命令与参数…', shortcut: 'Ctrl+K', run: () => studioShell.open() },
+      { id: 'capabilities', label: '能力核对', run: async () => {
+        const { openCapabilityBrowser } = await import('./ui/capability-browser.js');
+        openCapabilityBrowser();
+      } },
+      { id: 'guide', label: '使用指南与快捷键', shortcut: 'F1', run: () => showWorkspaceHelp() },
       { id: 'ai', label: 'CLI / MCP 控制', run: () => showWorkspaceHelp('ai') }
     ] }
-  ], (error) => { setStatus(`操作失败：${error.message}`); });
+  ];
+  createWorkspaceMenu(topbar.querySelector('.workspace-menu'), menuGroups, error => setStatus(`操作失败：${error.message}`));
   leftToolbar.querySelectorAll('button').forEach((tool, index) => tool.addEventListener('click', () => {
     if (isGraph()) setWorkspaceMode('layout');
     if (index === 0) { transformControls.detach(); transformControls.visible = false; }
     else if (index < 4) setTransformModeForSelection(['', 'translate', 'rotate', 'scale'][index]);
     else { setPanelCollapsed(false); setWorkspacePropertyTab(document.querySelector('.workspace-property-browser'), index === 4 ? 'camera' : 'lights', { activateEffectMode: false }); }
   }));
-  window.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || activeWorkspaceMode !== 'animation' || event.ctrlKey || event.metaKey || event.altKey || !ready()) return;
-    if (event.target.closest?.('input,textarea,select,button,[contenteditable="true"],[role="menu"],dialog')) return;
-    if (event.code === 'Space') toggleTimelinePlayback();
-    else if (event.key === 'Home') seek(0);
-    else if (event.key === 'End') seek(cameraAnimation.duration);
-    else return;
-    event.preventDefault();
-  });
-
   setupWorkspaceDragHandle(rightWidthHandle, (event) => {
     applyWorkspaceLayout({ rightWidth: window.innerWidth - event.clientX }, { persist: false });
   });
@@ -1249,6 +1452,31 @@ function setupWorkspaceLayout() {
 
   applyWorkspaceLayout(readWorkspaceLayout(), { persist: false });
   setWorkspaceMode('layout');
+  studioShell = createStudioChrome({
+    topbar, toolbar: leftToolbar, dock: timelineDock, properties: propertiesPane,
+    groups: menuGroups, resize: requestWorkspaceResize, announce: showStatusToast,
+    stage: target => stageSceneEdit({ type:'pointerdown', target }),
+    transport: command => { if (ready()) { sceneTransport(command); taskPanel.refresh(); } },
+    refreshGraph: () => { if (isGraph()) graphWorkspace.refresh({ resetHistory: true }); },
+    contextCommands: () => activeEditor()?.commands?.(),
+    transformMode: () => transformControls.visible ? transformControls.getMode() : 'select',
+    reveal(page) {
+      if (activeEditor() || isGraph() || activeWorkspaceMode === 'output') setWorkspaceMode('layout');
+      setPanelCollapsed(false);
+      setWorkspacePropertyTab(propertiesPane.querySelector('.workspace-property-browser'), page, { activateEffectMode: false });
+    },
+    project() {
+      const scope = activeProjectScope();
+      const { width, height } = getExportResolution();
+      return {
+        name: studioSession.names[scope], dirty: studioSession.dirty(scope), scope, busy: projectOperation,
+        modeling: isModeling(), composite: isComposite(), output: activeWorkspaceMode === 'output', locked: cameraViewLocked,
+        dimensions: `${width} × ${height}　${getTimelineFps()} fps`,
+        source: isModeling() ? '参数化建模 · 成片镜头' : isComposite() ? '实景合成 · ' + liveCompositeWorkspace.getStats().source : '三维场景 · 渲染相机'
+      };
+    }
+  });
+  queueMicrotask(() => studioShell?.refresh());
 }
 
 const state = {
@@ -1383,6 +1611,7 @@ const cameraAnimation = {
   duration: Number(exportSettings.duration || controlsUi.duration.value),
   time: 0,
   playing: false,
+  direction: 1,
   pathMode: controlsUi.cameraPathMode?.value || 'linear',
   curve: controlsUi.cameraCurve?.value || 'easeInOut',
   curveStrength: Number(controlsUi.cameraCurveStrength?.value || 2),
@@ -1402,6 +1631,7 @@ const VALID_CAMERA_PATH_MODES = new Set(['linear', 'bezier', 'smooth']);
 const VALID_CAMERA_CURVES = new Set(['linear', 'easeInOut', 'easeIn', 'easeOut', 'hold']);
 const undoHistory = {
   past: [],
+  future: [],
   restoring: false,
   maxEntries: 50
 };
@@ -1427,11 +1657,15 @@ function captureUndoSceneModels() {
 function captureUndoSnapshot(label = '编辑') {
   return {
     label,
+    revision: studioSession.revision('scene'),
+    particleSource: particleSource ? { ...particleSource } : null,
+    particleGraph: particleSource ? captureOperatorGraphDocument() : null,
     options: cloneUndoValue(captureKeyframeOptions()),
     cameraSettings: cloneUndoValue(getCameraSettings()),
     cameraSnapshot: cloneUndoValue(captureCameraSnapshot()),
     exportSettings: {
       ...getExportResolution(),
+      format: controlsUi.exportFormat.value,
       fps: Number(controlsUi.exportFps.value) || 30
     },
     cameraAnimation: {
@@ -1451,7 +1685,8 @@ function captureUndoSnapshot(label = '编辑') {
     sceneModelCollections: cloneUndoValue(sceneModelCollections),
     selectedSceneModelIds: [...selectedSceneModelIds],
     activeSceneModelId: selectedSceneModelId,
-    videoPlanes: cloneUndoValue(serializeVideoPlanes()),
+    // Records and transforms are already newly serialized. Keep video bytes by reference.
+    videoPlanes: serializeVideoPlanes(),
     activeVideoPlaneId: selectedVideoPlaneId,
     imageSplatTransform: imageSplatRoot || realSplatRoot ? cloneUndoValue(captureImageSplatTransform()) : null
   };
@@ -1459,6 +1694,8 @@ function captureUndoSnapshot(label = '编辑') {
 
 function getUndoSnapshotFingerprint(snapshot) {
   return JSON.stringify({
+    particleSource: snapshot.particleSource,
+    particleGraph: snapshot.particleGraph,
     options: snapshot.options,
     cameraSettings: snapshot.cameraSettings,
     cameraSnapshot: snapshot.cameraSnapshot,
@@ -1482,26 +1719,26 @@ function getUndoSnapshotFingerprint(snapshot) {
     sceneModelCollections: snapshot.sceneModelCollections,
     selectedSceneModelIds: snapshot.selectedSceneModelIds,
     activeSceneModelId: snapshot.activeSceneModelId,
-    videoPlanes: snapshot.videoPlanes,
+    videoPlanes: snapshot.videoPlanes?.items.map(({ dataUrl, ...descriptor }) => descriptor),
     activeVideoPlaneId: snapshot.activeVideoPlaneId,
     imageSplatTransform: snapshot.imageSplatTransform
   });
 }
 
-function recordUndoStep(label = '编辑') {
-  if (undoHistory.restoring || exportSettings.hideUi || !initialModelReady) {
-    return false;
-  }
-  const snapshot = captureUndoSnapshot(label);
+function stageUndo(label) {
+  if (undoHistory.restoring || exportSettings.hideUi || !initialModelReady) return null;
+  return captureUndoSnapshot(label);
+}
+
+function recordUndoStep(label = '编辑', snapshot = stageUndo(label)) {
+  if (!snapshot || undoHistory.restoring) return false;
   const fingerprint = getUndoSnapshotFingerprint(snapshot);
-  const previous = undoHistory.past[undoHistory.past.length - 1];
-  if (previous?.fingerprint === fingerprint) {
-    return false;
-  }
+  const previous = undoHistory.past.at(-1);
+  if (previous?.fingerprint === fingerprint && previous.snapshot.revision === snapshot.revision) return false;
   undoHistory.past.push({ snapshot, fingerprint });
-  if (undoHistory.past.length > undoHistory.maxEntries) {
-    undoHistory.past.splice(0, undoHistory.past.length - undoHistory.maxEntries);
-  }
+  if (undoHistory.past.length > undoHistory.maxEntries) undoHistory.past.shift();
+  undoHistory.future.length = 0;
+  studioSession.edit('scene');
   return true;
 }
 
@@ -1608,25 +1845,39 @@ async function restoreUndoSceneModels(models = [], activeId = null, collections 
   }
 }
 
-async function undoLastAction() {
-  if (undoHistory.restoring || !undoHistory.past.length) {
-    setStatus(undoHistory.restoring ? 'Undoing' : 'Nothing to undo');
-    return false;
-  }
-  const entry = undoHistory.past.pop();
+async function undoLastAction(redo = false) {
+  const source = redo ? undoHistory.future : undoHistory.past;
+  const destination = redo ? undoHistory.past : undoHistory.future;
+  if (undoHistory.restoring || !source.length || fileDropBusy || projectOperation) return false;
+  const entry = source.at(-1);
+  const inverse = captureUndoSnapshot(entry.snapshot.label);
+  const operation = redo ? '重做' : '撤销';
   undoHistory.restoring = true;
   cameraAnimation.playing = false;
   updatePlayButton();
-  setStatus(`Undo: ${entry.snapshot.label}`);
+  setStatus(`${operation}：${entry.snapshot.label}`);
   try {
+    if (particleSource && !entry.snapshot.particleSource) {
+      particleSource = null;
+      operatorGraphDocument = null;
+      syncSourceWorkspace();
+    }
     await restoreUndoSceneModels(
       entry.snapshot.sceneModels,
       entry.snapshot.activeSceneModelId,
       entry.snapshot.sceneModelCollections,
       entry.snapshot.selectedSceneModelIds
     );
-    await importVideoPlanes(entry.snapshot.videoPlanes, { selectId: entry.snapshot.activeVideoPlaneId });
-    await applyOptionsSnapshot(entry.snapshot.options, true);
+    const videoSignature = value => JSON.stringify(value?.items.map(({ dataUrl, ...descriptor }) => descriptor));
+    if (inverse.activeVideoPlaneId !== entry.snapshot.activeVideoPlaneId ||
+        videoSignature(inverse.videoPlanes) !== videoSignature(entry.snapshot.videoPlanes)) {
+      await importVideoPlanes(entry.snapshot.videoPlanes, { selectId: entry.snapshot.activeVideoPlaneId });
+    }
+    await applyOptionsSnapshot(entry.snapshot.options, true, { deferBuild: !!entry.snapshot.particleSource });
+    if (entry.snapshot.particleSource) {
+      await setParticleSource(entry.snapshot.particleSource);
+      setStudioOperatorGraph(entry.snapshot.particleGraph);
+    }
     state.worldExport = Boolean(entry.snapshot.worldExport);
     controlsUi.worldExport.checked = state.worldExport;
     cameraAnimation.duration = entry.snapshot.cameraAnimation.duration;
@@ -1634,7 +1885,7 @@ async function undoLastAction() {
     cameraAnimation.curve = entry.snapshot.cameraAnimation.curve;
     cameraAnimation.curveStrength = entry.snapshot.cameraAnimation.curveStrength;
     controlsUi.duration.value = cameraAnimation.duration;
-    controlsUi.timeline.max = cameraAnimation.duration;
+    controlsUi.timeline.max = getSceneGrid().lastTime;
     if (entry.snapshot.sceneCameras?.items?.length) {
       importSceneCameras(entry.snapshot.sceneCameras);
     }
@@ -1643,11 +1894,7 @@ async function undoLastAction() {
     importVideoPlaneKeyframes(entry.snapshot.videoPlaneKeyframes);
     applySceneLightSnapshots(entry.snapshot.lights, { updateUi: true });
     setCameraSettings(entry.snapshot.cameraSettings, true);
-    setExportResolution(
-      entry.snapshot.exportSettings.width,
-      entry.snapshot.exportSettings.height,
-      entry.snapshot.exportSettings.fps
-    );
+    restoreOutputSettings(entry.snapshot.exportSettings);
     applyCameraSnapshot(entry.snapshot.cameraSnapshot);
     if (entry.snapshot.imageSplatTransform) {
       applyImageSplatTransformSnapshot(entry.snapshot.imageSplatTransform);
@@ -1655,11 +1902,15 @@ async function undoLastAction() {
     setCameraTime(entry.snapshot.cameraAnimation.time, true);
     syncUi();
     renderSceneModelList();
-    setStatus('Undone');
+    refreshCameraTimeline();
+    source.pop();
+    destination.push({ snapshot: inverse, fingerprint: getUndoSnapshotFingerprint(inverse) });
+    studioSession.edit('scene', entry.snapshot.revision);
+    setStatus(`已${operation}：${entry.snapshot.label}`);
     return true;
   } catch (error) {
     console.error(error);
-    setStatus('Undo failed');
+    setStatus(`${operation}失败：${error.message}`);
     return false;
   } finally {
     undoHistory.restoring = false;
@@ -2629,6 +2880,8 @@ let cameraViewLocked = false;
 let orbitInteracting = false;
 let cameraPreviewResumeAt = 0;
 let cameraPreviewVisible = true;
+let previewFoldReason = '';
+let previewExplicitlyOpened = false;
 const mainRendererSize = new THREE.Vector2();
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.enableDamping = true;
@@ -2711,8 +2964,17 @@ transformControls.addEventListener('objectChange', () => {
   }
   updateCameraPathCurve();
 });
+let orbitBefore = null;
+orbit.addEventListener('change', invalidateFreeFrame);
+transformControls.addEventListener('change', invalidateFreeFrame);
+for (const event of ['input','change','click','keydown','pointerdown','pointerup','visibilitychange']) {
+  document.addEventListener(event, invalidateFreeFrame, {capture:true,passive:true});
+}
 orbit.addEventListener('start', () => {
-  recordUndoStep('摄像机视角');
+  if (!orbitBefore && !cameraAnimation.playing) orbitBefore = {
+    position: camera.position.clone(), target: orbit.target.clone(), zoom: camera.zoom,
+    snapshot: stageUndo('摄像机视角')
+  };
   orbitInteracting = true;
   cameraPreviewResumeAt = performance.now() + CAMERA_PREVIEW_ORBIT_PAUSE_MS;
   if (!transformControls.dragging && !cameraAnimation.playing) {
@@ -2720,6 +2982,11 @@ orbit.addEventListener('start', () => {
   }
 });
 orbit.addEventListener('end', () => {
+  if (orbitBefore && (camera.position.distanceToSquared(orbitBefore.position) > 1e-12 ||
+      orbit.target.distanceToSquared(orbitBefore.target) > 1e-12 || camera.zoom !== orbitBefore.zoom)) {
+    recordUndoStep('摄像机视角', orbitBefore.snapshot);
+  }
+  orbitBefore = null;
   orbitInteracting = false;
   cameraPreviewResumeAt = performance.now() + CAMERA_PREVIEW_ORBIT_PAUSE_MS;
   setCameraPreviewDirty();
@@ -3128,8 +3395,8 @@ function beginModalTransform(mode, event = null) {
   }
 
   const startPointer = getScenePointerStart(event);
-  recordUndoStep(actualMode === 'translate' ? 'Move object' : actualMode === 'rotate' ? 'Rotate object' : 'Scale object');
   modalTransform = {
+    before: stageUndo(actualMode === 'translate' ? '移动对象' : actualMode === 'rotate' ? '旋转对象' : '缩放对象'),
     mode: actualMode,
     target,
     object,
@@ -3159,6 +3426,10 @@ function finishModalTransform(confirm = true) {
     syncModalTransformToSelection({ final: true });
   }
 
+  if (confirm && activeModal.before &&
+      JSON.stringify(activeModal.start) !== JSON.stringify(captureObjectTransform(activeModal.object))) {
+    recordUndoStep(activeModal.before.label, activeModal.before);
+  }
   modalTransform = null;
   orbit.enabled = true;
   transformControls.enabled = activeModal.previousTransformControlsEnabled;
@@ -3283,6 +3554,20 @@ const uniforms = {
   uFeedbackEnabled: { value: 0 },
   uFeedbackPosition: { value: null },
   uFeedbackVelocity: { value: null },
+  uParticleTraits: { value: null },
+  uFreeParticles: { value: false },
+  uFluidField: { value: null },
+  uFluidSize: { value: 0 },
+  uCell: { value: 1 },
+  uFluidCenter: { value: new THREE.Vector3() },
+  uDensityGlow: { value: 0 },
+  uTraitEnabled: { value: false },
+  uEnergyGain: { value: -1 },
+  uVapor: { value: false },
+  uRenderHeight: { value: 1080 },
+  uTintEnabled: { value: false },
+  uTintLow: { value: new THREE.Color() },
+  uTintHigh: { value: new THREE.Color() },
   uFeedbackStrength: { value: 0 },
   uFeedbackDissolveCoupling: { value: 0.88 },
   uFeedbackLifetimeMin: { value: 3.96 },
@@ -3803,6 +4088,8 @@ const operatorDofCompositeMaterial = new THREE.ShaderMaterial({
 const operatorOutputMaterial = new THREE.ShaderMaterial({
   uniforms: {
     uColorTexture: { value: sceneTarget.texture },
+    uColorRetention: { value: 0 },
+    uIsolatedVapor: { value: false },
     uToneExposure: { value: renderer.toneMappingExposure },
     uTransparentOutput: { value: exportSettings.transparent ? 1 : 0 }
   },
@@ -3812,6 +4099,8 @@ const operatorOutputMaterial = new THREE.ShaderMaterial({
   vertexShader: screenVertexShader,
   fragmentShader: `
     uniform sampler2D uColorTexture;
+    uniform float uColorRetention;
+    uniform bool uIsolatedVapor;
     uniform float uToneExposure;
     uniform float uTransparentOutput;
     varying vec2 vUv;
@@ -3867,8 +4156,25 @@ const operatorOutputMaterial = new THREE.ShaderMaterial({
 
     void main() {
       vec4 source = texture2D(uColorTexture, vUv);
-      vec3 color = linearToSrgb(pmsAgxToneMap(source.rgb));
+      vec3 mapped = pmsAgxToneMap(source.rgb);
+      if (uColorRetention > 0.0) {
+        float peak = max(source.r, max(source.g, source.b));
+        float displayPeak = max(mapped.r, max(mapped.g, mapped.b));
+        // Keep the highlight roll-off but recover the chromaticity of dense
+        // additive light. The original AgX output is unchanged at zero.
+        vec3 chroma = clamp(source.rgb / max(peak, 1e-6), 0.0, 1.0);
+        mapped = mix(mapped, displayPeak * chroma, uColorRetention * smoothstep(0.02,0.44,peak));
+      }
+      vec3 color = linearToSrgb(mapped);
       float alpha = mix(1.0, source.a, uTransparentOutput);
+      if (uIsolatedVapor && uTransparentOutput > 0.5) {
+        // Coverage from raw additive splats saturates even for near-black
+        // pixels. Export straight alpha for the isolated smoke plate so that
+        // blending over black recovers the normal filmic render exactly.
+        float peak = max(color.r,max(color.g,color.b));
+        alpha = min(1.0, peak / 0.91);
+        color /= max(alpha,1.0/255.0);
+      }
       gl_FragColor = vec4(color, alpha);
     }
   `
@@ -3934,7 +4240,8 @@ function getPanoramaResources(targetRenderer, outputHeight = 1024) {
     };
     panoramaResources.set(targetRenderer, resources);
   } else if (resources.faceSize !== requestedFaceSize) {
-    resources.target.setSize(requestedFaceSize);
+    // Cube construction takes one size; the inherited resize takes both axes.
+    resources.target.setSize(requestedFaceSize, requestedFaceSize);
     resources.faceSize = requestedFaceSize;
   }
   return resources;
@@ -4065,6 +4372,18 @@ const particleMaterial = new THREE.ShaderMaterial({
     uniform float uFeedbackEnabled;
     uniform sampler2D uFeedbackPosition;
     uniform sampler2D uFeedbackVelocity;
+    uniform sampler2D uParticleTraits;
+    ${FLUID_SAMPLING_GLSL}
+    uniform bool uFreeParticles;
+    uniform sampler2D uFluidField;
+    uniform float uDensityGlow;
+    uniform bool uTraitEnabled;
+    uniform float uEnergyGain;
+    uniform bool uVapor;
+    uniform float uRenderHeight;
+    uniform bool uTintEnabled;
+    uniform vec3 uTintLow;
+    uniform vec3 uTintHigh;
     uniform float uFeedbackStrength;
     uniform float uFeedbackDissolveCoupling;
     uniform float uFeedbackLifetimeMin;
@@ -4212,7 +4531,46 @@ const particleMaterial = new THREE.ShaderMaterial({
     void main() {
       vFlowDetached = 0.0;
       vFlowFade = 1.0;
-      if (aSeed > clamp(uAdaptiveDensityRatio, 0.0, 1.0)) {
+      if (uVapor && uFeedbackEnabled > 0.5) {
+        // Accumulate normalized Gaussian splats. As a puff cools its footprint
+        // grows without adding energy. No mesh, billboard image or video plane.
+        vec4 loc = texture2D(uFeedbackPosition,aSimulationUv);
+        vec4 vel = texture2D(uFeedbackVelocity,aSimulationUv);
+        float age = loc.w;
+        vGlowSeed = aSeed;
+        vSpriteAngle = 0.0;
+        vSpriteStretch = 1.0;
+        vCoreRadius = 0.48;
+        vCorePixelSize = 1.0;
+        vColor = vec3(0.0);
+        vAlpha = 0.0;
+        if (age < 0.0) {
+          gl_Position = vec4(2.0,2.0,2.0,1.0);
+          gl_PointSize = 0.0;
+          return;
+        }
+        vec3 center = mix(position,loc.xyz,uFeedbackStrength);
+        vec4 cameraPoint = modelViewMatrix * vec4(center,1.0);
+        gl_Position = projectionMatrix * cameraPoint;
+        float life = mix(uFeedbackLifetimeMin,uFeedbackLifetimeMax,vel.w);
+        float incoming = smoothstep(0.0,max(0.001,uFeedbackFadeIn),age);
+        float outgoing = 1.0-smoothstep(max(0.0,life-max(0.001,uFeedbackFadeOut)),life,age);
+        float radiusScale = mix(1.0,0.68+0.96*aSeed,uSizeRandom);
+        vec4 traits = uTraitEnabled ? texture2D(uParticleTraits,aSimulationUv) : vec4(1.0);
+        float diameter = uPointSize * (1.88+2.32*smoothstep(0.14,5.8,age)) * radiusScale * traits.b;
+        float screenScale = uRenderHeight / 1080.0 * (24.0/max(0.1,-cameraPoint.z)) * projectionMatrix[1][1]/8.889;
+        gl_PointSize = clamp(diameter*screenScale*uTrailSize,2.0,160.0);
+        vColor = uTintEnabled ? mix(uTintLow,uTintHigh,traits.a) : mix(uColorA,uColorB,aMix);
+        vColor *= uFreeParticles ? aParticleColor : vec3(1.0);
+        if (uDensityGlow>0.0) {
+          vec3 c = fluidCoord(center);
+          if (inFluid(c)) vColor *= 1.0+uDensityGlow*readFluid(uFluidField,c).a;
+        }
+        float energy = 0.11 + 0.4*smoothstep(0.04,1.35,age) + 3.6*smoothstep(0.68,3.25,age);
+        vAlpha = incoming*outgoing*energy*uModelVisibility*uTrailOpacity*pow(screenScale/gl_PointSize,2.0);
+        return;
+      }
+      if (uEnergyGain < 0.0 && aSeed > clamp(uAdaptiveDensityRatio, 0.0, 1.0)) {
         vColor = vec3(0.0);
         vAlpha = 0.0;
         vCoreRadius = 0.0;
@@ -4575,6 +4933,8 @@ const particleMaterial = new THREE.ShaderMaterial({
       float growthPointScale = 0.62 + arrive * 0.38 + growHead * 0.38;
       float randomSize = mix(1.0, 0.52 + aSeed * 1.28, uSizeRandom);
       float corePointSize = uPointSize * uPixelRatio * depthScale * randomSize * growthPointScale;
+      vec4 traits = uTraitEnabled ? texture2D(uParticleTraits, aSimulationUv) : vec4(1.0);
+      corePointSize *= traits.b;
       corePointSize *= clamp(uAdaptivePointScale, 0.42, 1.35);
       corePointSize *= mix(0.36, 1.0, smoothstep(0.0, 0.72, particleizeReveal));
       corePointSize *= 1.0 + particleizeHead * 0.16;
@@ -4584,6 +4944,7 @@ const particleMaterial = new THREE.ShaderMaterial({
       corePointSize *= mix(1.0, 0.92 + morphRibbon * (0.18 + uMorphFlow * 0.06), morphMode);
       corePointSize *= max(uTrailSize, 0.1);
       corePointSize = max(corePointSize, 1.05 * uPixelRatio);
+      if (uEnergyGain >= 0.0) corePointSize = max(corePointSize, 1.8 * uPixelRatio);
       corePointSize *= mix(1.0, 0.68 + dustStyle * 0.12, vFlowDetached);
       float densityFootprintSize = corePointSize;
       float glowSourceSize = densityFootprintSize * 1.06 + min(uGlowRadius, 1400.0) * uPixelRatio * 0.008;
@@ -4616,13 +4977,27 @@ const particleMaterial = new THREE.ShaderMaterial({
       vec3 morphTargetColor = mix(gradientColor, aMorphColor, clamp(uUseTexture * aMorphTextureWeight, 0.0, 1.0));
       morphTargetColor = mix(morphTargetColor, vec3(0.92, 0.88, 0.8), morphRibbon * 0.08);
       vColor = mix(vColor, morphTargetColor, morphMode * morphEase);
+      if (uTintEnabled) vColor = mix(uTintLow, uTintHigh, traits.a);
       vec3 worldPosition = (modelMatrix * vec4(p, 1.0)).xyz;
       vec3 worldNormal = normalize(mat3(modelMatrix) * normalize(
         aNormal + field * 0.06 * mix(1.0, modernShapeActivity, modernFlow)
       ));
       float glowMix = (1.0 - exp(-max(uGlowExposure, 0.0) * 0.72)) *
         (1.0 - exp(-max(uGlowRadius, 0.0) * 0.008));
-      vColor = applyParticleLights(vColor, worldPosition, worldNormal, glowMix);
+      if (uEnergyGain < 0.0) vColor = applyParticleLights(vColor, worldPosition, worldNormal, glowMix);
+      else if (!uTintEnabled && morphMode < 0.5) vColor = mix(vColor, aParticleColor, textureColorWeight);
+      if (uFreeParticles) {
+        vColor = aParticleColor * (uTintEnabled ? mix(uTintLow, uTintHigh, traits.a) : mix(uColorA, uColorB, aMix));
+        // Free sources pack their per-particle dye rate in the unused morph channel.
+        vColor *= exp(clamp(aMorphTextureWeight * max(feedbackAge,0.0), -10.0, 1.6));
+      }
+      if (uDensityGlow > 0.0) {
+        vec3 voxel = fluidCoord(feedbackPosition);
+        if (inFluid(voxel)) {
+          float density = readFluid(uFluidField, voxel).w;
+          vColor *= 1.0 + uDensityGlow * density * density;
+        }
+      }
       float growthAlpha = clamp(visible * (0.16 + arrive * 0.84) + growHead * 0.35, 0.0, 1.0);
       float dissolveFade = 1.0 - smoothstep(0.58, 1.48, dissolveLocal);
       float dissolveEdgeAlpha = max(
@@ -4663,12 +5038,21 @@ const particleMaterial = new THREE.ShaderMaterial({
     varying float vFlowDetached;
     varying float vFlowFade;
 
+    uniform float uEnergyGain;
+    uniform bool uVapor;
     float coverageNoise(vec2 p) {
       return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
     }
 
     void main() {
       vec2 uv = gl_PointCoord - 0.5;
+      if (uVapor && uGlowPass < 0.5) {
+        float r2 = dot(uv,uv);
+        if (r2 > 0.25) discard;
+        float weight = 5.73*exp(-18.0*r2)*(1.0-smoothstep(0.19,0.25,r2));
+        gl_FragColor = vec4(vColor*uEnergyGain,clamp(weight*vAlpha,0.0,1.0));
+        return;
+      }
       float spriteCos = cos(vSpriteAngle);
       float spriteSin = sin(vSpriteAngle);
       vec2 alignedUv = mat2(spriteCos, spriteSin, -spriteSin, spriteCos) * uv;
@@ -4688,6 +5072,13 @@ const particleMaterial = new THREE.ShaderMaterial({
         return;
       #endif
       if (uGlowPass < 0.5) {
+        if (uEnergyGain >= 0.0) {
+          if (d > 0.5) discard;
+          float core = exp(-d * d * 15.0) * (1.0 - smoothstep(0.36, 0.50, d));
+          float energy = core * vAlpha * (1.0 - vFlowDetached);
+          gl_FragColor = vec4(vColor * uEnergyGain, clamp(energy, 0.0, 1.0));
+          return;
+        }
         float feather = clamp(uEdgeFeather, 0.0, 1.0);
         float edgeWidth = mix(0.012, 0.16, feather);
         float innerEdge = 0.5 - edgeWidth;
@@ -4768,6 +5159,7 @@ function attachDissolveWake(points) {
 }
 
 const particleTrailScene = new THREE.Scene();
+const renderRibbonTrails = createParticleRibbonRenderer();
 const particleTrailGeometry = new THREE.BufferGeometry();
 const particleTrailCoreMaterial = particleMaterial.clone();
 particleTrailCoreMaterial.uniforms = THREE.UniformsUtils.clone(uniforms);
@@ -4808,6 +5200,9 @@ function renderParticleTrailHistory(targetRenderer, renderCamera, pointsResource
   if (!sourceObject?.geometry || !sourceObject?.material) return 0;
 
   sourceObject.updateWorldMatrix?.(true, false);
+  if (trail.style === 'ribbon') {
+    return renderRibbonTrails(targetRenderer, renderCamera, sourceObject, feedbackState, glowPass);
+  }
   particleTrailPoints.geometry = sourceObject.geometry;
   particleTrailPoints.matrix.copy(sourceObject.matrixWorld);
   particleTrailPoints.matrixWorld.copy(sourceObject.matrixWorld);
@@ -5448,7 +5843,7 @@ let imageSplatSource = null;
 let realSplatRoot = null;
 let realSplatObjectUrl = '';
 let realSplatPointCount = 0;
-let currentSource = createDefaultModel();
+let currentSource = initialSourcePreset ? null : createDefaultModel();
 let currentLabel = '程序内置模型';
 let currentModelPayload = null;
 const modelAnimation = {
@@ -5479,6 +5874,7 @@ let worldObjectUrl = '';
 let rebuildTimer = null;
 let buildToken = 0;
 let initialModelReady = false;
+const defaultCreationOptions = captureKeyframeOptions();
 
 resizeRenderer();
 resetCamera();
@@ -5526,6 +5922,15 @@ function setPanelCollapsed(collapsed, persist = true) {
 }
 
 async function initializeStartupModel() {
+  if (initialSourcePreset) {
+    // Let the module finish registering the project API. This path never
+    // requests the bundled GLB or constructs the fallback mesh.
+    await Promise.resolve();
+    await newParticleScene(initialSourcePreset, { startup: true });
+    initialModelReady = true;
+    setStatus('Ready');
+    return;
+  }
   setStatus('Loading model');
   const loaded = exportSettings.modelUrl ? await loadBundledModel(exportSettings.modelUrl) : false;
   if (!loaded) {
@@ -5924,8 +6329,11 @@ async function buildParticles(source, label, options = {}) {
       activeRecord?.name,
       label
     ].filter(Boolean).join('|') || 'particle-model-studio-default';
-    const particleGeometry = createParticleGeometry(source, state.particleCount, `${samplingSeed}|surface`);
-    const emissionGeometry = createEmissionGeometry(source, state.emissionCount, `${samplingSeed}|emission`);
+    const free = !source && particleSource;
+    const particleGeometry = free ? createFreeParticleGeometry(free, state.particleCount)
+      : createParticleGeometry(source, state.particleCount, `${samplingSeed}|surface`);
+    const emissionGeometry = free ? new THREE.BufferGeometry()
+      : createEmissionGeometry(source, state.emissionCount, `${samplingSeed}|emission`);
     if (token !== buildToken) {
       particleGeometry.dispose();
       emissionGeometry.dispose();
@@ -5934,6 +6342,10 @@ async function buildParticles(source, label, options = {}) {
 
     if (particles) {
       const previousGeometry = particles.geometry;
+      // A changed source invalidates all particle caches, including dormant
+      // preview/export scopes that may not receive another frame for a while.
+      particleFeedbackManager.disposeRenderer(renderer);
+      if (cameraPreviewRenderer) particleFeedbackManager.disposeRenderer(cameraPreviewRenderer);
       particles.geometry = particleGeometry;
       particles.children.filter((child) => child.userData.sharedDissolveGeometry).forEach((child) => { child.geometry = particleGeometry; });
       if (glowParticles) {
@@ -5982,13 +6394,15 @@ async function buildParticles(source, label, options = {}) {
       modelEffectRoot.rotation.set(0, 0, 0);
     }
     resetModelEffectChildRotations();
-    rebuildVisibleModel(source);
+    if (free) removeVisibleModel();
+    else rebuildVisibleModel(source);
     updateModelBreakRootInverse();
     applyModelAnimationPose(getModelAnimationSeconds(0, false), { force: true });
     currentSource = source;
     currentLabel = label;
     modelName.textContent = `当前：${label}`;
-    syncActiveSceneModelAfterBuild(source, label);
+    if (free) renderSceneModelList();
+    else syncActiveSceneModelAfterBuild(source, label);
     syncUniforms();
     syncEmissionUniforms();
     syncEffectVisibility();
@@ -6133,7 +6547,7 @@ function getSelectedSceneModel() {
 }
 
 function syncActiveSceneModelAfterBuild(source, label) {
-  if (sceneModelSaveSuspended) {
+  if (sceneModelSaveSuspended || !source) {
     return;
   }
 
@@ -6215,6 +6629,12 @@ function disposeAllSceneModels() {
 }
 
 function createImportedSceneModelRecord(source, label, payload, options = {}) {
+  if (particleSource) {
+    particleSource = null;
+    operatorGraphDocument = null;
+    previousParticleProject = null;
+    syncSourceWorkspace();
+  }
   const append = options.importMode === 'append';
   if (append) {
     saveActiveSceneModel({ createSnapshot: true });
@@ -6636,6 +7056,7 @@ function updateSceneModelSnapshotUniforms() {
     record.snapshotRoot.visible = record.id !== selectedSceneModelId &&
       !record.hidden &&
       THREE.MathUtils.clamp(Number(record.options?.modelVisibility ?? 1), 0, 1) > 0.001;
+    if (!record.snapshotRoot.visible) return;
     const solidOpacity = THREE.MathUtils.clamp(Number(record.options?.modelVisibility ?? 1), 0, 1) *
       getParticleDissolveSolidOpacity(record.options);
     record.snapshotRoot.traverse((node) => {
@@ -6646,12 +7067,13 @@ function updateSceneModelSnapshotUniforms() {
             return;
           }
           material.opacity = solidOpacity;
-          material.transparent = solidOpacity < 0.999;
-          material.depthWrite = solidOpacity >= 0.999;
-          material.needsUpdate = true;
+          const transparent = solidOpacity < 0.999;
+          if(material.transparent!==transparent)material.needsUpdate=true;
+          material.transparent=transparent;
+          material.depthWrite=!transparent;
         });
       }
-      if (!node.isPoints || !node.material?.uniforms) {
+      if (!node.isPoints || node.userData.sharedDissolveGeometry || !node.material?.uniforms) {
         return;
       }
       if (node.material.uniforms.uEmissionEnabled) {
@@ -6774,6 +7196,8 @@ function applyAdaptiveParticleDensityForRender(renderCamera, width, height) {
   const stats = [];
   pointObjects.forEach((object) => {
     const density = computeAdaptiveParticleDensity(object, renderCamera, width, height);
+    const h = object.material?.uniforms?.uRenderHeight;
+    if (h) h.value = height;
     assignAdaptiveParticleUniforms(object.material, density);
     if (object.geometry?.userData) {
       object.geometry.userData.lastAdaptiveDensity = density;
@@ -7856,9 +8280,9 @@ function addVideoPlaneKeyframe(track) {
   if (value === undefined || (Array.isArray(value) && !value.every(Number.isFinite))) {
     return false;
   }
-  const time = Number(cameraAnimation.time.toFixed(3));
+  const time = getSceneGrid().snap(cameraAnimation.time);
   const existingIndex = videoPlaneKeyframes.findIndex(
-    (keyframe) => keyframe.videoPlaneId === record.id && keyframe.track === track && Math.abs(keyframe.time - time) < 0.035
+    (keyframe) => keyframe.videoPlaneId === record.id && keyframe.track === track && getSceneGrid().same(keyframe.time, time)
   );
   const keyframe = {
     id: crypto.randomUUID(),
@@ -8027,7 +8451,7 @@ function updateVideoPlaneKeyframeButtons() {
   const currentTime = Number(cameraAnimation.time) || 0;
   videoPlaneKeyframeButtons.forEach((button, track) => {
     const keyframes = record ? getSortedVideoPlaneKeyframes(record.id, track) : [];
-    const atCurrentTime = keyframes.some((keyframe) => Math.abs(keyframe.time - currentTime) < 0.035);
+    const atCurrentTime = keyframes.some((keyframe) => getSceneGrid().same(keyframe.time, currentTime));
     button.disabled = !record;
     button.classList.toggle('has-keyframe', keyframes.length > 0);
     button.classList.toggle('at-keyframe', atCurrentTime);
@@ -9676,7 +10100,9 @@ function refreshAnimationMeshRecord(record, center, scale) {
 
 function computeModelNormalization(root) {
   root.updateWorldMatrix(true, true);
-  const box = new THREE.Box3().setFromObject(root);
+  let hasMorphs = false;
+  root.traverse(node => { if (node.geometry?.morphAttributes?.position?.length) hasMorphs = true; });
+  const box = new THREE.Box3().setFromObject(root, hasMorphs);
   if (box.isEmpty()) {
     return {
       center: new THREE.Vector3(),
@@ -10335,6 +10761,10 @@ function createSamplingGeometryForMesh(mesh, useCurrentPose = false) {
 
   const geometry = sourceGeometry.index ? sourceGeometry.toNonIndexed() : sourceGeometry.clone();
   if (useCurrentPose) {
+    // This temporary mesh already bakes the current pose into its positions.
+    // Retaining relative morph deltas here makes bounds grow once per key pose.
+    // Animation bindings keep the untouched source mesh for subsequent frames.
+    geometry.morphAttributes = {};
     const position = geometry.attributes.position;
     const vertex = new THREE.Vector3();
     mesh.skeleton?.update?.();
@@ -12378,6 +12808,7 @@ async function parseModel(file, extension) {
 }
 
 function syncUniforms() {
+  invalidateFreeFrame();
   uniforms.uPointSize.value = state.pointSize;
   uniforms.uEdgeFeather.value = state.edgeFeather;
   uniforms.uSizeRandom.value = state.sizeRandom;
@@ -12419,6 +12850,7 @@ function syncUniforms() {
   uniforms.uMorphDirection.value.set(state.morphDirX, state.morphDirY, state.morphDirZ);
   uniforms.uUseTexture.value = state.useTexture ? 1 : 0;
   uniforms.uColorA.value.set(state.colorA);
+  uniforms.uFreeParticles.value = !!particleSource;
   uniforms.uColorB.value.set(state.colorB);
   syncEmissionUniforms();
   syncImageSplatUniforms();
@@ -13152,6 +13584,10 @@ function updateModelBreakRootInverse() {
 }
 
 function updateStats() {
+  if (particleSource && state.effectMode === 'particles') {
+    statsText.textContent = `纯粒子 · ${formatCount(particles?.geometry?.userData?.capacity || state.particleCount)} · 无模型`;
+    return;
+  }
   if (state.effectMode === 'image') {
     statsText.textContent = realSplatRoot
       ? realSplatRoot.userData?.isSharpPreview
@@ -13983,23 +14419,17 @@ function syncUi() {
       'energy-burst': '强方向、高卷曲和窄亮边，适合冲击、传送与节奏点。'
     })[activeFlowStyle];
   }
+  const moving = Number(state.speed) > 0.0001;
   if (controlsUi.flowMotionStatus) {
-    const moving = Number(state.speed) > 0.0001;
     controlsUi.flowMotionStatus.textContent = moving ? `流动中 · ${Number(state.speed).toFixed(2)}` : '已静止';
     controlsUi.flowMotionStatus.classList.toggle('is-moving', moving);
     controlsUi.flowMotionStatus.classList.toggle('is-still', !moving);
   }
   const motionButton = document.querySelector('#toggleFlowMotion');
   if (motionButton) {
-    const moving = Number(state.speed) > 0.0001;
     motionButton.textContent = moving ? '暂停流动' : '播放流动';
+    motionButton.title = '只改变风场，不推进消散进度';
     motionButton.setAttribute('aria-pressed', String(moving));
-  }
-  const previewHint = document.querySelector('#flowPreviewHint');
-  if (previewHint) {
-    previewHint.textContent = state.particleizeProgress < 0.95
-      ? '模型尚未完全粒子化。点「一键预览」即可看到消散，无需切换面板。'
-      : '拖动消散进度：0 完整 → 1 消失。播放流动只改变风场，不推进进度。';
   }
   if (controlsUi.flowDirectionPreset) {
     controlsUi.flowDirectionPreset.value = normalizeFlowDirectionPreset(state.flowDirectionPreset);
@@ -14016,7 +14446,7 @@ function syncUi() {
   syncHandControlUi();
   syncModelAnimationUi();
   controlsUi.duration.value = cameraAnimation.duration;
-  controlsUi.timeline.max = cameraAnimation.duration;
+  controlsUi.timeline.max = getSceneGrid().lastTime;
   controlsUi.timeline.value = cameraAnimation.time;
   syncCameraCurveUi();
   syncCameraSettingsFromState(true);
@@ -14139,7 +14569,7 @@ function updateParameterKeyframeButtons() {
   const currentTime = Number(cameraAnimation.time) || 0;
   parameterKeyframeButtons.forEach((button, field) => {
     const keyframes = getSortedParameterKeyframes(field);
-    const atCurrentTime = keyframes.some((keyframe) => Math.abs(keyframe.time - currentTime) < 0.035);
+    const atCurrentTime = keyframes.some((keyframe) => getSceneGrid().same(keyframe.time, currentTime));
     button.classList.toggle('has-keyframe', keyframes.length > 0);
     button.classList.toggle('at-keyframe', atCurrentTime);
   });
@@ -14158,6 +14588,10 @@ function scheduleRebuild() {
 }
 
 function setEffectMode(mode, options = {}) {
+  if (particleSource && (mode === 'emission' || mode === 'morph')) {
+    setStatus('此模式需要模型。纯粒子的发射和形态在「粒子」页调节。');
+    return;
+  }
   if (mode === 'image' && !imageSplatRoot && !realSplatRoot) {
     setStatus('Import image first');
     return;
@@ -14315,14 +14749,8 @@ function syncCameraSettingsFromState(updateUi = false) {
   setCameraPreviewDirty();
 }
 
-function setCameraType(value, options = {}) {
+function setCameraType(value) {
   state.cameraType = normalizeCameraType(value);
-  if (state.cameraType === 'panorama' && options.preserveResolution !== true) {
-    const width = Math.max(256, Math.round(Number(controlsUi.exportWidth.value) || 3840));
-    controlsUi.exportWidth.value = width;
-    controlsUi.exportHeight.value = Math.max(128, Math.round(width / 2));
-    updateCameraPreviewLayout(true);
-  }
   syncCameraSettingsFromState(true);
 }
 
@@ -14382,8 +14810,7 @@ function getCameraSettings() {
 }
 
 function getExportResolution() {
-  const width = Math.max(1, Math.round(Number(controlsUi.exportWidth?.value) || 1920));
-  const height = Math.max(1, Math.round(Number(controlsUi.exportHeight?.value) || 1080));
+  const { width, height } = outputSize;
   return {
     width,
     height,
@@ -14430,15 +14857,14 @@ function updateCameraPreviewLayout(force = false) {
   return cameraPreviewLayoutCache;
 }
 
-function setExportResolution(width, height, fps) {
-  const safeWidth = THREE.MathUtils.clamp(Math.round(Number(width) || 1920), 128, 7680);
-  const safeHeight = THREE.MathUtils.clamp(Math.round(Number(height) || 1080), 128, 4320);
-  controlsUi.exportWidth.value = safeWidth;
-  controlsUi.exportHeight.value = safeHeight;
+function setExportResolution(width, height, fps, format = controlsUi.exportFormat.value) {
+  outputSize = resolveExportSize(format, width, height);
+  controlsUi.exportWidth.value = outputSize.width;
+  controlsUi.exportHeight.value = outputSize.height;
   if (Number.isFinite(Number(fps))) {
     controlsUi.exportFps.value = THREE.MathUtils.clamp(Math.round(Number(fps)), 1, 60);
   }
-  updateCameraPreviewLayout(true);
+  updateCameraPreviewLayout();
   setCameraPreviewDirty();
   return getExportResolution();
 }
@@ -14475,6 +14901,7 @@ function getMainCameraViewLayout() {
 }
 
 function setCameraPreviewDirty() {
+  invalidateFreeFrame();
   cameraPreviewLastRender = -Infinity;
 }
 
@@ -14486,19 +14913,33 @@ function readCameraPreviewVisible() {
   }
 }
 
-function setCameraPreviewVisible(visible, persist = true) {
-  cameraPreviewVisible = Boolean(visible);
-  document.body.classList.toggle('camera-preview-hidden', !cameraPreviewVisible);
-  if (cameraPreviewUi.root) {
-    cameraPreviewUi.root.setAttribute('aria-hidden', cameraPreviewVisible ? 'false' : 'true');
-  }
+function isPreviewVisible() {
+  return cameraPreviewVisible && (!previewFoldReason || previewExplicitlyOpened);
+}
+
+function updatePreviewVisibility(explicitOpen = false) {
+  const reason = cameraViewLocked ? '当前已是相机视图' :
+    (window.innerWidth < 1180 || canvas.clientWidth < 750 || canvas.clientHeight < 440) ? '小窗口自动收起' : '';
+  if (reason !== previewFoldReason) previewExplicitlyOpened = false;
+  previewFoldReason = reason;
+  if (explicitOpen) previewExplicitlyOpened = true;
+  const visible = isPreviewVisible();
+  document.body.classList.toggle('camera-preview-hidden', !visible);
+  cameraPreviewUi.root?.setAttribute('aria-hidden', String(!visible));
   if (cameraPreviewUi.hide) {
-    cameraPreviewUi.hide.textContent = cameraPreviewVisible ? '隐藏' : '已隐藏';
-    cameraPreviewUi.hide.setAttribute('aria-pressed', cameraPreviewVisible ? 'false' : 'true');
+    cameraPreviewUi.hide.textContent = '收起';
+    cameraPreviewUi.hide.setAttribute('aria-pressed', String(!visible));
   }
   if (cameraPreviewUi.restore) {
-    cameraPreviewUi.restore.setAttribute('aria-hidden', cameraPreviewVisible ? 'true' : 'false');
+    cameraPreviewUi.restore.setAttribute('aria-hidden', String(visible));
+    cameraPreviewUi.restore.title = (reason && cameraPreviewVisible ? reason + ' · ' : '') + '展开相机预览';
   }
+}
+
+function setCameraPreviewVisible(visible, persist = true) {
+  cameraPreviewVisible = Boolean(visible);
+  if (!cameraPreviewVisible) previewExplicitlyOpened = false;
+  updatePreviewVisibility(persist && cameraPreviewVisible);
   if (persist) {
     try {
       window.localStorage?.setItem(CAMERA_PREVIEW_VISIBLE_STORAGE_KEY, cameraPreviewVisible ? '1' : '0');
@@ -14506,7 +14947,7 @@ function setCameraPreviewVisible(visible, persist = true) {
       // Preview visibility is a preference only.
     }
   }
-  if (cameraPreviewVisible) {
+  if (isPreviewVisible()) {
     updateCameraPreviewLayout(true);
     setCameraPreviewDirty();
     renderCameraPreview(true);
@@ -14524,6 +14965,7 @@ function updateCameraViewButton() {
     label.textContent = cameraViewLocked ? '退出视图' : '相机视图';
   }
   document.body.classList.toggle('camera-view-locked', cameraViewLocked);
+  updatePreviewVisibility();
 }
 
 function setCameraViewLocked(value) {
@@ -14619,7 +15061,7 @@ function renderCameraPreview(force = false) {
   if (!cameraPreviewRenderer || !cameraPreviewPostTargets || cameraPreviewContextLost) {
     return false;
   }
-  if (!force && !cameraPreviewVisible) {
+  if (!force && !isPreviewVisible()) {
     return false;
   }
 
@@ -15146,13 +15588,13 @@ function addCameraKeyframe() {
   commitSelectedLightTransform();
   const keyframe = {
     id: crypto.randomUUID(),
-    time: Number(cameraAnimation.time.toFixed(3)),
+    time: getSceneGrid().snap(cameraAnimation.time),
     position: camera.position.toArray(),
     target: orbit.target.toArray(),
     quaternion: camera.quaternion.toArray()
   };
   const existingIndex = cameraAnimation.keyframes.findIndex(
-    (item) => Math.abs(item.time - keyframe.time) < 0.035
+    (item) => getSceneGrid().same(item.time, keyframe.time)
   );
 
   if (existingIndex >= 0) {
@@ -15163,7 +15605,9 @@ function addCameraKeyframe() {
 
   cameraAnimation.keyframes.sort((a, b) => a.time - b.time);
   refreshCameraTimeline();
-  selectCameraKeyframeHandle(keyframe.id, { frameIfTooClose: true });
+  // Recording is not a request to fly the editor away from the shot.
+  // Explicit move/rotate tools can still frame the camera for handle editing.
+  selectCameraKeyframeHandle(keyframe.id);
   setCameraPreviewDirty();
 }
 
@@ -15257,11 +15701,11 @@ function addParameterKeyframe(field) {
   const keyframe = {
     id: crypto.randomUUID(),
     field,
-    time: Number(cameraAnimation.time.toFixed(3)),
+    time: getSceneGrid().snap(cameraAnimation.time),
     value
   };
   const existingIndex = parameterKeyframes.findIndex(
-    (item) => item.field === field && Math.abs(item.time - keyframe.time) < 0.035
+    (item) => item.field === field && getSceneGrid().same(item.time, keyframe.time)
   );
 
   if (existingIndex >= 0) {
@@ -15298,7 +15742,7 @@ function hasKeyframedOptions() {
   return parameterKeyframes.length > 0;
 }
 
-async function applyOptionsSnapshot(options = {}, updateUi = false) {
+async function applyOptionsSnapshot(options = {}, updateUi = false, { deferBuild = false } = {}) {
   options = normalizeFlowEffectPatch(state, options);
   if (options.glow !== undefined && options.glowExposure === undefined) {
     options.glowExposure = Number(options.glow);
@@ -15382,7 +15826,7 @@ async function applyOptionsSnapshot(options = {}, updateUi = false) {
     syncUi();
   }
 
-  if (shouldRebuild) {
+  if (shouldRebuild && !deferBuild) {
     if (state.effectMode === 'image' && imageSplatSource) {
       await buildImageSplatObject(imageSplatSource, currentLabel);
     } else if (state.effectMode !== 'image') {
@@ -15416,10 +15860,11 @@ function clearCameraKeyframes() {
 
 function setCameraTime(value, applyCamera = true) {
   cameraAnimation.time = THREE.MathUtils.clamp(value, 0, cameraAnimation.duration);
+  timelineNavigator?.reveal(cameraAnimation.time);
   controlsUi.timeline.value = cameraAnimation.time;
   outputUi.timeline.value = formatTimelineOutput();
 
-  if (applyCamera && (cameraAnimation.keyframes.length || parameterKeyframes.length)) {
+  if (applyCamera && (cameraAnimation.keyframes.length || parameterKeyframes.length || videoPlaneKeyframes.length)) {
     applyTimelineAtTime(cameraAnimation.time, { updateUi: true });
   }
   setCameraPreviewDirty();
@@ -15430,7 +15875,7 @@ function setCameraTime(value, applyCamera = true) {
 function setCameraDuration(value) {
   cameraAnimation.duration = THREE.MathUtils.clamp(Number(value) || 5, 0.25, 120);
   controlsUi.duration.value = cameraAnimation.duration;
-  controlsUi.timeline.max = cameraAnimation.duration;
+  controlsUi.timeline.max = getSceneGrid().lastTime;
   cameraAnimation.keyframes.forEach((keyframe) => {
     keyframe.time = THREE.MathUtils.clamp(keyframe.time, 0, cameraAnimation.duration);
   });
@@ -15503,12 +15948,13 @@ function setCameraCurve(curveValue, strengthValue, options = {}) {
 }
 
 function toggleTimelinePlayback() {
+  cameraAnimation.direction = 1;
   cameraAnimation.playing = !cameraAnimation.playing;
   updatePlayButton();
 }
 
 function updatePlayButton() {
-  controlsUi.playTimeline.querySelector('span').textContent = cameraAnimation.playing ? '暂停' : '播放';
+  controlsUi.playTimeline.querySelector('span').textContent = cameraAnimation.playing ? (cameraAnimation.direction === -1 ? '倒放中' : '暂停') : '播放';
 }
 
 function applyTimelineAtTime(time, options = {}) {
@@ -15938,31 +16384,28 @@ function catmullRom(p0, p1, p2, p3, t) {
   );
 }
 
-function getTimelineFps() {
-  const fps = Math.round(Number(controlsUi.exportFps?.value) || 30);
-  return THREE.MathUtils.clamp(fps, 1, 120);
-}
-
-function getTimelineTotalFrames() {
-  return Math.max(1, Math.round(cameraAnimation.duration * getTimelineFps()));
-}
-
-function getTimelineFrameAtTime(time = cameraAnimation.time) {
-  const totalFrames = getTimelineTotalFrames();
-  if (totalFrames <= 1 || cameraAnimation.duration <= 0) {
-    return 1;
+function getSceneGrid() {
+  const rate = Number(controlsUi.exportFps?.value) || 30;
+  if (sceneGridCache?.duration !== cameraAnimation.duration || sceneGridCache.rate !== rate) {
+    sceneGridCache = { duration: cameraAnimation.duration, rate, grid: sceneTimeline(cameraAnimation.duration, rate) };
   }
-  const ratio = THREE.MathUtils.clamp(Number(time) / cameraAnimation.duration, 0, 1);
-  return THREE.MathUtils.clamp(Math.round(ratio * (totalFrames - 1)) + 1, 1, totalFrames);
+  return sceneGridCache.grid;
 }
 
-function getTimelineTimeAtFrame(frame = 1) {
-  const totalFrames = getTimelineTotalFrames();
-  if (totalFrames <= 1) {
-    return 0;
-  }
-  const safeFrame = THREE.MathUtils.clamp(Math.round(Number(frame) || 1), 1, totalFrames);
-  return ((safeFrame - 1) / (totalFrames - 1)) * cameraAnimation.duration;
+function getTimelineFps() { return getSceneGrid().fps; }
+function getTimelineTotalFrames() { return getSceneGrid().frames; }
+function getTimelineFrameAtTime(time = cameraAnimation.time) { return getSceneGrid().frameAt(time); }
+function getTimelineTimeAtFrame(frame = 1) { return getSceneGrid().timeAt(frame); }
+
+function sceneTransport(command) {
+  if (command.type === 'toggle') return toggleTimelinePlayback();
+  cameraAnimation.playing = command.type === 'play';
+  cameraAnimation.direction = command.direction || 1;
+  if (command.type === 'start') setCameraTime(0);
+  if (command.type === 'end') setCameraTime(getSceneGrid().lastTime);
+  if (command.type === 'step') setCameraTime(getTimelineTimeAtFrame(getTimelineFrameAtTime() + command.amount));
+  if (command.type === 'pause') setCameraTime(getSceneGrid().snap(cameraAnimation.time));
+  updatePlayButton();
 }
 
 function formatTimelineOutput() {
@@ -16004,7 +16447,9 @@ function renderTimelineFrameTicks() {
   });
 
   if (controlsUi.timeline) {
-    controlsUi.timeline.step = String(Math.max(0.001, cameraAnimation.duration / Math.max(totalFrames - 1, 1)));
+    controlsUi.timeline.max = getSceneGrid().lastTime;
+    controlsUi.timeline.step = 1 / getTimelineFps();
+    controlsUi.timeline.value = getSceneGrid().snap(cameraAnimation.time);
   }
 }
 
@@ -16015,15 +16460,14 @@ function getTimelinePointerTime(event) {
     return cameraAnimation.time;
   }
   const ratio = THREE.MathUtils.clamp((event.clientX - rect.left) / rect.width, 0, 1);
-  const rawTime = THREE.MathUtils.clamp(ratio * cameraAnimation.duration, 0, cameraAnimation.duration);
-  return getTimelineTimeAtFrame(getTimelineFrameAtTime(rawTime));
+  return getTimelineTimeAtFrame(1 + ratio * (getTimelineTotalFrames() - 1));
 }
 
 function createTimelineMarker(type, time, options = {}) {
   const marker = document.createElement('button');
   marker.type = 'button';
   marker.className = `timeline-marker ${type === 'parameter' ? 'parameter-marker' : type === 'video' ? 'video-marker' : 'camera-marker'}`;
-  marker.style.left = `${(time / Math.max(cameraAnimation.duration, 0.0001)) * 100}%`;
+  marker.style.left = timelineMarkerPosition(time);
   marker.dataset.timelineMarkerType = type;
   marker.dataset.timelineTime = String(time);
   if (options.keyframeId) {
@@ -16035,17 +16479,20 @@ function createTimelineMarker(type, time, options = {}) {
   if (options.videoIds?.length) {
     marker.dataset.videoIds = options.videoIds.join(',');
   }
-  marker.title = type === 'parameter'
-    ? `参数关键帧 ${time.toFixed(2)}s（可拖动）`
-    : `相机关键帧 ${time.toFixed(2)}s（可拖动）`;
-  if (type === 'video') {
-    marker.title = `视频关键帧 ${time.toFixed(2)}s（可拖动）`;
-  }
+  const count = options.parameterIds?.length || options.videoIds?.length || 1;
+  marker.title = `${trackLabels[type]} · F${getTimelineFrameAtTime(time)} · ${time.toFixed(3)} s${count > 1 ? ' · ' + count + ' 项' : ''}（拖动调整，右键删除）`;
   marker.setAttribute('aria-label', marker.title);
   marker.addEventListener('pointerdown', beginTimelineMarkerDrag);
+  marker.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    const ids = markerIds(marker);
+    if (ids.size > 1 && !window.confirm(`删除此帧的 ${ids.size} 个${trackLabels[type]}关键帧？`)) return;
+    removeTimelineKeys(type, ids);
+  });
   marker.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
+    sceneTransport({ type: 'pause' });
     if (type === 'camera' && options.keyframeId) {
       const keyframe = cameraAnimation.keyframes.find((item) => item.id === options.keyframeId);
       if (keyframe) {
@@ -16059,74 +16506,95 @@ function createTimelineMarker(type, time, options = {}) {
   return marker;
 }
 
-function beginTimelineMarkerDrag(event) {
-  if (event.button !== 0) {
-    return;
-  }
-  const marker = event.currentTarget;
-  if (!marker?.dataset?.timelineMarkerType) {
-    return;
-  }
-  event.preventDefault();
-  event.stopPropagation();
-
-  const type = marker.dataset.timelineMarkerType;
-  const keyframeId = marker.dataset.keyframeId || '';
-  const parameterIds = (marker.dataset.parameterIds || '').split(',').filter(Boolean);
-  const videoIds = (marker.dataset.videoIds || '').split(',').filter(Boolean);
-  const groupTime = Number(marker.dataset.timelineTime) || 0;
-  timelineMarkerDrag = { type, keyframeId, parameterIds, videoIds, groupTime };
-  recordUndoStep(type === 'camera' ? '移动相机关键帧' : '移动参数关键帧');
-  document.body.classList.add('timeline-marker-dragging');
-  updateTimelineMarkerDrag(event);
-
-  const handleMove = (moveEvent) => updateTimelineMarkerDrag(moveEvent);
-  const handleUp = (upEvent) => {
-    updateTimelineMarkerDrag(upEvent);
-    timelineMarkerDrag = null;
-    document.body.classList.remove('timeline-marker-dragging');
-    window.removeEventListener('pointermove', handleMove);
-    window.removeEventListener('pointerup', handleUp);
-    window.removeEventListener('pointercancel', handleUp);
-    refreshCameraTimeline();
-    setCameraPreviewDirty();
-  };
-  window.addEventListener('pointermove', handleMove);
-  window.addEventListener('pointerup', handleUp, { once: true });
-  window.addEventListener('pointercancel', handleUp, { once: true });
+const trackLabels = { camera: '相机', parameter: '参数', video: '视频' };
+function timelineMarkerPosition(time) {
+  return (getTimelineFrameAtTime(time) - 1) * 100 / Math.max(1, getTimelineTotalFrames() - 1) + '%';
 }
 
-function updateTimelineMarkerDrag(event) {
-  if (!timelineMarkerDrag) {
-    return;
+function keysForTrack(type) {
+  return type === 'camera' ? cameraAnimation.keyframes : type === 'video' ? videoPlaneKeyframes : parameterKeyframes;
+}
+
+function markerIds(marker) {
+  const { keyframeId, parameterIds, videoIds } = marker.dataset;
+  return new Set((keyframeId || parameterIds || videoIds || '').split(',').filter(Boolean));
+}
+
+function removeTimelineKeys(type, ids) {
+  const keys = keysForTrack(type);
+  if (timelineMarkerDrag || !keys.some(key => ids.has(key.id))) return;
+  recordUndoStep('删除' + trackLabels[type] + '关键帧');
+  if (type === 'camera' && ids.has(selectedKeyframeId)) {
+    selectedKeyframeId = selectedKeyframeObject = selectedCameraBezierHandle = null;
+    transformControls.detach();
+    transformControls.visible = false;
+    syncCameraCurveUi();
   }
-  event.preventDefault();
-  const time = getTimelinePointerTime(event);
-  if (timelineMarkerDrag.type === 'camera') {
-    const keyframe = cameraAnimation.keyframes.find((item) => item.id === timelineMarkerDrag.keyframeId);
-    if (!keyframe) {
-      return;
-    }
-    keyframe.time = time;
-    selectedKeyframeId = keyframe.id;
-    cameraAnimation.keyframes.sort((a, b) => a.time - b.time);
-  } else if (timelineMarkerDrag.parameterIds.length) {
-    const ids = new Set(timelineMarkerDrag.parameterIds);
-    parameterKeyframes.forEach((keyframe) => {
-      if (ids.has(keyframe.id)) {
-        keyframe.time = time;
-      }
-    });
-  } else if (timelineMarkerDrag.videoIds?.length) {
-    const ids = new Set(timelineMarkerDrag.videoIds);
-    videoPlaneKeyframes.forEach((keyframe) => {
-      if (ids.has(keyframe.id)) {
-        keyframe.time = time;
-      }
-    });
+  for (let i = keys.length - 1; i >= 0; i--) {
+    if (ids.has(keys[i].id)) keys.splice(i, 1);
   }
-  setCameraTime(time, true);
   refreshCameraTimeline();
+  sceneTransport({ type: 'pause' });
+  setStatus(`已删除${trackLabels[type]}关键帧 · Ctrl+Z 撤销`);
+}
+
+// Preview the destination without rebuilding all camera handles on every pixel.
+// A click, cancel, or occupied destination must not create an undo entry.
+function beginTimelineMarkerDrag(event) {
+  if (event.button !== 0 || timelineMarkerDrag) return;
+  const marker = event.currentTarget;
+  event.preventDefault();
+  event.stopPropagation();
+  const type = marker.dataset.timelineMarkerType;
+  const keys = keysForTrack(type);
+  const ids = markerIds(marker);
+  const from = Number(marker.dataset.timelineTime);
+  const drag = timelineMarkerDrag = { moved: false, to: from };
+  const handleMove = move => {
+    if (move.pointerId !== event.pointerId || (!drag.moved && Math.abs(move.clientX - event.clientX) < 3)) return;
+    if (!drag.moved) {
+      cameraAnimation.playing = false;
+      updatePlayButton();
+      drag.moved = true;
+      document.body.classList.add('timeline-marker-dragging');
+    }
+    drag.to = getTimelinePointerTime(move);
+    drag.blocked = keyframeCollision(type, keys, ids, drag.to, getSceneGrid());
+    marker.style.left = timelineMarkerPosition(drag.to);
+    marker.classList.toggle('is-blocked', drag.blocked);
+    outputUi.timeline.value = (drag.blocked ? '已占用 · ' : '→ ') + 'F' + getTimelineFrameAtTime(drag.to);
+  };
+  const finish = end => {
+    if (end.pointerId != null && end.pointerId !== event.pointerId) return;
+    if (end.type === 'pointerup') handleMove(end);
+    window.removeEventListener('pointermove', handleMove);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    window.removeEventListener('blur', finish);
+    window.removeEventListener('keydown', cancel, true);
+    document.body.classList.remove('timeline-marker-dragging');
+    timelineMarkerDrag = null;
+    if (!drag.moved) return;
+    if (end.type === 'pointerup' && !drag.blocked && !getSceneGrid().same(from, drag.to)) {
+      recordUndoStep('移动' + trackLabels[type] + '关键帧');
+      keys.forEach(key => { if (ids.has(key.id)) key.time = drag.to; });
+      keys.sort((a,b) => a.time - b.time);
+      if (type === 'camera') selectedKeyframeId = marker.dataset.keyframeId;
+      setCameraTime(drag.to, true);
+    } else if (drag.blocked && end.type === 'pointerup') {
+      showStatusToast('该轨道已存在关键帧，保留原位置');
+    }
+    outputUi.timeline.value = formatTimelineOutput();
+    refreshCameraTimeline();
+  };
+  const cancel = key => {
+    if (key.key === 'Escape') { key.preventDefault(); key.stopPropagation(); finish(key); }
+  };
+  window.addEventListener('pointermove', handleMove);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
+  window.addEventListener('blur', finish);
+  window.addEventListener('keydown', cancel, true);
 }
 
 function refreshCameraTimeline() {
@@ -16137,43 +16605,30 @@ function refreshCameraTimeline() {
   getSortedCameraKeyframes().forEach((keyframe) => {
     controlsUi.timelineMarkers.append(createTimelineMarker('camera', keyframe.time, { keyframeId: keyframe.id }));
   });
-  const parameterGroups = new Map();
-  parameterKeyframes.forEach((keyframe) => {
-    const time = Number(keyframe.time.toFixed(3));
-    if (!parameterGroups.has(time)) {
-      parameterGroups.set(time, []);
+  for (const type of ['parameter', 'video']) {
+    const groups = new Map();
+    for (const key of keysForTrack(type)) {
+      const frame = getTimelineFrameAtTime(key.time);
+      if (!groups.has(frame)) groups.set(frame, []);
+      groups.get(frame).push(key.id);
     }
-    parameterGroups.get(time).push(keyframe.id);
-  });
-  parameterGroups.forEach((parameterIds, time) => {
-    const nearCameraMarker = cameraAnimation.keyframes.some((keyframe) => Math.abs(keyframe.time - time) < 0.035);
-    if (nearCameraMarker) {
-      return;
+    for (const [frame, ids] of groups) {
+      controlsUi.timelineMarkers.append(createTimelineMarker(type, getTimelineTimeAtFrame(frame), { [type + 'Ids']: ids }));
     }
-    controlsUi.timelineMarkers.append(createTimelineMarker('parameter', time, { parameterIds }));
-  });
-  const videoGroups = new Map();
-  videoPlaneKeyframes.forEach((keyframe) => {
-    const time = Number(keyframe.time.toFixed(3));
-    if (!videoGroups.has(time)) {
-      videoGroups.set(time, []);
-    }
-    videoGroups.get(time).push(keyframe.id);
-  });
-  videoGroups.forEach((videoIds, time) => {
-    const occupied = cameraAnimation.keyframes.some((keyframe) => Math.abs(keyframe.time - time) < 0.035) ||
-      parameterKeyframes.some((keyframe) => Math.abs(keyframe.time - time) < 0.035);
-    if (!occupied) {
-      controlsUi.timelineMarkers.append(createTimelineMarker('video', time, { videoIds }));
-    }
-  });
+  }
   updateParameterKeyframeButtons();
   updateVideoPlaneKeyframeButtons();
+  timelineNavigator?.refresh();
 
   rebuildCameraPath();
 }
 
 function rebuildCameraPath() {
+  // Marker geometry and line materials belong only to this transient overlay.
+  cameraPathGroup.traverse(node => {
+    node.geometry?.dispose();
+    node.material?.dispose();
+  });
   cameraPathGroup.clear();
   const keyframes = getSortedCameraKeyframes();
 
@@ -16243,17 +16698,16 @@ function updateCameraPathVisibility() {
     restoreActiveCameraQuaternion();
   }
 
-  const keyframes = getSortedCameraKeyframes();
-  if (!keyframes.length) {
-    cameraPathGroup.visible = false;
-    return;
+  cameraPathGroup.visible = cameraAnimation.keyframes.length > 0 && !getActiveSceneCameraRecord()?.hidden;
+  if (!cameraPathGroup.visible) return;
+  // Never draw the wire cage of the camera we are looking through. Leaving
+  // the camera with orbit/transform tools reveals that same handle again.
+  const clearance = Math.max(.25, state.cameraDisplaySize * 1.04);
+  for (const child of cameraPathGroup.children) {
+    if (child.userData.keyframeHandle) {
+      child.visible = child.position.distanceToSquared(camera.position) > clearance ** 2;
+    }
   }
-  const activeSceneCamera = getActiveSceneCameraRecord();
-  if (activeSceneCamera?.hidden) {
-    cameraPathGroup.visible = false;
-    return;
-  }
-  cameraPathGroup.visible = true;
 }
 
 function createCameraMarker(index, keyframe, position, target) {
@@ -16625,7 +17079,7 @@ function findCameraPathPointerHit() {
   raycaster.params.Line = raycaster.params.Line || {};
   raycaster.params.Line.threshold = 0.24;
   const hit = raycaster
-    .intersectObjects(cameraPathGroup.children, true)
+    .intersectObjects(cameraPathGroup.children.filter(child=>child.visible), true)
     .find((item) => item.object.userData.cameraBezierHandle || item.object.userData.keyframeHandle);
   raycaster.params.Line.threshold = previousLineThreshold;
 
@@ -16657,7 +17111,7 @@ function findCameraKeyframeIdFromPointer() {
   raycaster.params.Line = raycaster.params.Line || {};
   raycaster.params.Line.threshold = 0.14;
   const hit = raycaster
-    .intersectObjects(cameraPathGroup.children, true)
+    .intersectObjects(cameraPathGroup.children.filter(child=>child.visible), true)
     .find((item) => item.object.userData.keyframeHandle);
   raycaster.params.Line.threshold = previousLineThreshold;
 
@@ -17302,15 +17756,14 @@ async function exportMovFromUi() {
       name: `particle-camera-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`,
       format,
       duration: cameraAnimation.duration,
-      fps: Number(controlsUi.exportFps.value),
-      width: Number(controlsUi.exportWidth.value),
-      height: Number(controlsUi.exportHeight.value),
+      fps: getTimelineFps(),
+      ...outputSize,
       pixelRatio: 1,
       // UI video export is the whole timeline. Exporting while parked on the
       // final keyframe must not produce an entire video frozen at that frame.
       startTime: 0,
       cameraStartTime: 0,
-      effectStartTime: clock.elapsedTime,
+      effectStartTime: independentFeedback(operatorGraphDocument) ? 0 : clock.elapsedTime,
       cameraCurve: {
         curve: cameraAnimation.curve,
         strength: cameraAnimation.curveStrength,
@@ -17326,6 +17779,7 @@ async function exportMovFromUi() {
       imageSplat: serializeImageSplatObject(),
       videoPlanes: serializeVideoPlanes(),
       sceneModels: serializeSceneModels(),
+      particleSource,
       morphTarget: serializeMorphTargetModel(),
       model: currentModelPayload
     };
@@ -17411,32 +17865,18 @@ function nextFrame() {
   return new Promise((resolve) => requestAnimationFrame(resolve));
 }
 
-function glowEnabled(options = {}) {
-  if (state.effectMode === 'image') {
-    return Boolean(imageSplatGlowParticles) && state.imageSplatGlow > 0 && state.imageSplatOpacity > 0;
-  }
-
-  if (state.effectMode === 'emission') {
-    return Boolean(emissionGlowParticles) &&
-      state.modelVisibility > 0.001 &&
-      state.emissionEnabled &&
-      state.emissionGlow > 0 &&
-      state.emissionOpacity > 0 &&
-      (state.emissionIntensity > 0 || state.breakAmount * state.breakProgress > 0);
-  }
-
-  return Boolean(glowParticles) &&
-    state.modelVisibility > 0.001 &&
-    state.particleizeProgress > 0.02 &&
-    Number(options.glowRadius ?? state.glowRadius) > 0 &&
-    Number(options.glowExposure ?? state.glowExposure) > 0;
+function sceneGlow(options = {}) {
+  const source=state.effectMode==='image'?imageSplatGlowParticles:
+    state.effectMode==='emission'?emissionGlowParticles:glowParticles;
+  return sceneBloom(source?state:null,sceneModelObjects,selectedSceneModelId,options);
 }
 
 const PROJECT_FORMAT = 'particle-model-studio-project';
 const PROJECT_SCHEMA_VERSION = 1;
-let currentProjectName = '';
+
 
 function createOperatorGraphFromCreatorState(sceneOptions = captureKeyframeOptions(), cameraSettings = getCameraSettings()) {
+  if (particleSource) return createFreeParticleGraph(particleSource);
   return createCreatorOperatorGraph({
     options: sceneOptions,
     camera: cameraSettings,
@@ -17458,7 +17898,13 @@ function captureOperatorGraphDocument(sceneOptions = captureKeyframeOptions(), c
   return cloneOperatorGraph(operatorGraphDocument);
 }
 
+function independentFeedback(graph) {
+  return graph?.nodes.find(node => node.type === 'simulation.feedback-particles' &&
+    node.enabled !== false && !node.bypass && node.params.enabled !== false && ['seconds','timeline'].includes(node.params.timeSource));
+}
+
 function setStudioOperatorGraph(graph, options = {}) {
+  invalidateFreeFrame();
   const normalized = normalizeOperatorGraph(graph);
   const validation = validateOperatorGraph(normalized);
   if (!validation.valid) {
@@ -17468,7 +17914,13 @@ function setStudioOperatorGraph(graph, options = {}) {
     error.diagnostics = validation;
     throw error;
   }
+  const previousFeedback = independentFeedback(operatorGraphDocument);
+  const feedback = independentFeedback(normalized);
+  if (feedback && (previousFeedback?.id !== feedback.id || previousFeedback.params.resetVersion !== feedback.params.resetVersion)) {
+    feedbackEpoch = clock.elapsedTime;
+  }
   operatorGraphDocument = normalized;
+  syncSourceWorkspace();
   const plan = compileOperatorGraph(operatorGraphDocument, {
     dirtyNodeIds: options.dirtyNodeIds
   });
@@ -17518,7 +17970,7 @@ function createStudioOperatorExecutors() {
     }
     return Math.max(0, Math.floor(attributeCount) || 0);
   };
-  const getGeometryByteLength = (geometry) => Object.values(geometry?.attributes || {}).reduce(
+  const getGeometryByteLength = (geometry) => [...new Set(Object.values(geometry?.attributes || {}))].reduce(
     (total, attribute) => total + Math.max(0, Number(attribute?.array?.byteLength) || 0),
     0
   );
@@ -17593,6 +18045,61 @@ function createStudioOperatorExecutors() {
     });
     return { points };
   };
+  const pointSource = {
+    alwaysDirty: true,
+    execute: ({ node, inputs, context }) => {
+      const free = node.type === 'source.free-particles';
+      if (free && !particleSource) throw new Error('请先从「纯粒子」创建发射源。');
+      const objects = getActivePointObjects();
+      const object = objects[0] || null;
+      const geometry = object?.geometry || particles?.geometry || null;
+      const parameters = resolveParameters(particleParameterKeys, node.params);
+      const count = getGeometryCount(geometry);
+      if (!context.resourceTracker) {
+        return {
+          points: {
+            kind: 'points',
+            geometry,
+            object,
+            objects,
+            source: inputs.geometry,
+            parameters,
+            particleCount: count
+          }
+        };
+      }
+      const points = context.resourceTracker.create('points', {
+        producerNodeId: node.id,
+        producerPortId: 'points',
+        geometry,
+        object,
+        count,
+        byteLength: getGeometryByteLength(geometry),
+        payload: {
+          geometry,
+          object,
+          objects,
+          source: inputs.geometry,
+          parameters
+        },
+        metadata: {
+          stage: free ? 'free-particles' : 'particle-sampler',
+          ...(free ? { shape: particleSource.shape, seed: particleSource.seed } : {}),
+          effectMode: state.effectMode,
+          particleCount: count,
+          requestedCount: Number(node.params.particleCount ?? state.particleCount),
+          attributeNames: Object.keys(geometry?.attributes || {})
+        }
+      });
+      context.resourceTracker.recordPass({
+        nodeId: node.id,
+        type: node.type,
+        inputs: free ? [] : [inputs.geometry],
+        outputs: [points]
+      });
+      return { points };
+    }
+  };
   return {
     'core.feedback': ({ inputs }) => ({ output: inputs.input }),
     'asset.model-input': ({ node }) => ({
@@ -17604,58 +18111,8 @@ function createStudioOperatorExecutors() {
         name: node.params.name || currentLabel
       }
     }),
-    'geometry.particle-sampler': {
-      alwaysDirty: true,
-      execute: ({ node, inputs, context }) => {
-        const objects = getActivePointObjects();
-        const object = objects[0] || null;
-        const geometry = object?.geometry || particles?.geometry || null;
-        const parameters = resolveParameters(particleParameterKeys, node.params);
-        const count = getGeometryCount(geometry);
-        if (!context.resourceTracker) {
-          return {
-            points: {
-              kind: 'points',
-              geometry,
-              object,
-              objects,
-              source: inputs.geometry,
-              parameters,
-              particleCount: count
-            }
-          };
-        }
-        const points = context.resourceTracker.create('points', {
-          producerNodeId: node.id,
-          producerPortId: 'points',
-          geometry,
-          object,
-          count,
-          byteLength: getGeometryByteLength(geometry),
-          payload: {
-            geometry,
-            object,
-            objects,
-            source: inputs.geometry,
-            parameters
-          },
-          metadata: {
-            stage: 'particle-sampler',
-            effectMode: state.effectMode,
-            particleCount: count,
-            requestedCount: Number(node.params.particleCount ?? state.particleCount),
-            attributeNames: Object.keys(geometry?.attributes || {})
-          }
-        });
-        context.resourceTracker.recordPass({
-          nodeId: node.id,
-          type: node.type,
-          inputs: [inputs.geometry],
-          outputs: [points]
-        });
-        return { points };
-      }
-    },
+    'source.free-particles': pointSource,
+    'geometry.particle-sampler': pointSource,
     'simulation.dissolve': ({ node, inputs, context }) => {
       const input = inputs.points;
       const inputParameters = isOperatorResource(input, 'points')
@@ -17744,6 +18201,24 @@ function createStudioOperatorExecutors() {
       'particle-emitter',
       'Particle Emitter'
     ),
+    'simulation.attribute': (args) => executeSimulationModifier(
+      args, 'attribute', 'particle-attribute', 'Particle Attribute'
+    ),
+    'simulation.flock': (args) => executeSimulationModifier(
+      args, 'flock', 'particle-flock', 'Flock Neighbors'
+    ),
+    'simulation.fluid': (args) => executeSimulationModifier(
+      args, 'fluid', 'particle-fluid', 'Volume Fluid'
+    ),
+    'simulation.convection': (args) => executeSimulationModifier(
+      args, 'convection', 'particle-convection', 'Smoke Convection'
+    ),
+    'simulation.sphere': (args) => executeSimulationModifier(
+      args, 'sphere', 'particle-sphere', 'Sphere Boundary'
+    ),
+    'simulation.vortex': (args) => executeSimulationModifier(
+      args, 'vortex', 'particle-vortex', 'Vortex'
+    ),
     'simulation.birth-life': (args) => executeSimulationModifier(
       args,
       'birth-life',
@@ -17818,16 +18293,21 @@ function createStudioOperatorExecutors() {
         }
 
         const requestedSubsteps = Number(feedbackParams.substeps);
-        const qualitySubstepCap = activeQualityLevel === 'low' ? 1 : activeQualityLevel === 'high' ? 4 : 2;
+        // Auto-quality must not reset the physical timeline in mid-shot.
+        // Keep its solver and history budgets fixed; only scale display quality.
+        const fixedPreview = particleSource && node.params.timeSource === 'timeline' && qualityMode === 'auto';
+        const qualitySubstepCap = fixedPreview ? 2 : activeQualityLevel === 'low' ? 1 : activeQualityLevel === 'high' ? 4 : 2;
         const requestedTrailSamples = Number(feedbackParams.trail?.samples);
-        const qualityTrailSampleCap = activeQualityLevel === 'low' ? 2 : activeQualityLevel === 'high' ? 8 : 4;
+        const qualityTrailSampleCap = fixedPreview ? 8 : activeQualityLevel === 'low' ? 2 : activeQualityLevel === 'high' ? 8 : 4;
         const feedbackState = context.feedbackController.simulateParticleFeedback({
           nodeId: node.id,
           scope: context.scope,
           points: input,
-          time: context.simulationTime,
+          time: node.params.timeSource === 'timeline' ? context.timelineSeconds :
+            node.params.timeSource === 'seconds' ? context.elapsedSeconds : context.simulationTime,
           params: {
             ...feedbackParams,
+            timelineFps: getTimelineFps(),
             substeps: Math.min(
               Number.isFinite(requestedSubsteps) ? requestedSubsteps : qualitySubstepCap,
               qualitySubstepCap
@@ -17886,6 +18366,8 @@ function createStudioOperatorExecutors() {
             requestedTrailSamples: Number.isFinite(requestedTrailSamples) ? requestedTrailSamples : null,
             trailSampleCap: qualityTrailSampleCap,
             trailEnabled: Boolean(feedbackState.params.trail?.enabled),
+            trailStyle: feedbackState.params.trail?.style || 'points',
+            trailStrands: feedbackState.params.trail?.style === 'ribbon' ? feedbackState.historyLayout.particleCount : 0,
             trailHistorySamples: feedbackState.historySampleCount,
             trailHistoryCapacity: feedbackState.historyCapacity,
             trailNodeId: feedbackState.params.trail?.nodeId || '',
@@ -17898,6 +18380,21 @@ function createStudioOperatorExecutors() {
             collisionPlaneCount: feedbackState.params.collisionPlanes.length,
             collisionPlaneNodeIds: feedbackState.params.collisionPlanes.map((plane) => plane.nodeId),
             emitterMode: feedbackState.params.emitter.mode,
+            emitterCount: feedbackState.params.emitters.length,
+            emitterNodeIds: feedbackState.params.emitters.map(item => item.nodeId),
+            particleAttributes: feedbackState.attributeNames,
+            missingAttributes: feedbackState.missingAttributes,
+            neighborGrid: feedbackState.neighborGrid,
+            neighborUnavailable: feedbackState.neighborUnavailable,
+            fluidGrid: feedbackState.fluidGrid,
+            fluidByteLength: feedbackState.fluidByteLength,
+            fluidFrames: feedbackState.fluidFrames,
+            fluidUnavailable: feedbackState.fluidUnavailable,
+            pressureIterations: feedbackState.params.fluid?.pressureIterations || 0,
+            vortexCount: feedbackState.params.vortices.length,
+            sphereBoundary: feedbackState.params.sphere?.side || '',
+            simulatedTime: feedbackState.simulatedTime,
+            pendingTicks: feedbackState.pendingTicks,
             emitterNodeId: feedbackState.params.emitter.nodeId || '',
             emitterRate: feedbackState.params.emitter.rate,
             emitterBurstCount: feedbackState.params.emitter.burstCount,
@@ -17940,6 +18437,7 @@ function createStudioOperatorExecutors() {
         }
         const rendered = context.renderPipeline?.renderParticles({
           nodeId: node.id,
+          params: node.params,
           points: inputs.points,
           camera: inputs.camera
         });
@@ -17950,6 +18448,7 @@ function createStudioOperatorExecutors() {
           color: {
             kind: 'texture-frame',
             scope: context.scope,
+            renderParams: node.params,
             points: inputs.points,
             camera: inputs.camera
           },
@@ -17992,6 +18491,7 @@ function createStudioOperatorExecutors() {
       };
     },
     'post.depth-of-field': ({ node, inputs, context }) => {
+      const params = particleSource ? { dofEnabled: state.cameraDofEnabled, ...node.params } : node.params;
       if (context.renderPipeline && isOperatorResource(inputs.color, 'texture')) {
         if (node.bypass) {
           context.resourceTracker?.recordPass({
@@ -18010,13 +18510,13 @@ function createStudioOperatorExecutors() {
             color: inputs.color,
             depth: inputs.depth,
             camera: inputs.camera,
-            params: node.params
+            params
           })
         };
       }
       return {
         color: withDescriptor(inputs.color, {
-          dofEnabled: !node.bypass && node.params.dofEnabled !== false,
+          dofEnabled: !node.bypass && params.dofEnabled !== false,
           depth: inputs.depth,
           camera: inputs.camera,
           runtimeStage: 'depth-of-field'
@@ -18030,11 +18530,11 @@ function createStudioOperatorExecutors() {
           if (!isOperatorResource(inputs.color, 'texture')) {
             throw new Error('Viewport Output is not connected to a texture resource.');
           }
-          context.renderPipeline.output({ nodeId: node.id, color: inputs.color });
+          context.renderPipeline.output({ nodeId: node.id, color: inputs.color, params: node.params });
           return {};
         }
         const frameDescriptor = inputs.color && typeof inputs.color === 'object' ? inputs.color : {};
-        const restorePointUniforms = applyOperatorPointResourceUniforms(frameDescriptor.points);
+        const restorePointUniforms = applyOperatorPointResourceUniforms(frameDescriptor.points, frameDescriptor.renderParams);
         try {
           context.renderLegacy({
             glowEnabled: frameDescriptor.glowEnabled !== false,
@@ -18093,6 +18593,8 @@ function executeStudioOperatorGraphFrame(options = {}) {
       targetNodeIds: options.targetNodeIds || ['viewport-output'],
       context: {
         scope,
+        elapsedSeconds: options.elapsedSeconds ?? Math.max(0, clock.elapsedTime - feedbackEpoch),
+        timelineSeconds: options.timelineSeconds ?? cameraAnimation.time,
         simulationTime: Number.isFinite(Number(options.simulationTime))
           ? Number(options.simulationTime)
           : uniforms.uTime.value,
@@ -18110,6 +18612,11 @@ function executeStudioOperatorGraphFrame(options = {}) {
     resourceTracker.recordLifetimeStats(resourceLifetime.endFrame());
     renderPipeline?.finish?.();
     lastOperatorResourceStats = resourceTracker.getStats();
+    if (particleSource && sourceWorkspace && ['viewport','camera-view'].includes(scope)) {
+      const feedback=lastOperatorResourceStats.resources.find(r => r.metadata?.stage === 'particle-feedback')?.metadata;
+      freeTimelineDebt=feedback?.pendingTicks||0;
+      sourceWorkspace.status(feedback);
+    }
     lastOperatorRuntimeError = null;
     operatorRuntimeErrorReported = false;
     return lastOperatorRuntimeResult;
@@ -18170,7 +18677,7 @@ function captureProjectDocument() {
   return {
     format: PROJECT_FORMAT,
     schemaVersion: PROJECT_SCHEMA_VERSION,
-    appVersion: '1.0.21',
+    appVersion: '1.3.0',
     savedAt: new Date().toISOString(),
     scene: {
       options: sceneOptions,
@@ -18199,9 +18706,21 @@ function captureProjectDocument() {
       videoPlanes,
       morphTarget: serializeMorphTargetModel(),
       sceneModels,
+      ...(particleSource ? { particleSource: { ...particleSource } } : {}),
       model: sceneModels?.models?.length ? null : currentModelPayload
     },
-    operatorGraph: captureOperatorGraphDocument(sceneOptions, cameraSettings)
+    operatorGraph: captureOperatorGraphDocument(sceneOptions, cameraSettings),
+    liveComposite: liveCompositeWorkspace?.getDocument()
+  };
+}
+
+function captureActiveProject(scope = activeProjectScope()) {
+  if (scope === 'scene') return captureProjectDocument();
+  return {
+    format: PROJECT_FORMAT, schemaVersion: PROJECT_SCHEMA_VERSION, appVersion: '1.3.0',
+    savedAt: new Date().toISOString(), scene: { options:{}, model:null, sceneModels:null },
+    ...(scope === 'modeling' ? { modeling:modelingWorkspace.getDocument() } :
+      { liveComposite:liveCompositeWorkspace.getDocument() })
   };
 }
 
@@ -18243,6 +18762,14 @@ function formatProjectSaveStatus(error) {
 }
 
 async function saveProjectFromUi(saveAs = false) {
+  if (projectOperation || undoHistory.restoring || modelingWorkspace?.busy()) return { ok: false, error: '正在处理工程，请稍后重试。' };
+  if (fileDropBusy) { const error='文件正在导入，请等待完成后保存工程。';setStatus(error);return {ok:false,error}; }
+  if (liveCompositeWorkspace?.getStats().exporting) {
+    const error = '实景合成正在处理，请先取消或等待完成后保存工程。';
+    setStatus(error);return { ok: false, error };
+  }
+  projectOperation = '正在保存';
+  const ticket = studioSession.ticket(activeProjectScope(), saveAs);
   if (projectUi.save) {
     projectUi.save.disabled = true;
   }
@@ -18251,14 +18778,14 @@ async function saveProjectFromUi(saveAs = false) {
   let recoverySuggestedName = 'particle-project';
 
   try {
-    const document = captureProjectDocument();
+    const document = captureActiveProject(ticket.scope);
     const suggestedName = getProjectSuggestedName();
     recoverySuggestedName = suggestedName;
     let result;
     if (window.electronAPI?.saveProject) {
       const desktopDocument = prepareDesktopProjectDocument(document);
       recoveryDocument = desktopDocument;
-      result = await window.electronAPI.saveProject({ document: desktopDocument, suggestedName, saveAs });
+      result = await window.electronAPI.saveProject({ document: desktopDocument, suggestedName, saveAs: ticket.saveAs });
     } else {
       const blob = new Blob([JSON.stringify(document)], { type: 'application/json' });
       const link = documentElement('a');
@@ -18277,10 +18804,11 @@ async function saveProjectFromUi(saveAs = false) {
     if (!result?.ok) {
       throw new Error(result?.error || 'Project save failed');
     }
-    currentProjectName = result.name || `${suggestedName}.pms`;
+    const savedName = result.name || `${suggestedName}.pms`;
+    studioSession.savedTicket(ticket, savedName);
     syncProjectName();
     setStatus('Project saved');
-    showStatusToast(`工程已保存：${currentProjectName}`, 'success');
+    showStatusToast(`工程已保存：${savedName}`, 'success');
     return result;
   } catch (error) {
     let recovery = null;
@@ -18307,21 +18835,31 @@ async function saveProjectFromUi(saveAs = false) {
     }
     return { ok: false, error: error.message || String(error), recovery };
   } finally {
+    projectOperation = '';
     if (projectUi.save) {
       projectUi.save.disabled = false;
     }
   }
 }
 
-async function openProjectFromUi() {
+async function openProjectFromUi(file = null) {
+  file = file instanceof File ? file : null;
+  if (projectOperation || undoHistory.restoring || modelingWorkspace?.busy()) return { ok: false, error: '正在处理工程，请稍后重试。' };
+  if (fileDropBusy && !file) { const error='文件正在导入，请等待完成后打开其他工程。';setStatus(error);return {ok:false,error}; }
+  if (liveCompositeWorkspace?.getStats().exporting) {
+    const error = '实景合成正在处理，请先取消或等待完成后打开工程。';
+    setStatus(error);return { ok: false, error };
+  }
+  projectOperation = '正在打开';
   if (projectUi.open) {
     projectUi.open.disabled = true;
   }
   setStatus('Opening project');
 
   try {
-    if (window.electronAPI?.openProject) {
-      const result = await window.electronAPI.openProject();
+    const filePath = file ? getLocalFilePath(file) : '';
+    if (window.electronAPI?.openProject && (!file || filePath)) {
+      const result = await window.electronAPI.openProject(filePath ? {path:filePath} : undefined);
       if (result?.canceled) {
         setStatus('Ready');
         return result;
@@ -18329,12 +18867,17 @@ async function openProjectFromUi() {
       if (!result?.ok) {
         throw new Error(result?.error || 'Project open failed');
       }
-      await applyProjectDocument(result.document);
-      currentProjectName = result.name || 'project.pms';
-      syncProjectName();
+      // If validation/restoration fails, never reuse the newly selected path.
+      studioSession.linked = null;
+      await applyProjectDocument(result.document, { name: result.name || 'project.pms', linked: true });
       return result;
     }
 
+    if(file){
+      const document=JSON.parse((await file.text()).replace(/^\uFEFF/,''));
+      await applyProjectDocument(document, { name: file.name });
+      return {ok:true,name:file.name};
+    }
     projectUi.input?.click();
     return { ok: true, awaitingFile: true };
   } catch (error) {
@@ -18342,14 +18885,167 @@ async function openProjectFromUi() {
     setStatus('Project open failed');
     return { ok: false, error: error.message || String(error) };
   } finally {
+    projectOperation = '';
     if (projectUi.open) {
       projectUi.open.disabled = false;
     }
   }
 }
 
-async function applyProjectDocument(document) {
+function syncSourceWorkspace() {
+  document.body.classList.toggle('free-particle-scene', !!particleSource);
+  sourceWorkspace?.refresh(particleSource, operatorGraphDocument, !!previousParticleProject);
+  studioShell?.refreshPins();
+}
+
+async function changeParticleSourceControl(owner, key, value) {
+  if (!particleSource) return;
+  if (owner === 'source') {
+    await setParticleSource({ ...particleSource, [key]: value });
+  } else {
+    const graph = captureOperatorGraphDocument();
+    const node = graph.nodes.find(n => n.id === owner);
+    if (!node) throw new Error('对应节点已删除，请检查粒子图谱。');
+    node.params[key] = value;
+    if (key === 'enabled' && value) {
+      node.enabled = true;
+      node.bypass = false;
+    }
+    setStudioOperatorGraph(graph, { dirtyNodeIds: [owner] });
+  }
+  setCameraPreviewDirty();
+}
+
+function showParticleControls() {
+  document.querySelector('[data-workspace-mode="layout"]')?.click();
+  setPanelCollapsed(false, false);
+  setWorkspacePropertyTab(document.querySelector('.workspace-property-browser'), 'particle', {
+    activateEffectMode: false, persist: false
+  });
+  document.querySelector('[data-property-page="particle"]')?.scrollTo(0, 0);
+}
+
+function parkCurrentScene() {
+  return {
+    document: captureProjectDocument(), session: studioSession.backup(), preview: cameraPreviewVisible,
+    locked: cameraViewLocked, history: undoHistory.past.slice(), future: undoHistory.future.slice()
+  };
+}
+
+async function createModeledParticleScene(file) {
+  if (projectOperation || undoHistory.restoring || !initialModelReady) throw Error('当前工程还在加载，请稍后重试。');
+  if ((studioSession.dirty('scene') || previousParticleProject) &&
+      !window.confirm('将保留当前三维工程的一份临时副本，替换更早的返回点。请先保存需要长期保留的修改。继续转换？')) return false;
+  const backup = parkCurrentScene();
+  const payload = await createModelPayload(file, 'glb');
+  try {
+    await applyProjectDocument({
+      format: PROJECT_FORMAT, schemaVersion: PROJECT_SCHEMA_VERSION,
+      scene: {
+        model: payload,
+        options: { ...defaultCreationOptions, effectMode:'particles', particleizeProgress:1,
+          modelVisibility:1, dissolve:0, pointSize:1.85, glowExposure:.65 },
+        cameraAnimation:{ duration:5 }, exportSettings:{width:1920,height:1080,fps:30,format:'mp4'}
+      }
+    }, { fromModel:true });
+    resetCamera();
+    previousParticleProject = backup;
+    studioSession.names.scene = file.name.replace(/\.glb$/i, '_粒子.pms');
+    studioSession.edit('scene');
+    syncProjectName();
+    return true;
+  } catch (error) {
+    await applyProjectDocument(backup.document, { fromModel:true });
+    restoreParkedHistory(backup);
+    throw error;
+  }
+}
+
+async function newParticleScene(preset, { startup = false } = {}) {
+  if (!Object.hasOwn(FREE_PARTICLE_PRESETS, preset)) throw new Error('未知粒子预设');
+  const backup = startup ? null : parkCurrentScene();
+  const next = freeParticleScene(preset);
+  if (exportSettings.hideUi) {
+    next.scene.cameraAnimation.duration = exportSettings.duration;
+    next.scene.parameterKeyframes = [];
+  }
+  next.scene.options = { ...defaultCreationOptions, ...next.scene.options };
+  try {
+    await applyProjectDocument({ format: PROJECT_FORMAT, schemaVersion: PROJECT_SCHEMA_VERSION, ...next });
+  } catch (error) {
+    if (backup) {
+      await applyProjectDocument(backup.document);
+      restoreParkedHistory(backup);
+    }
+    throw error;
+  }
+  previousParticleProject = backup;
+  studioSession.names.scene = FREE_PARTICLE_PRESETS[preset].name + '.pms';
+  if (!startup) studioSession.edit('scene');
+  syncProjectName();
+  syncSourceWorkspace();
+  if (!exportSettings.hideUi) {
+    showParticleControls();
+    setCameraPreviewVisible(false, false);
+    if (!startup) {
+      cameraAnimation.playing = true;
+      updatePlayButton();
+    }
+  }
+  setStatus('Ready');
+}
+
+function restoreParkedHistory(backup) {
+  studioSession.restore(backup.session);
+  undoHistory.past = backup.history;
+  undoHistory.future = backup.future;
+  syncProjectName();
+}
+
+async function restorePreviousParticleProject() {
+  const backup = previousParticleProject;
+  if (!backup) return;
+  await applyProjectDocument(backup.document);
+  restoreParkedHistory(backup);
+  setCameraPreviewVisible(backup.preview, false);
+  setCameraViewLocked(backup.locked);
+  syncSourceWorkspace();
+}
+
+async function setParticleSource(value) {
+  if (!value || typeof value !== 'object') throw new Error('工程缺少粒子源参数');
+  const next = normalizeParticleSource(value);
+  if (!particleSource) {
+    disposeAllSceneModels();
+    applyActiveSceneModelTransform({});
+    modelEffectRoot.rotation.set(0,0,0);
+    transformControls.detach();
+    transformControls.visible = false;
+    currentSource = null;
+    currentModelPayload = null;
+  }
+  particleSource = next;
+  currentLabel = FREE_PARTICLE_PRESETS[next.preset].name;
+  state.effectMode = 'particles';
+  state.particleizeProgress = 1;
+  const built = await buildParticles(null, currentLabel);
+  if (!built) throw new Error('粒子源初始化失败');
+  syncSourceWorkspace();
+  return { ...particleSource };
+}
+
+async function applyProjectDocument(document, { name = '', linked = false, fromModel = false } = {}) {
+  if (!fromModel && modelingWorkspace?.busy()) throw Error('建模镜头正在输出，请先取消或等待完成。');
+  if (liveCompositeWorkspace?.getStats().exporting) throw new Error('实景合成正在渲染，请先取消或等待完成后打开工程。');
   validateProjectDocument(document);
+  if (documentScope(document) === 'modeling') {
+    if (!modelingWorkspace) throw Error('请在建模工作区打开该工程。');
+    await modelingWorkspace.setDocument(document.modeling);
+    studioSession.openModel(name, linked);
+    window.document.querySelector('[data-workspace-mode="modeling"]').click();
+    syncProjectName();
+    return true;
+  }
   const project = document.scene;
   undoHistory.restoring = true;
   cameraAnimation.playing = false;
@@ -18366,6 +19062,10 @@ async function applyProjectDocument(document) {
           }
         : null;
 
+    // Project imports can span animation frames. Never run a previous free
+    // source graph while its model-backed replacement is loading.
+    if (particleSource) operatorGraphDocument = null;
+    particleSource = null;
     if (sceneModels) {
       await importSceneModels(sceneModels);
     } else {
@@ -18408,7 +19108,8 @@ async function applyProjectDocument(document) {
       syncWorldEnvironment();
     }
 
-    await applyOptionsSnapshot(project.options || {}, false);
+    await applyOptionsSnapshot(project.options || {}, false, { deferBuild: !!project.particleSource });
+    if (project.particleSource) await setParticleSource(project.particleSource);
     importSceneLights(Array.isArray(project.lights) ? project.lights : [], false);
     if (Array.isArray(project.sceneCameras?.items) && project.sceneCameras.items.length) {
       importSceneCameras(project.sceneCameras);
@@ -18425,12 +19126,7 @@ async function applyProjectDocument(document) {
     importParameterKeyframes(Array.isArray(project.parameterKeyframes) ? project.parameterKeyframes : []);
     importVideoPlaneKeyframes(Array.isArray(project.videoPlaneKeyframes) ? project.videoPlaneKeyframes : []);
 
-    const exportSettings = project.exportSettings || {};
-    setExportResolution(exportSettings.width, exportSettings.height, exportSettings.fps);
-    if (controlsUi.exportFormat) {
-      controlsUi.exportFormat.value = normalizeExportFormat(exportSettings.format);
-      syncExportFormatUi();
-    }
+    restoreOutputSettings(project.exportSettings || {});
     const restoredCameraTime = Array.isArray(project.sceneCameras?.items) && project.sceneCameras.items.length
       ? getActiveSceneCameraRecord()?.animation?.time
       : project.cameraAnimation?.time;
@@ -18438,14 +19134,36 @@ async function applyProjectDocument(document) {
     syncUi();
     syncCameraSettingsFromState(true);
     renderSceneModelList();
-    undoHistory.past.length = 0;
+    undoHistory.past.length = undoHistory.future.length = 0;
     setStatus('Project loaded');
     setCameraPreviewDirty();
+    feedbackEpoch = clock.elapsedTime;
+    particleFeedbackManager.disposeRenderer(renderer);
+    if (cameraPreviewRenderer) particleFeedbackManager.disposeRenderer(cameraPreviewRenderer);
     if (document.operatorGraph) {
       setStudioOperatorGraph(document.operatorGraph);
     } else {
       operatorGraphDocument = createOperatorGraphFromCreatorState();
     }
+    liveCompositeWorkspace?.setDocument(document.liveComposite);
+    previousParticleProject = null;
+    studioSession.resetScene(documentScope(document), name, linked);
+    syncSourceWorkspace();
+    if (!exportSettings.hideUi) {
+      if (document.liveComposite?.openOnLoad === true) {
+        window.document.querySelector('[data-workspace-mode="composite"]')?.click();
+      } else if (particleSource) {
+        showParticleControls();
+        setCameraPreviewVisible(false, false);
+        setCameraViewLocked(particleSource.preset === 'smoke');
+      } else if (!fromModel && ['modeling','composite'].includes(window.document.body.dataset.workspaceView)) {
+        window.document.querySelector('[data-workspace-mode="layout"]')?.click();
+      }
+      studioShell?.refreshGraph?.();
+      timelineNavigator?.reset();
+      refreshCameraTimeline();
+    }
+    syncProjectName();
     return true;
   } finally {
     undoHistory.restoring = false;
@@ -18459,6 +19177,14 @@ function validateProjectDocument(document) {
   if (!document.scene || typeof document.scene !== 'object') {
     throw new Error('工程文件缺少场景数据。');
   }
+  if (document.scene.particleSource && (
+    document.scene.particleSource.version !== 1 || document.scene.model || document.scene.sceneModels?.models?.length
+  )) throw new Error('纯粒子工程的源类型或版本不正确。');
+  if (document.modeling !== undefined) normalizeModelingRecipe(document.modeling);
+  if (document.liveComposite !== undefined) {
+    if (document.liveComposite.schemaVersion !== 1 || !Array.isArray(document.liveComposite.assets)) throw new Error('实景合成工程格式不正确。');
+    normalizeCompositeGraph(document.liveComposite.graph);
+  }
   if (document.operatorGraph !== undefined) {
     const graphValidation = validateOperatorGraph(document.operatorGraph);
     if (!graphValidation.valid) {
@@ -18468,7 +19194,9 @@ function validateProjectDocument(document) {
 }
 
 function getProjectSuggestedName() {
-  const base = currentProjectName || currentLabel || 'particle-project';
+  const scope = activeProjectScope();
+  if (scope === 'modeling' && !studioSession.names.modeling) return MODEL_PRESETS[modelingWorkspace.getDocument().preset] + '_建模';
+  const base = studioSession.names[scope] || currentLabel || 'particle-project';
   return String(base)
     .replace(/\.pms$/i, '')
     .replace(/\.[^.]+$/, '')
@@ -18476,7 +19204,14 @@ function getProjectSuggestedName() {
     .trim() || 'particle-project';
 }
 
+function activeProjectScope() {
+  if (modelingWorkspace?.active()) return 'modeling';
+  return liveCompositeWorkspace?.standalone() ? 'gesture' : 'scene';
+}
+
 function syncProjectName() {
+  const currentProjectName = studioSession.names[activeProjectScope()];
+  studioShell?.refresh();
   if (projectUi.name) {
     projectUi.name.textContent = currentProjectName || '未保存工程';
     projectUi.name.title = currentProjectName || '';
@@ -18487,15 +19222,20 @@ function documentElement(tagName) {
   return window.document.createElement(tagName);
 }
 
-function normalizeExportFormat(value) {
-  return value === 'mp4-360' ? 'mp4-360' : value === 'mp4' ? 'mp4' : 'mov';
+function restoreOutputSettings({ format, width, height, fps }) {
+  controlsUi.exportFormat.value = normalizeExportFormat(format);
+  syncExportFormatUi();
+  setExportResolution(width, height, fps);
 }
 
 function syncExportFormatUi() {
-  const format = normalizeExportFormat(controlsUi.exportFormat?.value);
-  if (controlsUi.exportFormat) {
-    controlsUi.exportFormat.value = format;
-  }
+  const format = controlsUi.exportFormat.value;
+  const panoramic = format === 'mp4-360';
+  controlsUi.exportWidth.min = panoramic ? '256' : '128';
+  controlsUi.exportWidth.step = panoramic ? '4' : format === 'mp4' ? '2' : '1';
+  controlsUi.exportHeight.step = format === 'mov' ? '1' : '2';
+  controlsUi.exportHeight.readOnly = panoramic;
+  document.querySelector('#exportHeightLabel').textContent = panoramic ? '高 · 自动 2:1' : '高';
   const label = format === 'mp4-360' ? '导出 360° MP4' : format === 'mp4' ? '导出 MP4' : '导出透明 MOV';
   const title = format === 'mp4-360'
     ? '导出带球面元数据的 2:1 H.264 MP4'
@@ -18509,24 +19249,6 @@ function syncExportFormatUi() {
   if (controlsUi.exportMov) {
     controlsUi.exportMov.title = title;
   }
-}
-
-function glowBlurRadius(options = {}) {
-  if (state.effectMode === 'image') {
-    return THREE.MathUtils.clamp(1.0 + normalizedGlowDriver(state.imageSplatGlow) * 24 + state.imageSplatScatter * 0.45, 0.8, 38);
-  }
-
-  if (state.effectMode === 'emission') {
-    return THREE.MathUtils.clamp(1.1 + normalizedGlowDriver(state.emissionGlow) * 30 + state.emissionDistance * 0.55, 0.85, 48);
-  }
-
-  const radius = Math.max(Number(options.glowRadius ?? state.glowRadius) || 0, 0);
-  return THREE.MathUtils.clamp(0.55 + Math.pow(radius, 0.82) * 0.34, 0.35, 84);
-}
-
-function normalizedGlowDriver(value) {
-  const amount = Math.max(Number(value) || 0, 0);
-  return 1 - Math.exp(-Math.pow(amount, 1.08) * 0.68);
 }
 
 function setFullTargetViewport(targetRenderer, target = null) {
@@ -18558,12 +19280,7 @@ function renderFullscreenWith(targetRenderer, material, target = null) {
   targetRenderer.render(postScene, postCamera);
 }
 
-function renderFullscreen(material, target = null) {
-  renderFullscreenWith(renderer, material, target);
-}
-
-function blurGlowTextureFor(targetRenderer, targets, options = {}) {
-  const radius = glowBlurRadius(options);
+function blurGlowTextureFor(targetRenderer, targets, radius, options = {}) {
   const glowLayers = THREE.MathUtils.clamp(
     Math.round(Number(options.layers ?? activeQualityProfile.glowLayers) || 1),
     1,
@@ -18610,10 +19327,6 @@ function blurGlowTextureFor(targetRenderer, targets, options = {}) {
   return { medium, wide };
 }
 
-function blurGlowTexture() {
-  return blurGlowTextureFor(renderer, { glowTarget, blurTargetA, blurTargetB, blurTargetC, blurTargetD });
-}
-
 function setVisibleModelColorWrite(enabled) {
   if (!visibleModelRoot) {
     return () => {};
@@ -18642,23 +19355,6 @@ function setVisibleModelColorWrite(enabled) {
   };
 }
 
-function setSceneModelSnapshotsVisible(visible) {
-  const previous = [];
-  sceneModelObjects.forEach((record) => {
-    if (!record.snapshotRoot) {
-      return;
-    }
-    previous.push([record.snapshotRoot, record.snapshotRoot.visible]);
-    record.snapshotRoot.visible = visible && record.id !== selectedSceneModelId && !record.hidden;
-  });
-
-  return () => {
-    previous.forEach(([root, wasVisible]) => {
-      root.visible = wasVisible;
-    });
-  };
-}
-
 function configureCompositeCameraUniforms(renderCamera, targets, options = {}) {
   compositeMaterial.uniforms.uDepthTexture.value = targets.sceneTarget.depthTexture;
   compositeMaterial.uniforms.uDofEnabled.value = options.dofEnabled ? 1 : 0;
@@ -18677,6 +19373,42 @@ function configureCompositeCameraUniforms(renderCamera, targets, options = {}) {
   compositeMaterial.uniforms.uApertureBlades.value = state.cameraApertureBlades;
   compositeMaterial.uniforms.uApertureRoundness.value = state.cameraApertureRoundness;
   compositeMaterial.uniforms.uResolution.value.set(targets.sceneTarget.width, targets.sceneTarget.height);
+}
+
+// Creator, graph, camera preview and export all use the same visibility
+// transaction. Changing the active editor object cannot relight the scene.
+function renderBloomSources(targetRenderer,renderCamera,target,bloom,sourcePoints=null) {
+  const depthMask=Boolean(visibleModelRoot?.visible) &&
+    (state.effectMode==='emission'||(state.effectMode==='particles'&&state.particleizeProgress<.995));
+  const flags=[
+    [particles,false],[emissionParticles,false],[imageSplatParticles,false],
+    [visibleModelRoot,depthMask],[cameraPathGroup,false],[lightHandleGroup,false],[transformControls,false],
+    [imageSplatMistParticles,bloom.active&&state.effectMode==='image'],
+    [imageSplatGlowParticles,bloom.active&&state.effectMode==='image'],
+    [emissionGlowParticles,bloom.active&&state.effectMode==='emission'],
+    [glowParticles,bloom.active&&(state.effectMode==='particles'||state.effectMode==='morph')]
+  ];
+  const previous=flags.map(([object])=>object?.visible);
+  const background=scene.background, intensity=scene.backgroundIntensity;
+  const restoreSnapshots=prepareSnapshotBloom(sceneModelObjects,bloom.sources,{
+    emission:emissionGlowMaterial,particles:glowMaterial
+  });
+  const restoreMask=depthMask?setVisibleModelColorWrite(false):null;
+  try {
+    for (const [object,visible] of flags)if(object)object.visible=visible;
+    scene.background=null;scene.backgroundIntensity=0;
+    targetRenderer.setRenderTarget(target);
+    setFullTargetViewport(targetRenderer,target);
+    targetRenderer.setClearColor(0x000000,0);
+    targetRenderer.clear(true,true,true);
+    if(sourcePoints)applyAdaptiveParticleDensityForRender(renderCamera,target.width,target.height);
+    targetRenderer.render(scene,renderCamera);
+    return sourcePoints?renderParticleTrailHistory(targetRenderer,renderCamera,sourcePoints,true):0;
+  } finally {
+    scene.background=background;scene.backgroundIntensity=intensity;
+    restoreMask?.();restoreSnapshots();
+    flags.forEach(([object],i)=>{if(object)object.visible=previous[i];});
+  }
 }
 
 function renderSceneWithGlowFor(targetRenderer, renderCamera, targets, options = {}) {
@@ -18704,7 +19436,7 @@ function renderSceneWithGlowFor(targetRenderer, renderCamera, targets, options =
     state.cameraType === 'perspective' &&
     targets?.sceneTarget?.depthTexture
   );
-  const bloomEnabled = options.glowEnabled !== false && glowEnabled();
+  const bloom = options.glowEnabled !== false && sceneGlow();
   targetRenderer.getViewport(previousViewport);
   targetRenderer.getScissor(previousScissor);
   const applyFinalViewport = () => {
@@ -18728,188 +19460,47 @@ function renderSceneWithGlowFor(targetRenderer, renderCamera, targets, options =
     targetRenderer.setScissorTest(previousScissorTest);
   };
 
-  const previousGlowVisible = glowParticles?.visible ?? false;
-  const previousEmissionGlowVisible = emissionGlowParticles?.visible ?? false;
-  const previousImageGlowVisible = imageSplatGlowParticles?.visible ?? false;
-  if (glowParticles) {
-    glowParticles.visible = false;
-  }
-  if (emissionGlowParticles) {
-    emissionGlowParticles.visible = false;
-  }
-  if (imageSplatGlowParticles) {
-    imageSplatGlowParticles.visible = false;
-  }
-
-  if (!bloomEnabled) {
-    // Keep the base image on the same post pipeline even when glow strength is
-    // exactly zero.  Previously 0.00 rendered directly while 0.01 switched to
-    // composite + tone mapping, which made glow/exposure sliders behave like a
-    // hard on/off switch.
+  const emitters=[glowParticles,emissionGlowParticles,imageSplatGlowParticles].filter(Boolean);
+  const visible=emitters.map(o=>o.visible);
+  try {
+    emitters.forEach(o=>{o.visible=false;});
+    // Keep the base pass and tone map when glow is disabled.
     targetRenderer.setRenderTarget(targets.sceneTarget);
-    setFullTargetViewport(targetRenderer, targets.sceneTarget);
-    targetRenderer.setClearColor(0x090a0c, transparent ? 0 : 1);
-    targetRenderer.clear(true, true, true);
-    targetRenderer.render(scene, renderCamera);
-
-    targetRenderer.setRenderTarget(targets.glowTarget);
-    setFullTargetViewport(targetRenderer, targets.glowTarget);
-    targetRenderer.setClearColor(0x000000, 0);
-    targetRenderer.clear(true, true, true);
-    compositeMaterial.uniforms.uBaseTexture.value = targets.sceneTarget.texture;
-    compositeMaterial.uniforms.uBloomSourceTexture.value = targets.glowTarget.texture;
-    compositeMaterial.uniforms.uBloomTexture.value = targets.glowTarget.texture;
-    compositeMaterial.uniforms.uBloomWideTexture.value = targets.glowTarget.texture;
-    compositeMaterial.uniforms.uBloomStrength.value = 0;
-    compositeMaterial.uniforms.uToneExposure.value = targetRenderer.toneMappingExposure;
-    compositeMaterial.uniforms.uBloomAlpha.value = 0;
-    configureCompositeCameraUniforms(renderCamera, targets, { dofEnabled: depthOfFieldEnabled });
+    setFullTargetViewport(targetRenderer,targets.sceneTarget);
+    targetRenderer.setClearColor(bloom?0x000000:0x090a0c,bloom||transparent?0:1);
+    targetRenderer.clear(true,true,true);
+    targetRenderer.render(scene,renderCamera);
+    let medium=targets.glowTarget,wide=targets.glowTarget;
+    if(bloom){
+      renderBloomSources(targetRenderer,renderCamera,targets.glowTarget,bloom);
+      ({medium,wide}=blurGlowTextureFor(targetRenderer,targets,bloom.radius));
+    }else{
+      targetRenderer.setRenderTarget(targets.glowTarget);
+      setFullTargetViewport(targetRenderer,targets.glowTarget);
+      targetRenderer.setClearColor(0x000000,0);
+      targetRenderer.clear(true,true,true);
+    }
+    const values=compositeMaterial.uniforms;
+    values.uBaseTexture.value=targets.sceneTarget.texture;
+    values.uBloomSourceTexture.value=targets.glowTarget.texture;
+    values.uBloomTexture.value=medium.texture;
+    values.uBloomWideTexture.value=wide.texture;
+    values.uBloomStrength.value=bloom?.strength||0;
+    values.uBloomAlpha.value=bloom?.alpha||0;
+    values.uToneExposure.value=targetRenderer.toneMappingExposure;
+    configureCompositeCameraUniforms(renderCamera,targets,{dofEnabled:depthOfFieldEnabled});
     targetRenderer.setRenderTarget(outputTarget);
     applyOutputViewport();
-    targetRenderer.setClearColor(0x090a0c, transparent ? 0 : 1);
-    targetRenderer.clear(true, true, true);
-    postQuad.material = compositeMaterial;
-    targetRenderer.render(postScene, postCamera);
-    restoreRendererViewport();
-    if (glowParticles) {
-      glowParticles.visible = previousGlowVisible;
-    }
-    if (emissionGlowParticles) {
-      emissionGlowParticles.visible = previousEmissionGlowVisible;
-    }
-    if (imageSplatGlowParticles) {
-      imageSplatGlowParticles.visible = previousImageGlowVisible;
-    }
+    targetRenderer.setClearColor(0x090a0c,transparent?0:1);
+    targetRenderer.clear(true,true,true);
+    postQuad.material=compositeMaterial;
+    targetRenderer.render(postScene,postCamera);
+  }finally{
+    emitters.forEach((o,i)=>{o.visible=visible[i];});
     targetRenderer.setRenderTarget(previousTarget);
-    targetRenderer.setClearColor(previousClearColor, previousAlpha);
-    return;
+    targetRenderer.setClearColor(previousClearColor,previousAlpha);
+    restoreRendererViewport();
   }
-
-  targetRenderer.setRenderTarget(targets.sceneTarget);
-  setFullTargetViewport(targetRenderer, targets.sceneTarget);
-  targetRenderer.setClearColor(0x000000, 0);
-  targetRenderer.clear(true, true, true);
-  targetRenderer.render(scene, renderCamera);
-
-  const previousParticlesVisible = particles?.visible ?? false;
-  const previousEmissionParticlesVisible = emissionParticles?.visible ?? false;
-  const previousImageParticlesVisible = imageSplatParticles?.visible ?? false;
-  const previousImageMistVisible = imageSplatMistParticles?.visible ?? false;
-  const previousVisibleModelVisible = visibleModelRoot?.visible ?? false;
-  const previousPathVisible = cameraPathGroup.visible;
-  const previousLightHandlesVisible = lightHandleGroup.visible;
-  const previousTransformVisible = transformControls.visible;
-  const previousBackground = scene.background;
-  const previousBackgroundIntensity = scene.backgroundIntensity;
-  const restoreSnapshotsVisible = setSceneModelSnapshotsVisible(false);
-  const depthMaskVisibleModel =
-    previousVisibleModelVisible &&
-    (state.effectMode === 'emission' ||
-      (state.effectMode === 'particles' && state.particleizeProgress < 0.995));
-  const restoreVisibleModelColorWrite = depthMaskVisibleModel ? setVisibleModelColorWrite(false) : null;
-
-  if (particles) {
-    particles.visible = false;
-  }
-  if (emissionParticles) {
-    emissionParticles.visible = false;
-  }
-  if (imageSplatParticles) {
-    imageSplatParticles.visible = false;
-  }
-  if (imageSplatMistParticles) {
-    imageSplatMistParticles.visible = state.effectMode === 'image';
-  }
-  if (visibleModelRoot) {
-    visibleModelRoot.visible = depthMaskVisibleModel;
-  }
-  if (glowParticles) {
-    glowParticles.visible = state.effectMode === 'particles' || state.effectMode === 'morph';
-  }
-  if (emissionGlowParticles) {
-    emissionGlowParticles.visible = state.effectMode === 'emission' && state.emissionEnabled;
-  }
-  if (imageSplatGlowParticles) {
-    imageSplatGlowParticles.visible = state.effectMode === 'image';
-  }
-  cameraPathGroup.visible = false;
-  lightHandleGroup.visible = false;
-  transformControls.visible = false;
-
-  targetRenderer.setRenderTarget(targets.glowTarget);
-  setFullTargetViewport(targetRenderer, targets.glowTarget);
-  targetRenderer.setClearColor(0x000000, 0);
-  targetRenderer.clear(true, true, true);
-  scene.background = null;
-  scene.backgroundIntensity = 0;
-  targetRenderer.render(scene, renderCamera);
-  scene.background = previousBackground;
-  scene.backgroundIntensity = previousBackgroundIntensity;
-  restoreVisibleModelColorWrite?.();
-  restoreSnapshotsVisible();
-
-  if (particles) {
-    particles.visible = previousParticlesVisible;
-  }
-  if (emissionParticles) {
-    emissionParticles.visible = previousEmissionParticlesVisible;
-  }
-  if (imageSplatParticles) {
-    imageSplatParticles.visible = previousImageParticlesVisible;
-  }
-  if (imageSplatMistParticles) {
-    imageSplatMistParticles.visible = previousImageMistVisible;
-  }
-  if (visibleModelRoot) {
-    visibleModelRoot.visible = previousVisibleModelVisible;
-  }
-  if (glowParticles) {
-    glowParticles.visible = previousGlowVisible;
-  }
-  if (emissionGlowParticles) {
-    emissionGlowParticles.visible = previousEmissionGlowVisible;
-  }
-  if (imageSplatGlowParticles) {
-    imageSplatGlowParticles.visible = previousImageGlowVisible;
-  }
-  cameraPathGroup.visible = previousPathVisible;
-  lightHandleGroup.visible = previousLightHandlesVisible;
-  transformControls.visible = previousTransformVisible;
-
-  const blurredTargets = blurGlowTextureFor(targetRenderer, targets);
-  const bloomDriver = state.effectMode === 'emission'
-    ? state.emissionGlow
-    : state.effectMode === 'image'
-      ? state.imageSplatGlow
-      : state.glowExposure;
-  const bloomShape = normalizedGlowDriver(bloomDriver);
-  const bloomStrength = state.effectMode === 'emission'
-    ? THREE.MathUtils.clamp(0.24 + bloomShape * 1.28, 0.24, 1.65)
-    : state.effectMode === 'image'
-      ? THREE.MathUtils.clamp(0.26 + bloomShape * 1.38, 0.26, 1.9)
-    : THREE.MathUtils.clamp(0.18 + bloomShape * 1.5, 0.18, 1.85);
-  compositeMaterial.uniforms.uBaseTexture.value = targets.sceneTarget.texture;
-  compositeMaterial.uniforms.uBloomSourceTexture.value = targets.glowTarget.texture;
-  compositeMaterial.uniforms.uBloomTexture.value = blurredTargets.medium.texture;
-  compositeMaterial.uniforms.uBloomWideTexture.value = blurredTargets.wide.texture;
-  compositeMaterial.uniforms.uBloomStrength.value = bloomStrength;
-  compositeMaterial.uniforms.uToneExposure.value = targetRenderer.toneMappingExposure;
-  compositeMaterial.uniforms.uBloomAlpha.value = state.effectMode === 'emission'
-    ? THREE.MathUtils.clamp(0.004 + bloomShape * 0.16, 0.004, 0.18)
-    : state.effectMode === 'image'
-      ? THREE.MathUtils.clamp(0.005 + bloomShape * 0.18, 0.005, 0.2)
-    : THREE.MathUtils.clamp(0.006 + bloomShape * 0.2, 0.006, 0.22);
-  configureCompositeCameraUniforms(renderCamera, targets, { dofEnabled: depthOfFieldEnabled });
-
-  targetRenderer.setRenderTarget(outputTarget);
-  applyOutputViewport();
-  targetRenderer.setClearColor(0x090a0c, transparent ? 0 : 1);
-  targetRenderer.clear(true, true, true);
-  postQuad.material = compositeMaterial;
-  targetRenderer.render(postScene, postCamera);
-  restoreRendererViewport();
-  targetRenderer.setRenderTarget(previousTarget);
-  targetRenderer.setClearColor(previousClearColor, previousAlpha);
 }
 
 const OPERATOR_POINT_SCALAR_UNIFORMS = Object.freeze({
@@ -18983,6 +19574,44 @@ function applyOperatorPointResourceUniforms(pointsResource, additions = {}) {
   );
   const restorers = [];
   const feedbackState = pointsResource.payload?.feedbackState || null;
+  if (['energy','vapor'].includes(additions.blendMode) && pointsResource.object === particles && particles) {
+    if (additions.blendMode === 'vapor' && feedbackState) {
+      for (const child of particles.children.filter(item => item.userData.sharedDissolveGeometry)) {
+        const visible = child.visible;
+        child.visible = false;
+        restorers.push(() => { child.visible = visible; });
+      }
+    }
+    const gain = Number(additions.energyGain ?? 0.42);
+    const energyGain = Number.isFinite(gain) ? THREE.MathUtils.clamp(gain, 0, 10) : 0.42;
+    for (const material of [particles.material, particleTrailCoreMaterial]) {
+      const previous = {
+        depthWrite: material.depthWrite, blending: material.blending, blendDst: material.blendDst,
+        blendSrcAlpha: material.blendSrcAlpha, blendDstAlpha: material.blendDstAlpha
+      };
+      restorers.push(() => Object.assign(material, previous));
+      material.depthWrite = false;
+      material.blending = THREE.CustomBlending;
+      material.blendDst = THREE.OneFactor;
+      material.blendSrcAlpha = THREE.OneFactor;
+      material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+      snapshotAndAssignOperatorUniformValue(material.uniforms.uEnergyGain, energyGain, restorers);
+      snapshotAndAssignOperatorUniformValue(material.uniforms.uVapor, additions.blendMode === 'vapor' && !!feedbackState, restorers);
+    }
+  }
+  // A graph can fully particleize a solid Creator model. Temporarily switch
+  // visibility too, without changing the Creator state saved in the project.
+  if (feedbackState && parameters.particleizeProgress >= 0.995 && state.effectMode === 'particles' &&
+      state.particleizeProgress < 0.995 && particles && visibleModelRoot) {
+    const solidVisible = visibleModelRoot.visible;
+    const particlesVisible = particles.visible;
+    particles.visible = !getSelectedSceneModel()?.hidden && parameters.modelVisibility > 0;
+    visibleModelRoot.visible = false;
+    restorers.push(() => {
+      particles.visible = particlesVisible;
+      visibleModelRoot.visible = solidVisible;
+    });
+  }
   uniformSets.forEach((uniformSet) => {
     Object.entries(OPERATOR_POINT_SCALAR_UNIFORMS).forEach(([parameterName, uniformName]) => {
       if (parameters[parameterName] !== undefined) {
@@ -19018,6 +19647,20 @@ function applyOperatorPointResourceUniforms(pointsResource, additions = {}) {
     }
     if (feedbackState) {
       const feedbackEnabled = feedbackState.supported && feedbackState.enabled ? 1 : 0;
+      snapshotAndAssignOperatorUniformValue(uniformSet.uParticleTraits, feedbackState.traitTexture, restorers);
+      if (feedbackState.fluidGrid && feedbackState.params.fluid.densityGlow > 0) {
+        snapshotAndAssignOperatorUniformValue(uniformSet.uFluidField, feedbackState.fluidTexture, restorers);
+        snapshotAndAssignOperatorUniformValue(uniformSet.uFluidSize, feedbackState.fluidGrid, restorers);
+        snapshotAndAssignOperatorUniformValue(uniformSet.uCell, feedbackState.fluidCell, restorers);
+        snapshotAndAssignOperatorUniformValue(uniformSet.uFluidCenter, feedbackState.fluidCenter, restorers);
+        snapshotAndAssignOperatorUniformValue(uniformSet.uDensityGlow, feedbackState.params.fluid.densityGlow, restorers);
+      }
+      snapshotAndAssignOperatorUniformValue(uniformSet.uTraitEnabled, !!feedbackState.traitTexture, restorers);
+      snapshotAndAssignOperatorUniformValue(uniformSet.uTintEnabled, !!feedbackState.colors, restorers);
+      if (feedbackState.colors) {
+        snapshotAndAssignOperatorUniformValue(uniformSet.uTintLow, feedbackState.colors[0], restorers);
+        snapshotAndAssignOperatorUniformValue(uniformSet.uTintHigh, feedbackState.colors[1], restorers);
+      }
       snapshotAndAssignOperatorUniformValue(uniformSet.uFeedbackEnabled, feedbackEnabled, restorers);
       snapshotAndAssignOperatorUniformValue(
         uniformSet.uFeedbackPosition,
@@ -19123,6 +19766,7 @@ function createOperatorRenderPipeline(targetRenderer, renderCamera, targets, opt
   }
   const targetLeases = createOperatorPostTargetLeaseManager(targets, tracker);
   const feedbackController = createParticleFeedbackController(targetRenderer);
+  let isolatedVapor = false;
 
   const outputTarget = options.outputTarget ?? targetRenderer.getRenderTarget();
   const transparent = options.transparent ?? exportSettings.transparent;
@@ -19222,7 +19866,7 @@ function createOperatorRenderPipeline(targetRenderer, renderCamera, targets, opt
   return {
     ...feedbackController,
 
-    renderParticles({ nodeId = 'particle-render', points, camera: inputCamera } = {}) {
+    renderParticles({ nodeId = 'particle-render', points, camera: inputCamera, params = {} } = {}) {
       const startedAt = performance.now();
       if (!isOperatorResource(points, 'points')) {
         throw new Error('Particle Render requires a points resource.');
@@ -19233,7 +19877,10 @@ function createOperatorRenderPipeline(targetRenderer, renderCamera, targets, opt
       let handedOff = false;
       let trailDrawCount = 0;
       const activeCamera = inputCamera || renderCamera;
-      const restorePointUniforms = applyOperatorPointResourceUniforms(points);
+      const restorePointUniforms = applyOperatorPointResourceUniforms(points, params);
+      isolatedVapor = params.blendMode === 'vapor' && !!points.payload?.feedbackState &&
+        !!points.geometry?.userData.freeParticles && state.effectMode === 'particles' &&
+        !scene.background && !videoPlaneObjects.length && !imageSplatRoot?.visible && !realSplatRoot?.visible;
       syncParticleLightingUniforms();
       updateSceneModelSnapshotUniforms();
       updateModelBreakRootInverse();
@@ -19316,7 +19963,10 @@ function createOperatorRenderPipeline(targetRenderer, renderCamera, targets, opt
       if (!isOperatorResource(color, 'texture')) {
         throw new Error('Glow requires a texture resource.');
       }
-      if (!glowEnabled(params)) {
+      const sourcePoints = color.payload?.pointsResource;
+      const graphProgress = sourcePoints?.payload?.feedbackState && sourcePoints.payload.parameters?.particleizeProgress;
+      const bloom=sceneGlow({ ...params, particleizeProgress: graphProgress ?? state.particleizeProgress });
+      if (!bloom) {
         recordPass(startedAt, {
           nodeId,
           type: 'post.glow',
@@ -19343,100 +19993,23 @@ function createOperatorRenderPipeline(targetRenderer, renderCamera, targets, opt
       const compositeLease = glowLeases[glowLeases.length - 1];
       const temporaryGlowLeases = glowLeases.slice(0, -1);
 
-      const sourcePoints = color.payload?.pointsResource;
       const restorePointUniforms = applyOperatorPointResourceUniforms(sourcePoints, {
         glowRadius: Number(params.glowRadius ?? state.glowRadius),
         glowExposure: Number(params.glowExposure ?? state.glowExposure)
       });
-      const objectVisibility = [
-        [particles, particles?.visible ?? false],
-        [emissionParticles, emissionParticles?.visible ?? false],
-        [imageSplatParticles, imageSplatParticles?.visible ?? false],
-        [imageSplatMistParticles, imageSplatMistParticles?.visible ?? false],
-        [visibleModelRoot, visibleModelRoot?.visible ?? false],
-        [glowParticles, glowParticles?.visible ?? false],
-        [emissionGlowParticles, emissionGlowParticles?.visible ?? false],
-        [imageSplatGlowParticles, imageSplatGlowParticles?.visible ?? false]
-      ];
-      const previousPathVisible = cameraPathGroup.visible;
-      const previousLightHandlesVisible = lightHandleGroup.visible;
-      const previousTransformVisible = transformControls.visible;
-      const previousBackground = scene.background;
-      const previousBackgroundIntensity = scene.backgroundIntensity;
-      const restoreSnapshotsVisible = setSceneModelSnapshotsVisible(false);
-      const depthMaskVisibleModel =
-        Boolean(visibleModelRoot?.visible) &&
-        (state.effectMode === 'emission' ||
-          (state.effectMode === 'particles' && state.particleizeProgress < 0.995));
-      const restoreVisibleModelColorWrite = depthMaskVisibleModel ? setVisibleModelColorWrite(false) : null;
-      let trailGlowDrawCount = 0;
-
+      let trailGlowDrawCount;
       try {
-        if (particles) particles.visible = false;
-        if (emissionParticles) emissionParticles.visible = false;
-        if (imageSplatParticles) imageSplatParticles.visible = false;
-        if (imageSplatMistParticles) imageSplatMistParticles.visible = state.effectMode === 'image';
-        if (visibleModelRoot) visibleModelRoot.visible = depthMaskVisibleModel;
-        if (glowParticles) glowParticles.visible = state.effectMode === 'particles' || state.effectMode === 'morph';
-        if (emissionGlowParticles) {
-          emissionGlowParticles.visible = state.effectMode === 'emission' && state.emissionEnabled;
-        }
-        if (imageSplatGlowParticles) imageSplatGlowParticles.visible = state.effectMode === 'image';
-        cameraPathGroup.visible = false;
-        lightHandleGroup.visible = false;
-        transformControls.visible = false;
-        scene.background = null;
-        scene.backgroundIntensity = 0;
-
-        targetRenderer.setRenderTarget(passTargets.glowTarget);
-        setFullTargetViewport(targetRenderer, passTargets.glowTarget);
-        targetRenderer.setClearColor(0x000000, 0);
-        targetRenderer.clear(true, true, true);
-        applyAdaptiveParticleDensityForRender(
-          renderCamera,
-          Math.max(1, Math.round(passTargets.glowTarget.width || canvas.width || 1)),
-          Math.max(1, Math.round(passTargets.glowTarget.height || canvas.height || 1))
-        );
-        targetRenderer.render(scene, renderCamera);
-        trailGlowDrawCount = renderParticleTrailHistory(targetRenderer, renderCamera, sourcePoints, true);
+        trailGlowDrawCount=renderBloomSources(targetRenderer,renderCamera,passTargets.glowTarget,bloom,sourcePoints);
       } finally {
         restorePointUniforms();
-        scene.background = previousBackground;
-        scene.backgroundIntensity = previousBackgroundIntensity;
-        restoreVisibleModelColorWrite?.();
-        restoreSnapshotsVisible();
-        objectVisibility.forEach(([object, visible]) => {
-          if (object) object.visible = visible;
-        });
-        cameraPathGroup.visible = previousPathVisible;
-        lightHandleGroup.visible = previousLightHandlesVisible;
-        transformControls.visible = previousTransformVisible;
       }
-
-      const blurredTargets = blurGlowTextureFor(targetRenderer, passTargets, params);
-      const bloomDriver = state.effectMode === 'emission'
-        ? state.emissionGlow
-        : state.effectMode === 'image'
-          ? state.imageSplatGlow
-          : Number(params.glowExposure ?? state.glowExposure);
-      const bloomShape = normalizedGlowDriver(bloomDriver);
-      const bloomStrength = state.effectMode === 'emission'
-        ? THREE.MathUtils.clamp(0.24 + bloomShape * 1.28, 0.24, 1.65)
-        : state.effectMode === 'image'
-          ? THREE.MathUtils.clamp(0.26 + bloomShape * 1.38, 0.26, 1.9)
-          : THREE.MathUtils.clamp(0.18 + bloomShape * 1.5, 0.18, 1.85);
-      const bloomAlpha = state.effectMode === 'emission'
-        ? THREE.MathUtils.clamp(0.004 + bloomShape * 0.16, 0.004, 0.18)
-        : state.effectMode === 'image'
-          ? THREE.MathUtils.clamp(0.005 + bloomShape * 0.18, 0.005, 0.2)
-          : THREE.MathUtils.clamp(0.006 + bloomShape * 0.2, 0.006, 0.22);
-
+      const blurredTargets = blurGlowTextureFor(targetRenderer, passTargets, bloom.radius, params);
       operatorGlowMaterial.uniforms.uBaseTexture.value = color.texture;
       operatorGlowMaterial.uniforms.uBloomSourceTexture.value = passTargets.glowTarget.texture;
       operatorGlowMaterial.uniforms.uBloomTexture.value = blurredTargets.medium.texture;
       operatorGlowMaterial.uniforms.uBloomWideTexture.value = blurredTargets.wide.texture;
-      operatorGlowMaterial.uniforms.uBloomStrength.value = bloomStrength;
-      operatorGlowMaterial.uniforms.uBloomAlpha.value = bloomAlpha;
+      operatorGlowMaterial.uniforms.uBloomStrength.value = bloom.strength;
+      operatorGlowMaterial.uniforms.uBloomAlpha.value = bloom.alpha;
       renderFullscreenWith(targetRenderer, operatorGlowMaterial, passTargets.glowCompositeTarget);
 
       const output = createColorResource(nodeId, 'color', passTargets.glowCompositeTarget, {
@@ -19626,13 +20199,15 @@ function createOperatorRenderPipeline(targetRenderer, renderCamera, targets, opt
       return output;
     },
 
-    output({ nodeId = 'viewport-output', color } = {}) {
+    output({ nodeId = 'viewport-output', color, params = {} } = {}) {
       const startedAt = performance.now();
       if (!isOperatorResource(color, 'texture')) {
         throw new Error('Viewport Output requires a texture resource.');
       }
       try {
         operatorOutputMaterial.uniforms.uColorTexture.value = color.texture;
+        operatorOutputMaterial.uniforms.uColorRetention.value = THREE.MathUtils.clamp(Number(params.colorRetention) || 0, 0, 1);
+        operatorOutputMaterial.uniforms.uIsolatedVapor.value = isolatedVapor;
         operatorOutputMaterial.uniforms.uToneExposure.value = targetRenderer.toneMappingExposure;
         operatorOutputMaterial.uniforms.uTransparentOutput.value = transparent ? 1 : 0;
         applyOutputViewport();
@@ -19787,12 +20362,28 @@ function animate() {
   requestAnimationFrame(animate);
   const frameStartedAt = performance.now();
   const delta = Math.min(clock.getDelta(), 0.05);
+  // Offline pure-particle renders are driven by explicit frame requests.
+  // Running a parallel viewport would allocate a second simulation at t=0.
+  if (exportSettings.hideUi && initialSourcePreset && particleSource) return;
+  if (['composite','modeling'].includes(document.body.dataset.workspaceView)) return;
 
   if (mainWebglContextLost) {
     smoothPerfStat('frameMs', performance.now() - frameStartedAt);
     return;
   }
 
+  // A paused, timeline-only emitter has no wall-clock work. Do not resubmit
+  // half a million sprites while another window is rendering an offline plate.
+  // Keep orbit damping and any pending fixed-step seek alive until settled.
+  const canRest = particleSource && initialModelReady && !cameraAnimation.playing && !state.autoRotate &&
+    !state.speed && !state.handControlEnabled && !videoPlaneObjects.length && !transformControls.dragging &&
+    !imageSplatRoot?.visible && !realSplatRoot?.visible && !exportSettings.autoDissolve &&
+    state.effectMode==='particles' && independentFeedback(operatorGraphDocument)?.params.timeSource==='timeline';
+  if (canRest && !freeFrameDirty && !freeTimelineDebt) {
+    orbit.update();
+    if(!freeFrameDirty)return;
+  }
+  freeFrameDirty=!canRest;
   advanceSceneModelFlowPhases(delta);
   emissionUniforms.uTime.value += delta;
   imageSplatUniforms.uTime.value += delta;
@@ -19803,8 +20394,8 @@ function animate() {
   }
 
   if (cameraAnimation.playing) {
-    const nextTime = cameraAnimation.time + delta;
-    setCameraTime(nextTime > cameraAnimation.duration ? 0 : nextTime, true);
+    const nextTime = cameraAnimation.time + delta * cameraAnimation.direction;
+    setCameraTime(THREE.MathUtils.euclideanModulo(nextTime, cameraAnimation.duration), true);
   }
 
   advanceModelAnimation(delta);
@@ -19868,7 +20459,19 @@ function stabilizeSceneModelTransformsForRender() {
   scene.updateMatrixWorld(true);
 }
 
+// Initialize timeline feedback through the same tick-zero rendering path
+// whether the first request is frame one or a seek deep into the animation.
 function renderStudioFrame(timeSeconds = 0, dissolve, cameraTimeSeconds = timeSeconds, frameOptions = {}) {
+  const geometry = particles?.geometry;
+  const fresh = geometry?.userData.freeParticles && !frameOptions.useCurrentFlowPhase &&
+    !primedFrameSources.has(geometry) && independentFeedback(operatorGraphDocument)?.params.timeSource === 'timeline';
+  if (fresh && cameraTimeSeconds > 0) renderStudioSample(0, undefined, 0, { evaluateTimeline:false }, true);
+  const result = renderStudioSample(timeSeconds, dissolve, cameraTimeSeconds, frameOptions);
+  if (fresh) primedFrameSources.add(geometry);
+  return result;
+}
+
+function renderStudioSample(timeSeconds, dissolve, cameraTimeSeconds, frameOptions, prime=false) {
   const cameraFrameTime = THREE.MathUtils.clamp(Number(cameraTimeSeconds) || 0, 0, cameraAnimation.duration);
   const previousFlowPhase = uniforms.uTime.value;
   const previousDeterministicFlowRenderTime = deterministicFlowRenderTime;
@@ -19911,6 +20514,19 @@ function renderStudioFrame(timeSeconds = 0, dissolve, cameraTimeSeconds = timeSe
     Math.round(previousRenderSize.x) !== exportResolution.width ||
     Math.round(previousRenderSize.y) !== exportResolution.height ||
     Math.abs(previousPixelRatio - EXPORT_RENDER_PIXEL_RATIO) > 0.0001;
+  // setPixelRatio alone does not update shader point diameters. Export in
+  // physical pixels on HiDPI displays, just like the separate video renderer.
+  const savedStudioPixelRatio = studioPixelRatio;
+  const pixelRatios = new Map();
+  if (savedStudioPixelRatio !== EXPORT_RENDER_PIXEL_RATIO) {
+    studioPixelRatio = EXPORT_RENDER_PIXEL_RATIO;
+    scene.traverse(object => {
+      const uniform = object.material?.uniforms?.uPixelRatio;
+      if (!uniform || pixelRatios.has(uniform)) return;
+      pixelRatios.set(uniform, uniform.value);
+      uniform.value = EXPORT_RENDER_PIXEL_RATIO;
+    });
+  }
   const restoreHelpers = setEditorHelpersVisible(false);
   try {
     if (shouldResizeForExport) {
@@ -19920,7 +20536,10 @@ function renderStudioFrame(timeSeconds = 0, dissolve, cameraTimeSeconds = timeSe
     }
     const renderCamera = configureOutputCamera(outputFrameCamera, exportResolution.aspect, cameraFrameTime);
     executeStudioOperatorGraphFrame({
-      scope: 'export-frame',
+      scope: frameOptions.useCurrentFlowPhase && independentFeedback(operatorGraphDocument)?.params.timeSource !== 'timeline'
+        ? (cameraViewLocked ? 'camera-view' : 'viewport') : 'export-frame',
+      elapsedSeconds: frameOptions.useCurrentFlowPhase ? undefined : timeSeconds,
+      timelineSeconds: cameraFrameTime,
       simulationTime: uniforms.uTime.value,
       feedbackRenderer: renderer,
       renderCamera,
@@ -19967,16 +20586,21 @@ function renderStudioFrame(timeSeconds = 0, dissolve, cameraTimeSeconds = timeSe
         }
       }
     });
-    return canvas.toDataURL('image/png');
+    if (!prime) return canvas.toDataURL('image/png');
+    const gl=renderer.getContext();
+    gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
   } finally {
     deterministicFlowRenderTime = previousDeterministicFlowRenderTime;
     uniforms.uTime.value = previousFlowPhase;
+    studioPixelRatio = savedStudioPixelRatio;
+    pixelRatios.forEach((value, uniform) => { uniform.value = value; });
     if (shouldResizeForExport) {
       renderer.setPixelRatio(previousPixelRatio);
       renderer.setSize(previousRenderSize.x, previousRenderSize.y, false);
       resizePostTargets();
     }
     restoreHelpers();
+    invalidateFreeFrame();
   }
 }
 
@@ -20112,24 +20736,64 @@ function getPerformanceStats() {
 
 async function runStudioAutomation(method, params = {}) {
   const status = () => ({
-    ready: initialModelReady && Boolean(particles),
+    ready: initialModelReady && Boolean(particles || modelingWorkspace?.active() || liveCompositeWorkspace?.getStats().active) &&
+      !projectOperation && !fileDropBusy && !undoHistory.restoring && !modelingWorkspace?.busy() && !liveCompositeWorkspace?.getStats().exporting,
+    workspace: document.body.dataset.workspaceView,
+    project: { scope:activeProjectScope(), name:studioSession.names[activeProjectScope()],dirty:studioSession.dirty(activeProjectScope()) },
+    modeling: modelingWorkspace?.getStats(),
     mode: operatorGraphDocument?.metadata?.mode || 'creator',
     selectedModelId: selectedSceneModelId,
     models: sceneModelObjects.map((record) => ({ id: record.id, name: record.name, hidden: record.hidden, transform: record.transform, selected: record.id === selectedSceneModelId })),
     options: captureKeyframeOptions(),
     camera: captureCameraSnapshot(),
     keyframes: { camera: cameraAnimation.keyframes.length, parameters: parameterKeyframes.length },
-    canUndo: undoHistory.past.length > 0
+    canUndo: modelingWorkspace?.active() ? modelingWorkspace.canUndo() : liveCompositeWorkspace?.getStats().active ? liveCompositeWorkspace.canUndo() :
+      document.body.dataset.workspaceView==='graph' ? !document.querySelector('#operatorGraphUndo')?.disabled : undoHistory.past.length > 0
   });
   if (method === 'status') return status();
+  if (method === 'scene_catalog') {
+    if (params.support!=null) {
+      const { supportReport } = await import('./core/studio-capabilities.js');
+      return supportReport(params.support);
+    }
+    return sceneCatalog();
+  }
+  if (method === 'scene_read') return modelingWorkspace.readScene();
+  if (method === 'scene_progress')return modelingWorkspace.progress(params.ticket);
+  if (method === 'scene_cancel')return modelingWorkspace.cancelJob(params.ticket);
+  if (modelingWorkspace?.busy() || projectOperation || undoHistory.restoring || fileDropBusy || liveCompositeWorkspace?.getStats().exporting) {
+    throw Error('编辑器正忙，请稍后重试。');
+  }
+  if (method === 'scene_apply')return modelingWorkspace.applyPlan(params);
+  if (method === 'scene_preview') return modelingWorkspace.inspect(params);
+  if (method === 'scene_export') return modelingWorkspace.automationExport(params);
+  if (method === 'scene_import') {
+    const response=await fetch(params.url);
+    if(!response.ok)throw Error('无法读取建模 GLB。');
+    return modelingWorkspace.importAsset(new File([await response.blob()],params.name,{type:'model/gltf-binary'}),params);
+  }
+  if (method === 'undo' || method === 'redo') {
+    const redo=method==='redo', editor=modelingWorkspace?.active()?modelingWorkspace:liveCompositeWorkspace?.getStats().active?liveCompositeWorkspace:null;
+    const graph=document.body.dataset.workspaceView==='graph';
+    const graphBtn=document.getElementById(redo?'operatorGraphRedo':'operatorGraphUndo');
+    const enabled=editor?editor[redo?'canRedo':'canUndo']():graph?!graphBtn?.disabled:!!(redo?undoHistory.future:undoHistory.past).length;
+    if (!enabled)throw Error('当前工作区没有可'+(redo?'重做':'撤销')+'的操作。');
+    if (editor)editor[method]();
+    else if(graph)graphBtn.click();
+    else if (!await undoLastAction(redo))throw Error('历史恢复失败。');
+    return status();
+  }
+  if (modelingWorkspace?.active() && method==='render_frame') {
+    throw Error('当前是建模工作区，请使用 scene_preview（帧号）而非渲染隐藏的粒子场景。');
+  }
+  if (modelingWorkspace?.active() && ['set_options','set_camera','apply_style','import_model','select_model'].includes(method)) {
+    throw Error('当前是建模工作区，请使用 scene_apply 或 scene_import。');
+  }
   if (!initialModelReady) throw new Error('Renderer is still loading. Poll status until ready=true.');
   if (method === 'get_graph') return captureOperatorGraphDocument();
   if (method === 'select_model') {
     if (!sceneModelObjects.some((record) => record.id === params.id)) throw new Error('Model ID was not found. Read status for current IDs.');
     await activateSceneModel(params.id);
-  } else if (method === 'undo') {
-    if (!undoHistory.past.length) throw new Error('Undo history is empty.');
-    await undoLastAction();
   } else if (method === 'set_options' || method === 'apply_style') {
     if (operatorGraphDocument?.metadata?.mode === 'graph') throw new Error('Parameter automation edits Creator mode. Switch to Creator before applying parameters; the graph is left unchanged.');
     recordUndoStep(method === 'apply_style' ? 'AI：应用消散风格' : 'AI：调整参数');
@@ -20159,7 +20823,8 @@ async function runStudioAutomation(method, params = {}) {
     const previousDissolve = state.dissolve;
     const width = params.width ?? 960, height = params.height ?? 540;
     try {
-      setExportResolution(width, height);
+      // A one-off PNG request is independent of the selected video format.
+      setExportResolution(width, height, undefined, 'mov');
       return { width, height, dataUrl: renderStudioFrame(params.time ?? 0, params.dissolve, cameraAnimation.time, {
         evaluateTimeline: false,
         useCurrentFlowPhase: params.time === undefined
@@ -20191,7 +20856,9 @@ window.particleStudio = {
   renderFrame: renderStudioFrame,
   renderFrameAsync: renderStudioFrameAsync,
   prepareExportFrame,
-  undo: undoLastAction,
+  undo: () => undoLastAction(),
+  redo: () => undoLastAction(true),
+  canRedo: () => undoHistory.future.length > 0 && !undoHistory.restoring,
   canUndo: () => undoHistory.past.length > 0 && !undoHistory.restoring,
   checkpointUndo: (label = '编辑') => recordUndoStep(label),
   setOptions: (options, updateUi = false) => applyOptionsSnapshot(options, updateUi),
@@ -20392,6 +21059,8 @@ window.particleStudio = {
     transform: captureImageSplatTransform()
   }),
   setSceneModels: (sceneModels = {}) => importSceneModels(sceneModels),
+  setParticleSource,
+  getParticleSource: () => particleSource ? { ...particleSource } : null,
   getSceneModels: () => serializeSceneModels(),
   getFlowRuntimeState: () => ({
     activeId: selectedSceneModelId,
@@ -20498,7 +21167,7 @@ window.particleStudio = {
     return cameraPreviewUi.canvas?.toDataURL('image/png') || '';
   },
   setCameraPreviewVisible: (value) => setCameraPreviewVisible(value),
-  getCameraPreviewVisible: () => cameraPreviewVisible,
+  getCameraPreviewVisible: () => isPreviewVisible(),
   setCameraViewLocked: (value) => setCameraViewLocked(value),
   getCameraPreviewPose: () => {
     const previewCamera = configureCameraPreviewCamera(getExportResolution().aspect);
@@ -20598,10 +21267,19 @@ window.particleStudio = {
       : null,
     visible: transformControls.visible
   }),
-  captureProject: () => captureProjectDocument(),
-  captureRecoveryProject: () => prepareDesktopProjectDocument(captureProjectDocument()),
+  captureProject: () => captureActiveProject(),
+  getModelingDocument: () => modelingWorkspace?.getDocument(),
+  getModelingStats: () => modelingWorkspace?.getStats(),
+  getFileDropState: () => ({busy:fileDropBusy,result:lastFileDropResult}),
+  getLiveCompositeDocument: () => liveCompositeWorkspace?.getDocument(),
+  setLiveCompositeDocument: (document) => liveCompositeWorkspace?.setDocument(document),
+  importCompositeAsset: (descriptor, nodeId) => liveCompositeWorkspace?.importAsset(descriptor, nodeId),
+  setCompositeNodeParams: (id, params) => liveCompositeWorkspace?.setNodeParams(id, params),
+  renderCompositeFrame: (time, width, height, target) => liveCompositeWorkspace?.renderFrame(time, width, height, target),
+  getCompositeStats: () => liveCompositeWorkspace?.getStats(),
+  captureRecoveryProject: () => prepareDesktopProjectDocument(captureActiveProject()),
   saveProject: (saveAs = false) => saveProjectFromUi(Boolean(saveAs)),
-  applyProject: (document) => applyProjectDocument(document),
+  applyProject: (document, name='') => applyProjectDocument(document, {name,linked:!!name}),
   getSceneHitTestDebug: () => {
     const result = {
       cameraPathVisible: cameraPathGroup.visible,
@@ -20954,14 +21632,10 @@ HAND_CONTROL_NUMERIC_FIELDS.forEach((key) => {
 
 controlsUi.cameraType?.addEventListener('change', () => {
   setCameraType(controlsUi.cameraType.value);
-  if (controlsUi.exportFormat) {
-    if (state.cameraType === 'panorama') {
-      controlsUi.exportFormat.value = 'mp4-360';
-    } else if (controlsUi.exportFormat.value === 'mp4-360') {
-      controlsUi.exportFormat.value = 'mp4';
-    }
-    syncExportFormatUi();
-  }
+  if (state.cameraType === 'panorama') controlsUi.exportFormat.value = 'mp4-360';
+  else if (controlsUi.exportFormat.value === 'mp4-360') controlsUi.exportFormat.value = 'mp4';
+  syncExportFormatUi();
+  commitOutputSize();
 });
 
 controlsUi.exportFormat?.addEventListener('change', () => {
@@ -20969,9 +21643,10 @@ controlsUi.exportFormat?.addEventListener('change', () => {
     setCameraType('panorama');
   } else if (state.cameraType === 'panorama') {
     // Choosing an ordinary format must leave 360 mode, not silently select it again.
-    setCameraType('perspective', { preserveResolution: true });
+    setCameraType('perspective');
   }
   syncExportFormatUi();
+  commitOutputSize();
 });
 syncExportFormatUi();
 
@@ -20993,25 +21668,25 @@ outputUi.cameraDisplaySize?.addEventListener('change', () => {
   syncCameraSettingsFromState(true);
 });
 
-['input', 'change'].forEach((eventName) => {
-  controlsUi.exportWidth?.addEventListener(eventName, () => {
-    updateCameraPreviewLayout(true);
-    setCameraPreviewDirty();
-  });
-  controlsUi.exportHeight?.addEventListener(eventName, () => {
-    updateCameraPreviewLayout(true);
-    setCameraPreviewDirty();
-  });
-  controlsUi.exportFps?.addEventListener(eventName, () => {
-    renderTimelineFrameTicks();
-    outputUi.timeline.value = formatTimelineOutput();
-  });
+function commitOutputSize() {
+  setExportResolution(controlsUi.exportWidth.value, controlsUi.exportHeight.value);
+}
+controlsUi.exportWidth.addEventListener('change', commitOutputSize);
+controlsUi.exportHeight.addEventListener('change', commitOutputSize);
+controlsUi.exportFps.addEventListener('change', () => {
+  controlsUi.exportFps.value = getTimelineFps();
+  refreshCameraTimeline();
+  setCameraTime(getSceneGrid().snap(cameraAnimation.time), false);
+});
+controlsUi.exportFps.addEventListener('input', () => {
+  renderTimelineFrameTicks();
+  outputUi.timeline.value = formatTimelineOutput();
 });
 
 controlsUi.timeline.addEventListener('input', () => {
   cameraAnimation.playing = false;
   updatePlayButton();
-  setCameraTime(Number(controlsUi.timeline.value), true);
+  setCameraTime(getSceneGrid().snap(controlsUi.timeline.value), true);
 });
 
 controlsUi.duration.addEventListener('change', () => {
@@ -21072,16 +21747,7 @@ projectUi.input?.addEventListener('change', async () => {
   if (!file) {
     return;
   }
-  try {
-    setStatus('Opening project');
-    const document = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
-    await applyProjectDocument(document);
-    currentProjectName = file.name;
-    syncProjectName();
-  } catch (error) {
-    console.error(error);
-    setStatus('Project open failed');
-  }
+  await openProjectFromUi(file);
 });
 
 controlsUi.moveImageSplat?.addEventListener('click', () => {
@@ -21199,10 +21865,10 @@ lightsUi.rotate?.addEventListener('click', () => setSelectedLightMode('rotate'))
 
 const UNDO_SKIPPED_CONTROL_IDS = new Set([
   'timeline',
+  'workspaceCurrentFrame',
   'playTimeline',
   'toggleCameraView',
   'exportMov',
-  'exportFormat',
   'saveProject',
   'openProject',
   'projectInput',
@@ -21233,15 +21899,20 @@ const UNDO_SKIPPED_CONTROL_IDS = new Set([
 
 function getUndoableControl(target) {
   const control = target?.closest?.('input, select, button');
-  if (!control || UNDO_SKIPPED_CONTROL_IDS.has(control.id) || control.disabled) {
+  if (!control?.closest('.workspace-outliner-pane,.workspace-properties-pane,.workspace-timeline-dock') ||
+      control.closest('.studio-pins,.pf-field') || control.type === 'file' ||
+      UNDO_SKIPPED_CONTROL_IDS.has(control.id) || control.disabled || control.readOnly) {
     return null;
   }
   if (control.tagName === 'BUTTON') {
-    const mutatingButton = control.classList.contains('keyframe-dot') ||
+    const mutatingButton = control.matches('.keyframe-dot,.scene-camera-visibility,.scene-camera-enable,.scene-camera-item') ||
       control.hasAttribute('data-preset') ||
       control.hasAttribute('data-effect-mode') ||
       new Set([
         'resetCamera',
+        'addSceneCamera',
+        'duplicateSceneCamera',
+        'deleteSceneCamera',
         'addKeyframe',
         'clearKeyframes',
         'duplicateSceneModel',
@@ -21259,10 +21930,47 @@ function getUndoableControl(target) {
   return control;
 }
 
-document.addEventListener('pointerdown', (event) => {
+// Do not consume redo on focus, an untouched slider, transport, graph search,
+// or a cancelled dialog. Capture before the browser changes an input's value;
+// commit once only when this editing gesture actually produces an input.
+const pendingSceneEdits = new WeakMap();
+const fieldValues = new WeakMap();
+document.addEventListener('focusin', event => {
+  if (event.target.matches?.('input[type=number],input[type=text]')) fieldValues.set(event.target,event.target.value);
+},true);
+function stageSceneEdit(event) {
   const control = getUndoableControl(event.target);
-  if (control) {
-    recordUndoStep(control.title || control.id || '参数调整');
+  if (!control || control.tagName === 'BUTTON') return;
+  if (event.type === 'focusin' && pendingSceneEdits.has(control)) return;
+  pendingSceneEdits.set(control, {
+    snapshot: stageUndo(control.title || control.id || '参数调整'),
+    value: control.type==='checkbox' ? control.checked : control.value
+  });
+}
+function commitSceneEdit(event) {
+  const control = getUndoableControl(event.target);
+  if (!control || control.tagName === 'BUTTON') return;
+  // Number and text boxes are drafts until change (blur or Enter). Editing
+  // and then reverting a draft must not invalidate an unrelated redo branch.
+  if (event.type==='input' && !['range','color'].includes(control.type)) return;
+  const edit = pendingSceneEdits.get(control) || {};
+  const value = control.type==='checkbox' ? control.checked : control.value;
+  if (!edit.committed && edit.value !== value) {
+    edit.committed = recordUndoStep(control.title || control.id || '参数调整', edit.snapshot);
+    pendingSceneEdits.set(control, edit);
+  }
+  if (event.type === 'change') pendingSceneEdits.delete(control);
+}
+document.addEventListener('pointerdown', stageSceneEdit, true);
+document.addEventListener('focusin', stageSceneEdit, true);
+document.addEventListener('input', commitSceneEdit, true);
+document.addEventListener('change', commitSceneEdit, true);
+document.addEventListener('focusout', event => pendingSceneEdits.delete(event.target), true);
+document.addEventListener('click', event => {
+  const control = getUndoableControl(event.target);
+  if (control?.tagName === 'BUTTON') {
+    if (control.id === 'clearKeyframes' && !Number(controlsUi.keyframeCount.value)) return;
+    recordUndoStep(control.title || control.textContent.trim() || control.id || '编辑');
   }
 }, true);
 
@@ -21276,50 +21984,64 @@ window.addEventListener('contextmenu', (event) => {
   }
 }, { capture: true });
 
-document.addEventListener('focusin', (event) => {
-  const control = getUndoableControl(event.target);
-  if (control && control.tagName !== 'BUTTON') {
-    recordUndoStep(control.id || '参数调整');
-  }
-}, true);
+function focusStudioViewport() {
+  const workspace = document.body.dataset.workspaceView;
+  const viewport = workspace === 'modeling' ? modelingWorkspace.canvas :
+    workspace === 'composite' ? liveCompositeWorkspace.root.querySelector('.lc-stage')
+    : workspace === 'graph' ? document.querySelector('.operator-graph-viewport') : canvas;
+  viewport?.focus({ preventScroll: true });
+}
 
 window.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.target.closest?.('dialog,[role="menu"]') || document.querySelector('dialog[open]')) return;
   const key = event.key.toLowerCase();
+  const editing = isEditingField(event.target);
+  const modifier = event.ctrlKey || event.metaKey;
+  const workspace = document.body.dataset.workspaceView;
+  const consume = () => { event.preventDefault(); event.stopPropagation(); };
 
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-    event.preventDefault();
-    event.stopPropagation();
-    void saveProjectFromUi(event.shiftKey);
+  if (!event.altKey && modifier && ['s', 'o', 'k', 'n'].includes(key) && !modalTransform) {
+    consume();
+    if (event.repeat) return;
+    if (editing) event.target.blur();
+    if (key === 'k' || key === 'n') studioShell?.open(key === 'n' ? 'new' : 'search');
+    else studioShell?.run(key === 's' ? (event.shiftKey ? 'save-as' : 'save') : 'open');
     return;
   }
-
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'o') {
-    event.preventDefault();
-    event.stopPropagation();
-    void openProjectFromUi();
+  if (editing) {
+    if (!modifier && !event.altKey && (key === 'escape' || (key === 'enter' && event.target.matches('input[type=number]')))) {
+      consume();
+      if (key === 'escape' && fieldValues.has(event.target)) {
+        event.target.value = fieldValues.get(event.target);
+      }
+      event.target.blur();
+      focusStudioViewport();
+    }
     return;
   }
-
-  // Graph owns its editing shortcuts. Keep project save/open global, but do not
-  // undo Creator state or start invisible 3D transforms while editing nodes.
-  if (document.body.classList.contains('operator-graph-mode')) return;
-
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
-    event.preventDefault();
-    event.stopPropagation();
-    void undoLastAction();
+  if (modifier && !event.altKey && (key === 'z' || key === 'y') && !modalTransform) {
+    consume();
+    studioShell?.run(key === 'y' || event.shiftKey ? 'redo' : 'undo');
     return;
   }
-
-  const tagName = document.activeElement?.tagName?.toLowerCase();
-  if (tagName === 'input' || tagName === 'textarea' || tagName === 'select') {
+  if (workspace === 'modeling' && modifier && (key === 'd' || key === 'f')) return modelingWorkspace.shortcut(event);
+  if (modifier || event.altKey || workspace === 'graph') return;
+  if (key === 'f1') { consume(); showWorkspaceHelp(); return; }
+  if (!initialModelReady || projectOperation || undoHistory.restoring || fileDropBusy ||
+      controlsUi.exportMov.disabled || liveCompositeWorkspace?.getStats().exporting) return;
+  const cmd = transportCommand(event);
+  if (cmd && !modalTransform && !timelineMarkerDrag &&
+      !event.target.closest?.('.lc-graph, [role=menu], .workspace-menu-popup') &&
+      !(event.code === 'Space' && event.target.closest?.('button,summary,a,[role=button]'))) {
+    consume();
+    if (workspace === 'composite') liveCompositeWorkspace.transport(cmd);
+    else if (workspace === 'modeling') modelingWorkspace.transport(cmd);
+    else sceneTransport(cmd);
     return;
   }
-
-  if (event.ctrlKey || event.metaKey || event.altKey) {
-    return;
-  }
+  if (workspace === 'composite') return;
+  if (workspace === 'modeling') return modelingWorkspace.shortcut(event);
 
   const hasTransformSelection = getTransformShortcutTarget() !== 'none';
   if (!hasTransformSelection) {
@@ -21513,6 +22235,77 @@ morphUi.dropZone?.addEventListener('drop', (event) => {
   }
 });
 
+function dropZoneKind(target){
+  if(target?.closest?.('#worldDropZone'))return 'world';
+  if(target?.closest?.('#morphTargetDropZone'))return 'morph';
+  return 'main';
+}
+const fileDropUi=installFileDrop({
+  describe(target){
+    if(projectOperation||fileDropBusy||!initialModelReady||undoHistory.restoring||controlsUi.exportMov.disabled||modelingWorkspace?.busy()||liveCompositeWorkspace?.getStats().exporting)return '正在加载、导入或导出，请等待完成后再拖入。';
+    if(dropZoneKind(target)==='world')return 'HDR / EXR → 环境灯光；PMS → 打开工程';
+    if(dropZoneKind(target)==='morph')return '模型 → 变形目标；PMS → 打开工程';
+    if(document.body.dataset.workspaceView==='modeling')return 'SVG → 可编辑轮廓；PMSKIT → 组件库；GLB → 添加动画\nJSON → 检查配方；PMS → 打开工程';
+    if(document.body.dataset.workspaceView==='composite'){
+      const card=target?.closest?.('.lc-node');
+      if(card?.querySelector('.lc-node-head small')?.textContent==='MEDIA')return `图片 / 视频将替换：${card.querySelector('.lc-node-head strong').textContent}\n拖到空白处则作为新素材导入。`;
+      return 'PMS → 打开工程；模型 → 3D 布局\n图片 / 视频 → 合成素材；拖到媒体节点可替换该素材，空白处导入并叠加。';
+    }
+    return 'PMS → 打开工程；模型 → 追加到场景\n图片 → 图片点云；视频 → 视频平面；HDR / EXR → 环境灯光';
+  },
+  async onDrop(files,{target,directories}){
+    if(fileDropBusy){showStatusToast('上一批文件仍在导入，请稍后再试。','warning');return;}
+    lastFileDropResult=null;
+    try{
+      if(projectOperation||!initialModelReady||undoHistory.restoring||controlsUi.exportMov.disabled||modelingWorkspace?.busy()||liveCompositeWorkspace?.getStats().exporting)throw new Error('正在加载或导出，请等待完成后再拖入文件。');
+      const directoryNames=new Set(directories),metadata=files.map(file=>({name:file.name,isDirectory:directoryNames.has(file.name)}));
+      for(const name of directories)if(!metadata.some(file=>file.name===name))metadata.push({name,isDirectory:true});
+      const workspace=document.body.dataset.workspaceView,plan=planFileDrop(metadata,{workspace,zone:dropZoneKind(target)});
+      if(!plan.accepted.length)throw new Error(`没有可导入的文件。请拖入 PMS、模型、图片或视频，目录需先展开。${plan.rejected.length?' 未导入：'+plan.rejected.map(f=>f.name).join('、'):''}`);
+      fileDropBusy=true;
+      fileDropUi.setBusy(true,plan.accepted.map(entry=>entry.name).join('、'));
+      if(plan.mode==='form-design'){
+        const ok=await modelingWorkspace.importDesign(files[0]);
+        lastFileDropResult={ok,mode:'form-design',count:1,name:files[0].name};return;
+      }
+      if(plan.mode==='shot-plan'){
+        const ok=await modelingWorkspace.inspectPlanFile(files[0]);
+        lastFileDropResult={ok,mode:'shot-plan',count:1,name:files[0].name};
+        return;
+      }
+      if(plan.mode==='project'){
+        if(!window.confirm(`打开“${files[0].name}”会替换当前工程。请先保存需要保留的修改，是否继续？`)){lastFileDropResult={ok:false,cancelled:true};return;}
+        const result=await openProjectFromUi(files[0]);if(!result?.ok)throw new Error(result?.error||'工程打开失败');
+        lastFileDropResult={ok:true,mode:'project',count:1,name:files[0].name};showStatusToast(`已打开工程：${files[0].name}`,'success');return;
+      }
+      let count=0;const failed=[];
+      const composite=plan.mode==='composite'?plan.accepted.filter(e=>['image','video'].includes(e.kind)):[];
+      if(composite.length){
+        await liveCompositeWorkspace.importDroppedFiles(composite.map(e=>files[e.index]),target?.closest?.('.lc-node')?.dataset.id);
+        count+=composite.length;
+      }
+      for(const entry of plan.accepted.filter(e=>!composite.includes(e))){
+        const file=files[entry.index];
+        if(workspace==='modeling'&&/\.glb$/i.test(file.name)) {
+          await modelingWorkspace.importAsset(file);
+          count++;
+          continue;
+        }
+        if(['modeling','composite','graph'].includes(workspace))document.querySelector('[data-workspace-mode="layout"]')?.click();
+        recordUndoStep(`拖入 ${file.name}`);
+        if(plan.mode==='morph')await loadMorphTargetFile(file);
+        else if(entry.kind==='world')await loadWorldFile(file);
+        else await loadAssetFile(file,{importMode:'append'});
+        if(/failed/i.test(statusText.textContent))failed.push(file.name);else count++;
+      }
+      const skipped=plan.rejected.map(e=>e.name),details=[skipped.length?`跳过：${skipped.join('、')}`:'',failed.length?`读取失败：${failed.join('、')}`:''].filter(Boolean).join('；');
+      lastFileDropResult={ok:failed.length===0&&skipped.length===0,count,skipped,failed};setStatus('Ready');
+      showStatusToast(`已导入 ${count} 个文件${details?'；'+details:''}`,details?'warning':'success');
+    }catch(error){lastFileDropResult={ok:false,error:error.message||String(error)};showStatusToast(lastFileDropResult.error,'error');}
+    finally{fileDropBusy=false;fileDropUi.setBusy(false);}
+  }
+});
+
 function resizeRenderer() {
   const size = getMainCanvasCssSize();
   camera.aspect = size.aspect;
@@ -21525,6 +22318,7 @@ function resizeRenderer() {
   imageSplatUniforms.uPixelRatio.value = studioPixelRatio;
   realSplatPointUniforms.uPixelRatio.value = studioPixelRatio;
   renderTimelineFrameTicks();
+  updatePreviewVisibility();
   updateCameraPreviewLayout(true);
   setCameraPreviewDirty();
 }
@@ -21565,7 +22359,7 @@ function applyFlowQuickAction(label, values) {
 }
 
 document.querySelector('#previewFlow')?.addEventListener('click', () => {
-  applyFlowQuickAction('已预览当前模型的消散；拖动进度查看完整过程', createFlowPreviewOptions(state));
+  applyFlowQuickAction('已应用消散 · 拖动进度查看过程', createFlowPreviewOptions(state));
 });
 
 document.querySelector('#toggleFlowMotion')?.addEventListener('click', () => {

@@ -17,7 +17,7 @@ try {
   const profile = await mkdtemp(path.join(outputDir, 'profile-'));
   electronApp = await electron.launch({
     executablePath,
-    args: ['.', `--user-data-dir=${profile}`],
+    args: ['.', `--user-data-dir=${profile}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
     cwd: rootDir,
     env: { ...launchEnv, ELECTRON_ENABLE_LOGGING: '1', PARTICLE_STUDIO_AUTOMATION: '0' },
     timeout: 60000
@@ -51,8 +51,20 @@ try {
     await window.particleStudio.setOptions({ speed: 0 }, true);
     window.particleStudio.setExportResolution(320, 180, 30);
 
+    const observeFrames=async()=>{
+      // Windows may throttle a hidden Electron window to one rAF per second.
+      // Still observe at least 280 ms, and require actual frames at both speeds.
+      let timer;
+      try {
+        const rendered=new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        await Promise.all([
+          new Promise(resolve=>setTimeout(resolve,280)),
+          Promise.race([rendered,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('No animation frames')),8000);})])
+        ]);
+      }finally{clearTimeout(timer);}
+    };
     const beforeWait = window.particleStudio.getFlowRuntimeState();
-    await new Promise((resolve) => setTimeout(resolve, 280));
+    await observeFrames();
     const afterWait = window.particleStudio.getFlowRuntimeState();
 
     const frameBefore = window.particleStudio.renderFrame(1, undefined, 1);
@@ -90,12 +102,29 @@ try {
 
     await window.particleStudio.setOptions({ speed: 1 }, true);
     const movingBefore = window.particleStudio.getFlowRuntimeState();
-    await new Promise((resolve) => setTimeout(resolve, 280));
+    await observeFrames();
     const movingAfter = window.particleStudio.getFlowRuntimeState();
     const movingId = movingAfter.activeId;
     const staticId = movingAfter.models.find((model) => model.id !== movingId)?.id;
 
+    // A non-selected source must continue contributing bloom. Compare both
+    // selections and prove this isn't passing because all bloom was switched off.
+    const studio=window.particleStudio;
+    const dark={glowRadius:0,glowExposure:0,speed:0};
+    const bright={glowRadius:320,glowExposure:2,speed:0};
+    studio.setQualityMode('high',{persist:false});
+    await studio.setOptions(dark,true);
+    await studio.selectSceneModel(secondId);await studio.setOptions(bright,true);
+    const selected=await decode(studio.renderFrame(1,undefined,1));
+    await studio.selectSceneModel(firstId);
+    const unselected=await decode(studio.renderFrame(1,undefined,1));
+    await studio.selectSceneModel(secondId);await studio.setOptions(dark,true);
+    const disabled=await decode(studio.renderFrame(1,undefined,1));
+    const mae=(a,b)=>a.reduce((sum,n,i)=>sum+Math.abs(n-b[i]),0)/a.length;
+
     return {
+      glowSelectionDifference:mae(selected,unselected),
+      glowSignal:mae(selected,disabled),
       creatorFeedbackEnabled: beforeWait.creatorFeedbackEnabled,
       frozenPhasesBefore: beforeWait.models.map((model) => [model.id, model.phase]),
       frozenPhasesAfter: afterWait.models.map((model) => [model.id, model.phase]),
@@ -139,7 +168,9 @@ try {
   assert.deepEqual(result.frozenPhasesAfter, result.frozenPhasesBefore);
   assert.ok(result.meanPixelDifference < 0.1, `mean pixel difference ${result.meanPixelDifference}`);
   assert.ok(result.changedPixelRatio < 0.005, `changed pixel ratio ${result.changedPixelRatio}`);
-  assert.ok(result.movingPhaseAfter > result.movingPhaseBefore + 0.08);
+  assert.ok(result.glowSignal>1,'missing glow signal');
+  assert.ok(result.glowSelectionDifference<.1,JSON.stringify(result));
+  assert.ok(result.movingPhaseAfter > result.movingPhaseBefore + 0.08,JSON.stringify(result));
   assert.equal(result.staticPhaseAfter, result.staticPhaseBefore);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ ok: true, ...result }, null, 2));

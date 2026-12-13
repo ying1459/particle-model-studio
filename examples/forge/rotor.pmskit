@@ -1,0 +1,33 @@
+{
+  "format":"pms-kit/1",
+  "components":[
+    {
+      "id":"rotor","name":"可变叶轮",
+      "parts":[
+        {"id":"blade","type":"extrude","name":"叶片","profile":"M.095 -.048 C.26 -.07 .46 -.28 .72 -.22 C.88 -.18 .94 .1 .845 .28 C.745 .451 .475 .344 .335 .21 Q.171 .066 .095 .065 Z","detail":14,"shape":0.045,"bevel":0.012,"rotation":[90,0,0],"color":"#356e6b","finish":"glaze","repeat":[{"space":"assembly","axis":"y","angle":90,"count":4}]},
+        {"id":"cap","type":"revolve","name":"中心圆帽","profile":"M0 -.08 L.18 -.08 L.18 .026 Q.16 .10 0 .1 Z","color":"#95673e","finish":"brushed"},
+        {"id":"axle","type":"cylinder","name":"主轴","shape":0.5,"color":"#594331","finish":"brushed","scale":[0.145,0.29,0.145],"position":[0,-0.32,0]}
+      ],
+      "controls":[
+        {"key":"blades","label":"叶片数","min":2,"max":6,"value":4,"targets":[
+          {"part":"blade","field":"repeat.0.count","round":true},
+          {"part":"blade","field":"repeat.0.angle","factor":360,"reciprocal":true}
+        ]},
+        {"key":"pitch","label":"叶片倾角","min":-20,"max":20,"value":-13,"targets":[{"part":"blade","field":"rotation.x","offset":90}]}
+      ]
+    },
+    {
+      "id":"guard","name":"径向防护架",
+      "parts":[
+        {"id":"front","name":"前网","type":"sweep","rail":[[0.155,0.236,0],[0.52,0.225,0],[0.87,0.20,0],[0.975,0.16,0],[1.022,0.091,0],[1.022,0,0]],"detail":5,"shape":0.0085,"color":"#b99869","finish":"brushed","repeat":[{"count":56,"angle":6.42857143}]},
+        {"id":"back","name":"后网","type":"sweep","rail":[[0.216,-0.244,0],[0.65,-0.236,0],[0.96,-0.184,0],[1.022,-0.108,0],[1.022,0,0]],"detail":5,"shape":0.008,"color":"#967a56","finish":"brushed","repeat":[{"count":28,"angle":12.85714286}]},
+        {"id":"rim","name":"箍圈","type":"revolve","profile":"M1 -.024L1.035 -.024L1.035 .024L1 .024Z","color":"#b89252","finish":"brushed"},
+        {"id":"wire","name":"经线","type":"revolve","profile":"M.764 .215 a.009 .009 0 1 1 .018 0 a.009 .009 0 1 1 -.018 0Z","color":"#c1a474","finish":"brushed"},
+        {"id":"brace","name":"内经线","type":"revolve","profile":"M.398 .24 a.009 .009 0 1 1 .018 0 a.009 .009 0 1 1 -.018 0Z","color":"#c1a474","finish":"brushed"},
+        {"id":"trim","name":"铭牌包边","type":"revolve","profile":"M.14 .21L.185 .21Q.2 .25 .18 .273L.14 .275Z","color":"#cba375","finish":"brushed"},
+        {"id":"badge","name":"铭牌","type":"revolve","profile":"M0 .223 L.16 .223L.16 .27 Q.12 .296 0 .3Z","color":"#214947","finish":"glaze"}
+      ],
+      "controls":[{"key":"count","label":"前网丝数","min":10,"max":96,"value":56,"targets":[{"part":"front","field":"repeat.0.count","round":true},{"part":"front","field":"repeat.0.angle","factor":360,"reciprocal":true}]}]
+    }
+  ]
+}

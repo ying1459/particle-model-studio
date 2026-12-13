@@ -2,6 +2,24 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   exportMov: (payload) => ipcRenderer.invoke('export-mov', payload),
+  registerCompositeMedia: (payload) => ipcRenderer.invoke('composite-register-media', payload),
+  inspectCompositeMovie: (source) => ipcRenderer.invoke('composite-inspect-movie',source),
+  prepareCompositePlate: (asset) => ipcRenderer.invoke('composite-plate-proxy',asset),
+  startCompositeScan: (payload) => ipcRenderer.invoke('composite-sample-start',payload),
+  readCompositeScan: (id,slot=0) => ipcRenderer.invoke('composite-sample-read',id,slot),
+  stopCompositeScan: (id,slot=0) => ipcRenderer.invoke('composite-sample-stop',id,slot),
+  trackCompositePlane: (payload) => ipcRenderer.invoke('composite-track-plane', payload),
+  saveModelGlb: (payload) => ipcRenderer.invoke('modeling-save-glb', payload),
+  saveCompositePng: (payload) => ipcRenderer.invoke('composite-save-png', payload),
+  compositeBundleFeatures: () => ipcRenderer.invoke('composite-bundle-features'),
+  beginCompositeBundle: (payload) => ipcRenderer.invoke('composite-bundle-begin',payload),
+  writeCompositeBundleFrame: (payload) => ipcRenderer.invoke('composite-bundle-frame',payload),
+  finishCompositeBundle: (payload) => ipcRenderer.invoke('composite-bundle-finish',payload),
+  cancelCompositeBundle: (payload) => ipcRenderer.invoke('composite-bundle-cancel',payload),
+  beginCompositeExport: (payload) => ipcRenderer.invoke('composite-export-begin', payload),
+  writeCompositeFrame: (payload) => ipcRenderer.invoke('composite-export-frame', payload),
+  finishCompositeExport: (payload) => ipcRenderer.invoke('composite-export-finish', payload),
+  cancelCompositeExport: (payload) => ipcRenderer.invoke('composite-export-cancel', payload),
   onExportProgress: (callback) => {
     if (typeof callback !== 'function') return () => {};
     const listener = (_event, progress) => callback(progress);
@@ -10,7 +28,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   saveProject: (payload) => ipcRenderer.invoke('save-project', payload),
   saveProjectRecovery: (payload) => ipcRenderer.invoke('save-project-recovery', payload),
-  openProject: () => ipcRenderer.invoke('open-project'),
+  openProject: (payload) => ipcRenderer.invoke('open-project', payload),
   prepareVideoProxy: (payload) => ipcRenderer.invoke('prepare-video-proxy', payload),
   convertBlendToGlb: (payload) => ipcRenderer.invoke('convert-blend-to-glb', payload),
   checkLocalSharp: () => ipcRenderer.invoke('check-local-sharp'),

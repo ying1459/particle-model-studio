@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { AUTOMATION_METHODS } from '../src/core/studio-automation.js';
 import { callStudio } from '../automation/client.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -134,7 +135,7 @@ try {
   await mcp.connect(transport);
   assert.equal(mcp.getServerVersion().version, expectedVersion, 'MCP advertises the application release version');
   const listing = await mcp.listTools();
-  assert.equal(listing.tools.length, 11);
+  assert.deepEqual(listing.tools.map(t=>t.name).sort(), Object.keys(AUTOMATION_METHODS).map(n=>'studio_'+n).sort());
   const result = await mcp.callTool({ name: 'studio_status', arguments: {} });
   assert.equal(JSON.parse(result.content[0].text).ready, true);
   const image = await mcp.callTool({ name: 'studio_render_frame', arguments: { width: 320, height: 180 } });

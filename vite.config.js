@@ -1,16 +1,42 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { defineConfig } from 'vite';
+import { normalizeExportFormat } from './src/core/export-resolution.js';
 
 const rootDir = process.cwd();
+
+// Vite normally ships everything under public/, including ignored local footage.
+// Require an explicit list for both the web build and desktop installers.
+const releaseAssets = [
+  'cs.glb',
+  'mediapipe/models/hand_landmarker.task',
+  ...['internal', 'module_internal', 'nosimd_internal'].flatMap(variant =>
+    ['js', 'wasm'].map(ext => `mediapipe/wasm/vision_wasm_${variant}.${ext}`)),
+  ...['mist', 'orb', 'point', 'smoke'].map(name => `particle-previews/${name}.webp`),
+  'studio-demo/observatory.json',
+  'studio-demo/observatory.mp4'
+];
 
 export default defineConfig({
   root: rootDir,
   base: './',
+  // Chrome can still hold an exclusive write handle when Vite sees a download.
+  server: { watch: { ignored: ['**/verification/**', '**/release/**'] } },
+  build: { copyPublicDir: false },
   plugins: [
+    {
+      name: 'studio-release-assets',
+      apply: 'build',
+      async buildStart() {
+        for (const fileName of releaseAssets) {
+          const source = await readFile(path.join(rootDir, 'public', fileName));
+          this.emitFile({ type: 'asset', fileName, source });
+        }
+      }
+    },
     {
       name: 'particle-studio-export-api',
       configureServer(server) {
@@ -98,6 +124,8 @@ export default defineConfig({
                   cameraCurve: body.cameraCurve || null,
                   cameraKeyframes: Array.isArray(body.cameraKeyframes) ? body.cameraKeyframes : [],
                   parameterKeyframes: Array.isArray(body.parameterKeyframes) ? body.parameterKeyframes : [],
+                  operatorGraph: body.operatorGraph?.metadata?.mode === 'graph' ? body.operatorGraph : null,
+                  particleSource: body.particleSource ?? null,
                   cameraSnapshot: body.cameraSnapshot || null,
                   sceneModels: sceneModelsForRenderer,
                   lights: Array.isArray(body.lights) ? body.lights : [],
@@ -183,10 +211,6 @@ function readJsonBody(req) {
     });
     req.on('error', reject);
   });
-}
-
-function normalizeExportFormat(value) {
-  return value === 'mp4-360' ? 'mp4-360' : value === 'mp4' ? 'mp4' : 'mov';
 }
 
 async function writeExportModel(model, stamp) {

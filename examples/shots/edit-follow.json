@@ -1,0 +1,27 @@
+{
+  "set": {
+    "duration": 4.5,
+    "fps": 24,
+    "quality": "fine",
+    "width": 1280,
+    "height": 640
+  },
+  "retime": true,
+  "objects": [
+    {
+      "id": "walk-a",
+      "bag": true,
+      "variant": 0,
+      "color": "#82c4c9",
+      "stride": 1.25
+    }
+  ],
+  "compose": {
+    "style": "follow",
+    "subject": "walk-a",
+    "angle": -9,
+    "tilt": 4,
+    "fill": 0.61
+  },
+  "frame": 37
+}

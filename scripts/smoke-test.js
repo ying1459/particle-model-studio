@@ -1359,9 +1359,14 @@ async function verifyOperatorRuntimeRendering(page) {
     }, true);
 
     window.particleStudio.resetOperatorGraph();
+    // Creator intentionally leaves feedback off. This fixture tests a custom,
+    // enabled solver, not the unmodified Creator pipeline.
+    const graph = window.particleStudio.getOperatorGraph();
+    graph.metadata = { ...graph.metadata, mode: 'graph', synchronized: false };
+    graph.nodes.find(node => node.type === 'simulation.feedback-particles').params.enabled = true;
+    window.particleStudio.setOperatorGraph(graph);
     const glowOn = window.particleStudio.renderFrame(0.4, undefined, 0);
     const enabledStats = window.particleStudio.getOperatorRuntimeStats();
-    const graph = window.particleStudio.getOperatorGraph();
     window.particleStudio.setCameraSettings({
       type: 'perspective',
       dofEnabled: true,
@@ -1372,7 +1377,6 @@ async function verifyOperatorRuntimeRendering(page) {
     window.particleStudio.renderFrame(0.4, undefined, 0);
     const fullEffectsStats = window.particleStudio.getOperatorRuntimeStats();
     window.particleStudio.setCameraSettings({ type: 'perspective', dofEnabled: false });
-    graph.metadata = { ...graph.metadata, mode: 'graph', synchronized: false };
     const glowNode = graph.nodes.find((node) => node.type === 'post.glow');
     glowNode.params = { ...glowNode.params, glowRadius: 30, glowExposure: 0.15 };
     window.particleStudio.setOperatorGraph(graph);
@@ -2036,7 +2040,8 @@ async function verifyOperatorRuntimeRendering(page) {
       enabledResourceStats?.resources?.some((resource) => (
         resource.kind === 'points' &&
         resource.producerNodeId === 'particle-sampler' &&
-        resource.count === 20000 &&
+        resource.metadata.requestedCount === 20000 &&
+        resource.count === 200000 && // adaptive simulation reservoir: 10× at 20k
         resource.byteLength > 0
       )) &&
       enabledResourceStats?.resources?.some((resource) => (

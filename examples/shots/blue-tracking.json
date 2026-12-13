@@ -1,0 +1,100 @@
+{
+  "template": "blue",
+  "set": {
+    "duration": 6,
+    "fps": 30,
+    "width": 1920,
+    "height": 1080,
+    "travel": 0,
+    "wind": 0.58,
+    "branch": 0.25
+  },
+  "remove": [
+    "walk-b",
+    "bicycle"
+  ],
+  "objects": [
+    {
+      "id": "walk-a",
+      "name": "晚归",
+      "bag": false,
+      "variant": 1,
+      "position": [
+        -3.2,
+        1.19,
+        0.15
+      ],
+      "color": "#e59f65",
+      "stride": 1.16,
+      "motion": {
+        "to": [
+          3.4,
+          1.19,
+          0.05
+        ],
+        "end": 6,
+        "bend": 0.16
+      }
+    },
+    {
+      "id": "lamp",
+      "position": [
+        -4.6,
+        1.19,
+        -0.86
+      ]
+    },
+    {
+      "id": "boat-main",
+      "position": [
+        7,
+        0,
+        -23
+      ],
+      "motion": {
+        "to": [
+          5,
+          0,
+          -21
+        ],
+        "end": 6,
+        "face": false
+      }
+    }
+  ],
+  "camera": {
+    "follow": "walk-a",
+    "keys": [
+      {
+        "time": 0,
+        "position": [
+          -3.6,
+          2.67,
+          6.7
+        ],
+        "target": [
+          -3.1,
+          2.09,
+          0
+        ],
+        "fov": 28
+      },
+      {
+        "time": 6,
+        "position": [
+          -3.5,
+          3.34,
+          11.2
+        ],
+        "target": [
+          -2.6,
+          2.36,
+          0
+        ],
+        "fov": 26
+      }
+    ]
+  },
+  "select": "walk-a",
+  "frame": 76
+}

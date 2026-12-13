@@ -1,13 +1,21 @@
 {
   "name": "particle-model-studio",
-  "version": "1.0.24",
-  "description": "Real-time 3D particle studio with coherent dissolve flows, Chinese node graph, animation and export workspaces, and local CLI/MCP AI control.",
+  "version": "1.3.0",
+  "description": "Real-time 3D particle, compositing and modeling studio. Editable shots, motion paths, camera automation, CLI and MCP.",
   "author": "ying1459",
   "license": "MIT",
   "private": true,
   "type": "module",
   "main": "electron/main.js",
   "scripts": {
+    "test:workflow": "node --test scripts/studio-workflow-test.js scripts/shot-director-test.js && npm run build && node scripts/studio-workflow-runtime-test.js",
+    "test:modeling": "npm run build && node scripts/modeling-workspace-test.js && node scripts/modeling-runtime-test.js",
+    "test:director": "node --test scripts/shot-director-test.js && npm run build && node scripts/shot-editor-test.js && node scripts/shot-director-runtime-test.js && node scripts/shot-batch-test.js",
+    "test:drop": "node --test scripts/file-drop-test.js && npm run build && node scripts/file-drop-runtime-test.js",
+    "test:drop:packaged": "node scripts/file-drop-runtime-test.js --packaged",
+    "test:composite": "node --test scripts/live-composite-test.js scripts/live-composite-timeline-test.js scripts/composite-export-test.js scripts/composite-audio-test.js scripts/water-brush-test.js && npm run build && node scripts/live-composite-runtime-test.js",
+    "test:composite:packaged": "node scripts/live-composite-runtime-test.js --packaged",
+    "test:gesture": "node --test scripts/gesture-studio-test.js scripts/water-brush-test.js && npm run build && node scripts/gesture-studio-runtime-test.js",
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "electron": "npm run build && electron .",
@@ -26,11 +34,22 @@
     "preview": "vite preview --host 127.0.0.1",
     "test:graph-ui": "npm run build && node scripts/operator-graph-workspace-test.js",
     "cli": "node automation/cli.js",
+    "shot": "node automation/director.js",
+    "build:neural": "asc tools/neural/matmul.ts --runtime stub --enable simd --initialMemory 48 --maximumMemory 48 --optimize --noAssert --outFile src/modeling/neural/matmul.wasm",
+    "pack:director": "node scripts/pack-director-tools.js",
+    "test:forge": "node --test scripts/form-tools-test.js scripts/dynamics-test.js && npm run build && node scripts/forge-editor-test.js",
+    "pack:forge": "node scripts/pack-forge.js",
+    "verify:forge": "node scripts/forge-verification.js",
+    "compare:forge": "node scripts/forge-compare.js",
+    "pack:guide": "node scripts/pack-studio-guide.js",
     "mcp": "node automation/mcp-server.js",
     "test:automation": "node --test scripts/studio-automation-test.js && npm run build && node scripts/studio-automation-runtime-test.js",
     "test:dissolve": "npm run build && node scripts/dissolve-visual-test.js",
     "test:workspace": "npm run build && node scripts/workspace-shell-test.js",
-    "dist:win:release": "npm run build:icon && npm run build && electron-builder --win nsis zip --x64 --publish never"
+    "test:ui": "node scripts/workspace-chrome-test.js",
+    "test:particle-p0": "node --test scripts/particle-p0-test.js scripts/gpu-particle-feedback-test.js scripts/particle-simulation-modifiers-test.js && node scripts/gpu-flock-runtime-test.js && npm run build && node scripts/twin-flock-workspace-test.js",
+    "test:particle-p1": "node --test scripts/particle-p1-test.js scripts/operator-graph-edit-test.js scripts/gpu-particle-feedback-test.js scripts/particle-simulation-modifiers-test.js && node scripts/gpu-fluid-runtime-test.js && npm run build && node scripts/free-particles-workspace-test.js",
+    "dist:win:release": "npm run build:icon && npm run build && electron-builder --win nsis portable zip --x64 --publish never"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.35",
@@ -38,11 +57,14 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "ffmpeg-static": "^5.3.0",
     "lucide": "^0.468.0",
-    "three": "^0.164.1"
+    "three": "^0.164.1",
+    "yazl": "3.3.1"
   },
   "devDependencies": {
+    "assemblyscript": "0.28.21",
     "electron": "^41.3.0",
     "electron-builder": "^26.8.1",
+    "gltf-validator": "2.0.0-dev.3.10",
     "playwright": "^1.59.1",
     "vite": "^8.0.10"
   },
@@ -57,6 +79,22 @@
       "build/app-icon.png",
       "electron/**/*",
       "automation/**/*",
+      "src/core/export-resolution.js",
+      "src/core/live-composite-timeline.js",
+      "src/core/studio-session.js",
+      "src/core/modeling-recipe.js",
+      "src/core/scene-motion.js",
+      "src/core/scene-links.js",
+      "src/core/studio-capabilities.js",
+      "src/core/shot-director.js",
+      "src/core/shot-composition.js",
+      "src/core/studio-transport.js",
+      "src/core/form-tools.js",
+      "src/core/scene-look.js",
+      "src/core/graphic.js",
+      "src/core/assembly-kit.js",
+      "src/core/profile-path.js",
+      "src/core/vector-import.js",
       "src/core/studio-automation.js",
       "package.json",
       "node_modules/ffmpeg-static/**/*"
@@ -65,6 +103,18 @@
       "node_modules/ffmpeg-static/**/*"
     ],
     "extraResources": [
+      {
+        "from": "src/modeling/neural/LICENSE-NeDO.txt",
+        "to": "licenses/LICENSE-NeDO.txt"
+      },
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "licenses/THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "tools/composite-track.py",
+        "to": "tools/composite-track.py"
+      },
       {
         "from": "tools/ml-sharp",
         "to": "tools/ml-sharp",

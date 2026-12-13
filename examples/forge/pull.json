@@ -1,0 +1,14 @@
+{
+ "blank":true,
+ "look":"dark",
+ "set":{"pipeline":"physical","softness":4.18,"width":1920,"height":1080,"duration":4.8,"fps":30,"lightAngle":-52,"lightPower":2.648,"rimPower":2.734,"fillPower":0.876,"bloom":0.516,"reflectionGain":0.58,"exposure":1.06,"contrast":1.14,"saturation":1.095,"backdrop":"#303a49","quality":"fine"},
+ "objects":[
+   {"id":"sheet","type":"cloth","name":"双点牵引 · 青色缎面","shape":3.16,"color":"#127f89","position":[0,2.645,0.05],"finish":"silk","sim":{"height":1.846,"solver":"nedo","pin":"free","handles":[{"target":"left","u":0,"v":0,"radius":0.068},{"target":"right","u":1,"v":0,"radius":0.068}],"wind":[0.65,0,1.65],"gust":1.27,"pleat":0.229,"stiffness":0.958,"damping":0.94,"bend":0.36,"self":true,"resolution":21,"subdivision":4,"iterations":9}},
+   {"id":"left","type":"sphere","name":"左牵引","anchor":"center","shape":34,"scale":[0.286,0.286,0.286],"position":[-1.31,2.67,0.05],"motion":{"to":[-0.8,1.463,0.54],"start":0.59,"end":3.256,"ease":"smooth","face":false},"color":"#f0c986","finish":"brushed"},
+   {"id":"right","type":"sphere","name":"右牵引","anchor":"center","shape":34,"scale":[0.286,0.286,0.286],"position":[1.31,2.67,0.05],"motion":{"to":[1.124,2.945,-0.836],"start":0.298,"end":2.372,"ease":"smooth","face":false},"color":"#f0c986","finish":"brushed"},
+   {"id":"body","name":"弹性体","type":"cushion","shape":0.619,"position":[1.778,1.306,-0.165],"color":"#c8714c","finish":"matte","sim":{"stiffness":0.729,"bend":0.27,"pressure":1.033,"damping":0.49,"friction":0.617,"iterations":10}},
+   {"id":"contact","name":"移动碰撞体","type":"sphere","position":[-0.4,0.22,-1.35],"collider":"sphere","scale":[1.36,1.36,1.36],"shape":64,"color":"#bd9571","finish":"brushed","motion":{"to":[-0.32,0.022,1.014],"start":0.57,"end":4.27,"ease":"smooth","face":false}}
+ ],
+ "camera":{"ease":"spline","keys":[{"time":0,"position":[-0.65,2.135,6.561],"target":[0.293,1.422,0],"fov":29.411},{"time":2,"position":[2.168,2.463,6.736],"target":[0.36,1.465,0.022],"fov":34.56},{"time":4.8,"position":[2.359,2.132,6.37],"target":[0.57,1.442,0.165],"fov":35.85}]},
+ "select":"sheet","frame":81
+}

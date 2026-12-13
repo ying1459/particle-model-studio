@@ -1,3 +1,8 @@
+import {
+  ATTRIBUTE_DEFAULTS, FLOCK_DEFAULTS, FLUID_DEFAULTS, CONVECTION_DEFAULTS, VORTEX_DEFAULTS, SPHERE_DEFAULTS,
+  PARTICLE_EMITTER_DEFAULTS, PARTICLE_TRAIL_DEFAULTS
+} from './particle-simulation-modifiers.js';
+
 export const OPERATOR_GRAPH_SCHEMA_VERSION = 1;
 
 export const OPERATOR_PORT_TYPES = Object.freeze([
@@ -51,6 +56,9 @@ export const BUILTIN_OPERATOR_DEFINITIONS = Object.freeze({
     [],
     [port('geometry', 'geometry')]
   ),
+  'source.free-particles': definition(
+    'source.free-particles', 'Free Particles', 'Source', [], [port('points', 'points')]
+  ),
   'geometry.particle-sampler': definition(
     'geometry.particle-sampler',
     'Particle Sampler',
@@ -92,25 +100,31 @@ export const BUILTIN_OPERATOR_DEFINITIONS = Object.freeze({
     'Simulation',
     [port('points', 'points')],
     [port('points', 'points')],
-    {
-      defaultParams: {
-        enabled: true,
-        mode: 'all',
-        rate: 5000,
-        burstCount: 20000,
-        startTime: 0,
-        duration: 0,
-        loop: false,
-        loopInterval: 1,
-        directionX: 0,
-        directionY: 1,
-        directionZ: 0,
-        speed: 0,
-        spread: 0.18,
-        positionSpread: 0,
-        seed: 1
-      }
-    }
+    { defaultParams: PARTICLE_EMITTER_DEFAULTS }
+  ),
+  'simulation.attribute': definition(
+    'simulation.attribute', 'Particle Attribute', 'Simulation',
+    [port('points', 'points')], [port('points', 'points')], { defaultParams: ATTRIBUTE_DEFAULTS }
+  ),
+  'simulation.flock': definition(
+    'simulation.flock', 'Flock Neighbors', 'Simulation',
+    [port('points', 'points')], [port('points', 'points')], { defaultParams: FLOCK_DEFAULTS }
+  ),
+  'simulation.fluid': definition(
+    'simulation.fluid', 'Volume Fluid', 'Simulation',
+    [port('points', 'points')], [port('points', 'points')], { defaultParams: FLUID_DEFAULTS }
+  ),
+  'simulation.convection': definition(
+    'simulation.convection', 'Smoke Convection', 'Simulation',
+    [port('points', 'points')], [port('points', 'points')], { defaultParams: CONVECTION_DEFAULTS }
+  ),
+  'simulation.vortex': definition(
+    'simulation.vortex', 'Vortex', 'Simulation',
+    [port('points', 'points')], [port('points', 'points')], { defaultParams: VORTEX_DEFAULTS }
+  ),
+  'simulation.sphere': definition(
+    'simulation.sphere', 'Sphere Boundary', 'Simulation',
+    [port('points', 'points')], [port('points', 'points')], { defaultParams: SPHERE_DEFAULTS }
   ),
   'simulation.birth-life': definition(
     'simulation.birth-life',
@@ -171,23 +185,15 @@ export const BUILTIN_OPERATOR_DEFINITIONS = Object.freeze({
     'Simulation',
     [port('points', 'points')],
     [port('points', 'points')],
-    {
-      defaultParams: {
-        enabled: true,
-        samples: 4,
-        interval: 0.04,
-        opacity: 0.38,
-        fade: 1.6,
-        size: 0.72
-      }
-    }
+    { defaultParams: PARTICLE_TRAIL_DEFAULTS }
   ),
   'simulation.feedback-particles': definition(
     'simulation.feedback-particles',
     'Particle Feedback',
     'Simulation',
     [port('points', 'points')],
-    [port('points', 'points')]
+    [port('points', 'points')],
+    { defaultParams: { enabled: true, emitterPolicy: 'parallel', timeSource: 'seconds' } }
   ),
   'scene.camera': definition(
     'scene.camera',
@@ -201,7 +207,8 @@ export const BUILTIN_OPERATOR_DEFINITIONS = Object.freeze({
     'Particle Render',
     'Render',
     [port('points', 'points'), port('camera', 'camera')],
-    [port('color', 'texture'), port('depth', 'depth')]
+    [port('color', 'texture'), port('depth', 'depth')],
+    { defaultParams: { blendMode: 'surface', energyGain: 0.42 } }
   ),
   'post.glow': definition(
     'post.glow',
@@ -728,20 +735,8 @@ export function createCreatorOperatorGraph(context = {}) {
         strength: 0.48
       }),
       creatorNode('particle-emitter', 'simulation.emitter', 'Emitter', 1100, 80, {
-        enabled: true,
-        mode: 'all',
-        rate: 5000,
+        ...PARTICLE_EMITTER_DEFAULTS,
         burstCount: options.particleCount ?? 20000,
-        startTime: 0,
-        duration: 0,
-        loop: false,
-        loopInterval: 1,
-        directionX: 0,
-        directionY: 1,
-        directionZ: 0,
-        speed: 0,
-        spread: 0.18,
-        positionSpread: 0,
         seed: options.seed ?? 1
       }),
       creatorNode('particle-birth-life', 'simulation.birth-life', 'Birth / Life', 1320, 80, {
@@ -754,6 +749,8 @@ export function createCreatorOperatorGraph(context = {}) {
       }),
       creatorNode('particle-feedback', 'simulation.feedback-particles', 'Particle Feedback', 1540, 80, {
         enabled: false,
+        emitterPolicy: 'parallel',
+        timeSource: 'seconds',
         resetVersion: 0,
         strength: options.feedbackStrength ?? 0.72,
         dissolveCoupling: 0.88,
@@ -775,6 +772,8 @@ export function createCreatorOperatorGraph(context = {}) {
         'bokehScale', 'highlightGain', 'blades', 'roundness'
       ])),
       creatorNode('particle-render', 'render.particles', 'Particle Render', 1760, 80, {
+        blendMode: 'surface',
+        energyGain: 0.42,
         qualityMode: quality.mode,
         qualityLevel: quality.level,
         ...pickDefined(options, ['particleColor', 'opacity', 'emissionEnabled', 'emissionIntensity'])

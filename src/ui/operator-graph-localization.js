@@ -1,11 +1,18 @@
 const NODE_LABELS = Object.freeze({
   'core.feedback': '反馈回路',
   'asset.model-input': '模型输入',
+  'source.free-particles': '纯粒子源',
   'geometry.particle-sampler': '粒子采样',
   'simulation.dissolve': '流动消散',
   'simulation.force-field': '力场',
   'simulation.return-force': '回归 / 排斥',
   'simulation.emitter': '粒子发射器',
+  'simulation.attribute': '逐粒子属性',
+  'simulation.flock': '邻域群集',
+  'simulation.fluid': '三维流体',
+  'simulation.convection': '烟雾对流',
+  'simulation.vortex': '涡旋力场',
+  'simulation.sphere': '球面约束',
   'simulation.birth-life': '出生 / 生命周期',
   'simulation.attractor': '吸引器',
   'simulation.collision-plane': '平面碰撞',
@@ -21,6 +28,7 @@ const NODE_LABELS = Object.freeze({
 const CATEGORY_LABELS = Object.freeze({
   Core: '核心',
   Asset: '素材',
+  Source: '粒子源',
   Geometry: '几何',
   Simulation: '模拟',
   Scene: '场景',
@@ -92,6 +100,58 @@ const PARAM_LABELS = Object.freeze({
   emissionEnabled: '启用自发光',
   emissionIntensity: '自发光强度',
   enabled: '启用',
+  emitterPolicy: '发射器组合',
+  blendMode: '粒子混合',
+  energyGain: '叠加亮度',
+  timeSource: '模拟时钟',
+  gridSize: '网格精度',
+  pressureIterations: '压力迭代',
+  extent: '空间倍率',
+  gridOffsetY: '网格上移',
+  rise: '上升速度',
+  breeze: '侧风',
+  sway: '摇曳',
+  roll: '翻卷',
+  transitionHeight: '起卷高度',
+  diffusion: '扩散',
+  plumeWidth: '旋涡半径',
+  pulse: '脉动',
+  coupling: '流体跟随',
+  injection: '动量注入',
+  dissipation: '流体耗散',
+  buoyancy: '浮力',
+  vorticity: '涡量增强',
+  stirring: '搅动强度',
+  eddyScale: '涡旋频率',
+  microCurl: '细涡强度',
+  densityGlow: '密度发光',
+  colorRetention: '高光保色',
+  axisX: '转轴 X',
+  axisY: '转轴 Y',
+  axisZ: '转轴 Z',
+  spin: '旋转力',
+  pull: '向心力',
+  lift: '轴向力',
+  side: '约束区域',
+  rimWidth: '贴壁厚度比',
+  style: '拖尾样式',
+  strands: '光丝上限',
+  offsetX: '发射偏移 X',
+  offsetY: '发射偏移 Y',
+  offsetZ: '发射偏移 Z',
+  separation: '近距排斥',
+  cohesion: '群集吸引',
+  alignment: '速度对齐',
+  maxForce: '群集力上限',
+  source: '采样来源',
+  sourceName: '上游属性名',
+  target: '作用通道',
+  inputMin: '输入起点',
+  inputMax: '输入终点',
+  outputMin: '输出起点',
+  outputMax: '输出终点',
+  colorLow: '起始颜色',
+  colorHigh: '结束颜色',
   fade: '拖尾衰减',
   fadeIn: '淡入时间',
   fadeOut: '淡出时间',
@@ -168,6 +228,36 @@ const PARAM_LABELS = Object.freeze({
 });
 
 const PARAM_OPTIONS = Object.freeze({
+  'render.particles:blendMode': [
+    { value: 'surface', label: '实体表面' }, { value: 'energy', label: '发光叠加' },
+    { value: 'vapor', label: '柔雾累积' }
+  ],
+  'simulation.feedback-particles:emitterPolicy': [
+    { value: 'parallel', label: '并行分配' }, { value: 'last', label: '仅末个（旧版）' }
+  ],
+  'simulation.feedback-particles:timeSource': [
+    { value: 'timeline', label: '跟随时间轴' },
+    { value: 'seconds', label: '独立秒钟' }, { value: 'flow', label: '跟随风场（旧版）' }
+  ],
+  'simulation.fluid:gridSize': [
+    { value: '32', label: '32³ · 快速' }, { value: '48', label: '48³ · 标准' }, { value: '64', label: '64³ · 精细' }
+  ],
+  'simulation.sphere:side': [
+    { value: 'inside', label: '球体内' }, { value: 'outside', label: '球体外' }
+  ],
+  'simulation.trail:style': [
+    { value: 'points', label: '分离点迹' }, { value: 'ribbon', label: '连续光丝' }
+  ],
+  'simulation.attribute:source': [
+    { value: 'seed', label: '随机种子' }, { value: 'index', label: '粒子序号 0–1' },
+    { value: 'emitter', label: '发射器序号 0–1' }, { value: 'attribute', label: '上游属性' },
+    { value: 'x', label: '初始位置 X' }, { value: 'y', label: '初始位置 Y' }, { value: 'z', label: '初始位置 Z' }
+  ],
+  'simulation.attribute:target': [
+    { value: 'custom', label: '仅存储属性' }, { value: 'mass', label: '质量' },
+    { value: 'drag', label: '阻力倍率' }, { value: 'size', label: '粒径倍率' },
+    { value: 'color', label: '双色渐变' }
+  ],
   'simulation.dissolve:flowStyle': Object.freeze([
     Object.freeze({ value: 'fluid-ribbon', label: '流体丝带' }),
     Object.freeze({ value: 'weathered-dust', label: '风化烟尘' }),

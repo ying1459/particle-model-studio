@@ -1,0 +1,5 @@
+{
+  "objects":[{"id":"silk","sim":{"pin":"corners","wind":[1.18,0,1.7]}},{"id":"pearl","collider":"off","visible":false}],
+  "camera":{"keys":[{"time":0,"position":[3,2.3,5.5],"target":[0,1.38,-0.26],"fov":30},{"time":4,"position":[-2.82,2.9,5.4],"target":[0,1.37,-0.38],"fov":31.5}]},
+  "frame":62
+}

@@ -1,0 +1,6 @@
+{
+  "blank":true,"look":"dark",
+  "set":{"pipeline":"physical","softness":4.26,"duration":3,"width":1280,"height":640,"lightPower":3,"fillPower":1.12},
+  "objects":[{"id":"plate","type":"extrude","name":"三孔扣板","shape":0.12,"bevel":0.018,"color":"#dba76d","pbr":{"pattern":"metal","roughness":0.347,"metalness":0.713},"rotation":[0,-14,0]}],
+  "compose":{"style":"orbit","subject":"plate","arc":106,"fill":0.85},"select":"plate","frame":19
+}

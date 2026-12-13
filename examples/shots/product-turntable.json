@@ -1,0 +1,85 @@
+{
+  "template": "studio",
+  "set": {
+    "duration": 4,
+    "fps": 24,
+    "width": 1280,
+    "height": 640,
+    "quality": "fine",
+    "exposure": 1.1
+  },
+  "objects": [
+    {
+      "id": "cycle",
+      "type": "bicycle",
+      "name": "单车 · 青瓷",
+      "position": [
+        0,
+        0.124,
+        0
+      ],
+      "color": "#5be1c3",
+      "rotation": [
+        0,
+        -20,
+        0
+      ],
+      "motion": {
+        "to": [
+          0,
+          0.124,
+          0
+        ],
+        "spin": 48,
+        "end": 4,
+        "ease": "smooth"
+      }
+    },
+    {
+      "id": "plinth",
+      "type": "cylinder",
+      "name": "展示台",
+      "shape": 0.5,
+      "scale": [
+        2.13,
+        0.1,
+        2.13
+      ],
+      "color": "#afb2af"
+    }
+  ],
+  "camera": {
+    "keys": [
+      {
+        "time": 0,
+        "position": [
+          1.78,
+          1.27,
+          2.8
+        ],
+        "target": [
+          0,
+          0.55,
+          0
+        ],
+        "fov": 28
+      },
+      {
+        "time": 4,
+        "position": [
+          -0.46,
+          0.81,
+          2.63
+        ],
+        "target": [
+          0,
+          0.57,
+          0
+        ],
+        "fov": 27
+      }
+    ]
+  },
+  "select": "cycle",
+  "frame": 49
+}
