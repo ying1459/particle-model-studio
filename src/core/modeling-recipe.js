@@ -1,3 +1,6 @@
+import { CLOCK_FIELDS, normalizeCurves } from './shot-curves.js';
+import { normalizeLightCache } from './light-cache.js';
+import { AIR_FIELDS, airDefaults, normalizeVolumes, surfaceOptions, verifyResponseBudget } from './surface-response.js';
 import { normalizeFixtures, lensDefaults, LENS_FIELDS, STUDIO_PIPELINES } from './scene-look.js';
 import { FORMS, DIMENSIONS, formData } from './form-tools.js';
 import { normalizeDefinitions, verifyBudget } from './assembly-kit.js';
@@ -24,6 +27,11 @@ export const STAGE_FIELDS = {
   lightAngle:['主光方向',-180,180,1], lightPower:['主光',0,6,.05],
   fillPower:['补光',0,3,.05], rimPower:['轮廓光',0,6,.05]
 };
+export const CURVE_FIELDS={
+  ...CLOCK_FIELDS,...STAGE_FIELDS,
+  ...Object.fromEntries(Object.entries(AIR_FIELDS).filter(([k])=>k==='sunTilt'||k.startsWith('wash')&&!['washBlack','washPlane','washDrift'].includes(k))),
+  washPlane:['实景距离 / 米',.01,1000,.01],exposure:['曝光',.25,1.8,.01],defocus:LENS_FIELDS.defocus,focusDistance:LENS_FIELDS.focusDistance
+};
 export const STAGE_LOOKS = {
   soft:{label:'柔光',backdrop:'#526272',lightAngle:-38,lightPower:3.1,fillPower:1.42,rimPower:2.1},
   warm:{label:'暖瓷',backdrop:'#bcaa91',lightAngle:-60,lightPower:2.52,fillPower:1.65,rimPower:1.6},
@@ -34,7 +42,7 @@ const palette = {
   walker:'#67707a', pine:'#36504c', house:'#bc9067', vase:'#8ac7bd',cloth:'#b7674d',water:'#198e9a',cushion:'#d68362',assembly:'#ffffff',grove:'#729344'
 };
 const base = {
-  pipeline:'classic',...lensDefaults,
+  pipeline:'classic',...lensDefaults,...airDefaults,
   preset:'sunset', atmosphere:'sunset', seed:18, sunX:.116, sunY:.035, clouds:.59, haze:.48,
   mountains:1, wind:.72, waves:.8, lights:.63, glow:1.19, exposure:1,
   backdrop:'#526272',lightAngle:-38,lightPower:3.1,fillPower:1.42,rimPower:2.1,
@@ -86,6 +94,7 @@ export function makeModelObject(type, id, options = {}) {
   } : {};
   return {
     ...formData(type,options,step===1?Math.round(shape):shape),
+    ...surfaceOptions(type,options),
     ...linked, ...(motion && {motion}),
     ...(own(MODEL_FINISHES,options.finish)&&type!=='asset'&&options.finish!=='native'&&{finish:options.finish}),
     type, id, name:String(options.name || MODEL_TYPES[type]).trim().slice(0,40) || MODEL_TYPES[type],
@@ -147,6 +156,15 @@ export function normalizeModelingRecipe(input) {
     ids.add(id);
     model.objects.push(makeModelObject(value.type,id,value));
   }
+  if(input.lightCache!==undefined)model.lightCache=normalizeLightCache(input.lightCache);
+  if(input.curves!==undefined){
+    const curves=normalizeCurves(input.curves,CURVE_FIELDS);
+    if(curves)model.curves=curves;
+  }
+  if(input.volumes!==undefined){
+    const entries=normalizeVolumes(input.volumes);
+    if(entries.length)model.volumes=entries;
+  }
   if(input.fixtures!==undefined){
     const entries=normalizeFixtures(input.fixtures);
     if(entries.length)model.fixtures=entries;
@@ -157,6 +175,7 @@ export function normalizeModelingRecipe(input) {
   }
   linkTracks(model);
   verifyBudget(model,makeModelObject);
+  verifyResponseBudget(model.objects);
   const camera=normalizeShotCamera(input.camera,ids);
   if (camera)model.camera=camera;
   const assets=input.assets||[];
@@ -182,10 +201,12 @@ export function normalizeModelingRecipe(input) {
     model.height = input.height;
   }
   if (typeof input.backdrop==='string' && /^#[0-9a-f]{6}$/i.test(input.backdrop)) model.backdrop=input.backdrop;
-  for (const [key,[,min,max,step]] of Object.entries({...ENV_FIELDS, ...SHOT_FIELDS, ...STAGE_FIELDS,...LENS_FIELDS})) {
+  for (const [key,[,min,max,step]] of Object.entries({...ENV_FIELDS, ...SHOT_FIELDS, ...STAGE_FIELDS,...LENS_FIELDS,...AIR_FIELDS})) {
     const value = bounded(input[key],min,max,base[key]);
     model[key] = step===1 ? Math.round(value) : value;
   }
+  // Existing ink scenes keep their original tonal mapping until relit.
+  if(input.wash>0&&!own(input,'washShade'))model.washShade=0;
   model.duration = bounded(input.duration,.25,120,12);
   model.fps = Math.round(bounded(input.fps,1,60,30));
   model.seconds = bounded(input.seconds,0,Math.max(0,Math.round(model.duration*model.fps)-1)/model.fps,0);

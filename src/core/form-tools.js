@@ -22,6 +22,7 @@ export const SIM_FIELDS={
   pleat:['初始收褶',0,.48,.01,.04],floor:['地面 / 米',-100,100,.01,0]
 };
 export const SURFACE_FIELDS={
+  roughness:['倒影柔化',0,1,.01,0],coating:['反射涂层',0,1,.01,0],
   depth:['透射深度 / 米',.04,10,.01,1.65],caustics:['水底焦散',0,2,.01,1],distortion:['折射扰动',0,2,.01,.85],
   length:['水面长 / 米',.1,100,.1,9],waves:['波幅',0,2,.01,.6],speed:['流速',0,3,.01,.78],
   clarity:['透亮度',0,1,.01,.65],reflection:['反射',0,1,.01,.75],splash:['溅水',0,2,.01,1]

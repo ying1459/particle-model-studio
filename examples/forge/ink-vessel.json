@@ -1,0 +1,211 @@
+{
+  "blank": true,
+  "select": "vessel",
+  "frame": 119,
+  "set": {
+    "pipeline": "physical",
+    "quality": "fine",
+    "duration": 8,
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "hardware": true,
+    "floor": false,
+    "backdrop": "#101113",
+    "lightAngle": -58,
+    "sunTilt": 48,
+    "lightPower": 2.12,
+    "fillPower": 0.38,
+    "rimPower": 1.61,
+    "softness": 2.5,
+    "occlusion": 1.11,
+    "exposure": 1.04,
+    "saturation": 0,
+    "defocus": 0,
+    "bloom": 0,
+    "contrast": 1.14,
+    "wash": 1,
+    "washBlack": 1,
+    "washKey": 1.11,
+    "washEdge": 1.02,
+    "washSpace": 0.53,
+    "washPaper": 0.54,
+    "washBleed": 1.14,
+    "washRelief": 0.98,
+    "washShade": 0.87,
+    "washWind": 28,
+    "washClouds": 0.92,
+    "washSilk": 1.08,
+    "washHeight": 0.09,
+    "washSpan": 1.15,
+    "washDrift": 0.65,
+    "washHills": 0.63,
+    "washRise": -7,
+    "washAzimuth": -49,
+    "washWater": 0.95
+  },
+  "objects": [
+    {
+      "id": "vessel",
+      "name": "白瓷瓶",
+      "type": "vase",
+      "shape": 0.57,
+      "color": "#ecebe6",
+      "pbr": {
+        "pattern": "ceramic",
+        "roughness": 0.4
+      },
+      "touch": {
+        "motion": "dust",
+        "enabled": true,
+        "radius": 0.387,
+        "depth": 1.84,
+        "count": 285000,
+        "attack": 0.4,
+        "release": 1.13,
+        "lifetime": 3.47,
+        "twist": -0.21,
+        "bearing": 31,
+        "flow": 0.79,
+        "lift": 0.099,
+        "scatter": 2.34,
+        "eddy": 1.24,
+        "unfold": 1.56,
+        "breadth": 1.2,
+        "ink": 1.35,
+        "cohesion": 0.939,
+        "shards": 0.13,
+        "size": 1.34,
+        "imprint": 0.32,
+        "tear": 0.89,
+        "softness": 0.066,
+        "framing": 0.85,
+        "track": [
+          {
+            "time": 0.45,
+            "point": [
+              0.36,
+              0.923,
+              0.354
+            ]
+          },
+          {
+            "time": 4.08
+          }
+        ]
+      }
+    },
+    {
+      "id": "basin",
+      "name": "静水",
+      "type": "water",
+      "shape": 18,
+      "position": [
+        0,
+        -0.01,
+        0
+      ],
+      "color": "#252e35",
+      "surface": {
+        "length": 18,
+        "roughness": 0.56,
+        "coating": 0.72,
+        "clarity": 0.03,
+        "reflection": 0.92,
+        "waves": 0.05,
+        "speed": 0.52,
+        "distortion": 0.23,
+        "splash": 0,
+        "impulses": [
+          {
+            "time": 1.47,
+            "x": 0.73,
+            "z": 0.35,
+            "strength": 0.089
+          }
+        ]
+      }
+    }
+  ],
+  "camera": {
+    "ease": "spline",
+    "keys": [
+      {
+        "time": 0,
+        "position": [
+          1.22,
+          1.57,
+          5.4
+        ],
+        "target": [
+          0.36,
+          0.832,
+          0
+        ],
+        "fov": 27
+      },
+      {
+        "time": 4,
+        "position": [
+          0.22,
+          1.43,
+          5.13
+        ],
+        "target": [
+          0.31,
+          0.889,
+          0.01
+        ],
+        "fov": 27
+      },
+      {
+        "time": 8,
+        "position": [
+          -0.72,
+          1.46,
+          5.58
+        ],
+        "target": [
+          0.226,
+          0.852,
+          0.03
+        ],
+        "fov": 27
+      }
+    ]
+  },
+  "curves": {
+    "touchTime": [
+      {
+        "time": 0,
+        "value": 0
+      },
+      {
+        "time": 3.2,
+        "value": 3.6
+      },
+      {
+        "time": 4.35,
+        "value": 3.6
+      },
+      {
+        "time": 8,
+        "value": 7.96
+      }
+    ],
+    "washClouds": [
+      {
+        "time": 0,
+        "value": 0.92
+      },
+      {
+        "time": 4,
+        "value": 0.65
+      },
+      {
+        "time": 8,
+        "value": 0.88
+      }
+    ]
+  }
+}

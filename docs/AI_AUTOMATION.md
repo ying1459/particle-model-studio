@@ -1,6 +1,10 @@
 # AI 控制：CLI 与 MCP
 
-1.3.0 提供 20 个操作（含 1.0.24 的 11 个原操作）。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+1.5.1 提供 20 个操作（含 1.0.24 的 11 个原操作）。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+
+## 模型感应与照明
+
+见[局部消散、体积雾与 Blender 场景桥](TOUCH_AND_OPTICS.md)。原有 `scene_apply` 已支持 `objects[].touch`、`objects[].sculpt`、`volumes`、`removeVolumes` 和新的光影字段。`scene_catalog` 可读字段与范围。`scene_apply.curves` 以字段名映射到最多 48 个 `{time,value}`，空数组删除单轨。`touchTime` 只重映射已录的感应，`airTime` 独立控制烟水。实时命中不写入文档，录制后是部件空间的轨迹。转换 Blender 源文件是本机显式的命令或桌面打开动作，不接受远程地址、节点代码或配方内文件名。
 
 ## 按效果核对能力
 
@@ -11,6 +15,8 @@
 ## 启动
 
 **只做离线镜头**：先看[单命令交付与 .pms 续改](STUDIO_WORKFLOW.md)。此模式无需提前打开桌面应用。[建模和物理工作流](FORM_FORGE.md)含空白起稿、组件包、SVG、引用查询、试光和工程拆解。
+
+**固定镜头与感应**：静态场景的原光照是可选的本地文件处理步骤，执行 `node automation/blend-light.js 源.blend 静态.pms 含光照.pms mesh-1`。MCP 读取状态不携带光照二进制。场景差量用 `objects[].touch.motion="dust"` 进行表面剥离；`"silk"` 为光丝。`set:{pipeline:"physical",wash:1,washBlack:1}` 为玄底白墨，`washBlack:0` 为素纸浓墨，`wash:0` 回到原光影。着墨和调感应时保留原感应源与机位，双层缓存仍可复用。MCP 不启动外部 Blender。参数范围和限制详见[感应与光影](TOUCH_AND_OPTICS.md)。
 
 **操作当前工程**：使用同版本应用与工具包。直接启动桌面程序并在工具包目录执行 Node 命令，或从源码构建启动：
 
@@ -40,7 +46,7 @@ node automation/cli.js render-frame '{"outputPath":"D:/Exports/preview.png","wid
   "mcpServers": {
     "particle-model-studio": {
       "command": "node",
-      "args": ["D:/Particle Studio 1.3/AI镜头工具包/automation/mcp-server.js"]
+      "args": ["D:/Particle Studio 1.5/AI镜头工具包/automation/mcp-server.js"]
     }
   }
 }

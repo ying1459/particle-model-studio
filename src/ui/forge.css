@@ -1,5 +1,5 @@
 /* Modeling inspector and the reversible sketch sheet. */
-#modelingWorkspace .mw-inspector-nav {grid-template-columns:repeat(7,minmax(0,1fr));padding:8px 9px;gap:2px}
+#modelingWorkspace .mw-inspector-nav {grid-template-columns:repeat(8,minmax(0,1fr));padding:8px 9px;gap:2px}
 #modelingWorkspace .forge-actions {gap:5px;margin:8px 0 12px}
 #modelingWorkspace .forge-actions button {min-width:0;white-space:nowrap;padding:5px}
 #modelingWorkspace .forge-actions [data-studio-action="forge-profile"],

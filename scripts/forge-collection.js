@@ -31,6 +31,10 @@ export const collection=[
     dir:'07_矢量扣板',title:'矢量扣板',type:'SVG / 实体',recipe:'outline',svg:'plate=outline.svg',glb:true,
     text:'从一个 SVG 构造带三个通孔的实体，窄边限制倒角半径。转到侧面可检查真实厚度。',
     steps:['选中扣板 → 造型 → 绘制截面。','移动内孔节点，预览后点「应用」。','试着将这件静态几何复制到粒子工作区。']
+  },{
+    dir:'08_风蚀白瓷',title:'风蚀白瓷',type:'感应 / 时间曲线',recipe:'ink-vessel',video:true,glb:true,
+    text:'白瓷瓶的外壁随触点化为微尘。第 97 至 131 帧，离面颗粒停在半空，摄影机与云海仍在运动。',
+    steps:['进入「建模」，跳到第 119 帧，点「节点」查看镜头关系。','在「镜头 → 时间与光影曲线」中调整感应回放时间。','切换到「感应」，清除已录轨迹后在瓶身停留，再移开指针。']
   }
 ];
 export function shotArgs(item,base,examples,dest){

@@ -280,7 +280,14 @@ export function buildObject(object,asset,model) {
 // obey the exact same ownership rule as the real viewport.
 export function releasePart(part) {
   if (!part.asset) return disposeTree(part.group);
-  part.group.traverse(node=>node.skeleton?.dispose());
+  part.group.traverse(node=>{
+    node.skeleton?.dispose();
+    if(node.userData.mediumCard)node.material.dispose();
+    if(node.userData.studioModified){
+      node.geometry?.dispose();
+      for(const m of [].concat(node.material||[]))m.dispose();
+    }
+  });
   part.group.removeFromParent();
 }
 

@@ -29,7 +29,7 @@ body.workspace-layout .workspace-tabs button[data-source=modeling] {color:var(--
 .mw-toolbar,.mw-timeline {padding:0 12px;gap:14px;background:var(--studio-pane);border-bottom:1px solid var(--studio-line)}
 .mw-toolbar label {color:var(--studio-sub)}
 .mw-tools,.mw-view {border-left:1px solid #2e3846;gap:2px;padding-left:11px}
-.mw-info {margin-left:auto;font-size:12px;color:var(--studio-sub);white-space:nowrap}
+.mw-info {margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--studio-sub);white-space:nowrap}
 .mw-stage {position:relative;background:#080b10;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .mw-stage canvas {display:block;touch-action:none;outline:none!important;max-width:100%;max-height:100%}
 .mw-load {position:absolute;inset:0;display:grid;place-items:center;color:#d8e2ed;background:#101620}
@@ -55,6 +55,9 @@ body.workspace-layout .workspace-tabs button[data-source=modeling] {color:var(--
 .mw-add select,.mw-name input[type=text],.mw-timing label,.mw-object-actions button,.mw-select select {flex:1;min-width:0}
 .mw-select select {margin-left:12px}
 .mw-timing input {margin-top:5px;width:100%}
+.mw-fold .mw-name input[type=number] {min-width:0;flex:1}
+#modelingWorkspace .mw-key-list [data-studio-action=curve-remove] {min-width:18px;padding:1px;color:var(--studio-sub)}
+#modelingWorkspace .mw-key-list [data-studio-action=curve-remove] svg {width:13px;height:13px}
 #modelingWorkspace .mw-name input[type=color] {padding:2px 3px;width:42px;cursor:pointer}
 .mw-list {
   border:1px solid var(--studio-line);border-radius:4px;background:#10151c;max-height:clamp(110px,25vh,282px);
@@ -145,17 +148,22 @@ body.workspace-layout .workspace-tabs button[data-source=modeling] {color:var(--
 #modelingWorkspace .mw-key-list [data-studio-action=model-remove-key]:hover {color:#ffa59d}
 #modelingWorkspace .mw-key-list [data-studio-action=model-remove-key] svg {width:13px;height:13px}
 #modelingWorkspace .mw-button-stack {margin-top:12px}
-@media(max-width:1510px) {
+@media(max-width:1580px) {
   #modelingWorkspace .mw-info {display:none}
   #modelingWorkspace [data-studio-action=shot-plan] {margin-left:auto}
 }
-@media(max-width:1150px) {
+@media(max-width:1440px) {
+  #modelingWorkspace .mw-toolbar {gap:7px;padding:0 7px}
+  #modelingWorkspace .mw-toolbar .studio-button {padding-inline:6px}
+}
+@media(max-width:1310px) {
   #modelingWorkspace .mw-toolbar {gap:4px}
   #modelingWorkspace .mw-toolbar .studio-button {padding-inline:5px;gap:3px}
   #modelingWorkspace .mw-toolbar :is([data-studio-action=shot-plan],[data-studio-action=copy-as-particles]) svg {display:none}
 }
-@media(max-width:1080px) {
+@media(max-width:1160px) {
   #modelingWorkspace .mw-tools,.mw-view {gap:0;padding-left:2px}
+  #modelingWorkspace .mw-toolbar [data-studio-action=shot-flow]{font-size:0;gap:0;min-width:26px}
   #modelingWorkspace .mw-view button, #modelingWorkspace .mw-toolbar :is([data-studio-action=model-solo],[data-studio-action=model-wire]) {font-size:0;gap:0;min-width:26px}
 }
 :is(.shot-director,.shot-proof) {

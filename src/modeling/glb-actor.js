@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { finishImportedMesh } from './mesh-finish.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
@@ -52,7 +53,9 @@ export async function loadActor(descriptor) {
   const midpoint=box.getCenter(new THREE.Vector3());
   const pivot=[midpoint.x,box.min.y,midpoint.z];
   const clips=gltf.animations.map((c,index)=>({index,name:(c.name||'动作 '+(index+1)).slice(0,80),duration:c.duration}));
-  return { gltf, height, pivot, clips, id:descriptor.id, name:descriptor.name, dataUrl:descriptor.dataUrl };
+  let deformed=false;
+  gltf.scene.traverse(o=>{if(o.isSkinnedMesh||o.morphTargetInfluences?.length)deformed=true;});
+  return { gltf, height, pivot, clips, deformed, id:descriptor.id, name:descriptor.name, dataUrl:descriptor.dataUrl };
 }
 
 export function releaseActor(asset) {
@@ -99,7 +102,10 @@ export function buildAsset(o,parent,asset) {
   center.position.fromArray(asset.pivot).multiplyScalar(-ratio);
   center.add(root);
   parent.add(center);
+  const sheets=[];
   root.traverse(node=>{ if(node.isMesh) {
+    finishImportedMesh(node,o.sculpt,ratio);
+    if(node.userData.mediumCard){sheets.push(node.material);return;}
     const materials=Array.isArray(node.material)?node.material:[node.material];
     // A transparent window/surface is not an opaque blocker in the depth
     // pass. Keep actual masked foliage casting its cut-out silhouette.
@@ -108,13 +114,14 @@ export function buildAsset(o,parent,asset) {
     if(node.isSkinnedMesh)node.frustumCulled=false;
   }});
   const clip=asset.gltf.animations[o.clip];
-  if(!clip||clip.duration<=0)return;
+  const drift=seconds=>{for(const m of sheets)m.uniforms.uTime.value=seconds;};
+  if(!clip||clip.duration<=0)return sheets.length?drift:undefined;
   const mixer=new THREE.AnimationMixer(root);
   const action=mixer.clipAction(placedClip(clip,o.inPlace));
   action.play();
   return (seconds,recipe,pose)=>{
     const phase=pose&&o.stride>0&&o.motion ? pose.distance/o.stride*clip.duration : seconds*recipe.pace;
-    mixer.setTime((phase*o.rate)%clip.duration);
+    drift(seconds);mixer.setTime((phase*o.rate)%clip.duration);
   };
 }
 

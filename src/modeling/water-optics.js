@@ -5,13 +5,13 @@ export const waterOptics=`
   uniform sampler2D uBounce;
   uniform sampler2D uMirrorDepth;
   uniform mat4 uMirrorBack;
-  uniform float uPlaneHeight;
+  uniform float uPlaneHeight,uRoughMirror,uCoat;
   uniform sampler2D uBelow;
   uniform sampler2D uFloorDepth;
   uniform mat4 uMirror;
   uniform mat4 uPoolVP;
   uniform vec4 uWave;
-  uniform vec3 uStar;
+  uniform vec3 uStar,uFarColor;
   uniform vec3 uGlint;
   uniform vec4 uBed;
   uniform vec3 uPoolSize;
@@ -74,6 +74,24 @@ export const waterOptics=`
     vec3 reflection=texture2D(uBounce,sampleUV).rgb*.63;
     reflection+=texture2D(uBounce,clamp(sampleUV+shift,.002,.998)).rgb*.185;
     reflection+=texture2D(uBounce,clamp(sampleUV-shift,.002,.998)).rgb*.185;
+    if(uRoughMirror>.0001){
+      // A projected roughness cone. The blur grows with separation from
+      // the receiver; it collapses back to sharp contact at the waterline.
+      float scale=float(textureSize(uBounce,0).y);
+      float blur=uRoughMirror*scale*min(.013,.0022+pathLength*.00165);
+      float lod=max(0.,log2(max(1.,blur))-.04+.26*uCoat);
+      vec2 tap=vec2(.65,1.15+4.25*uCoat)*blur/vec2(textureSize(uBounce,0));
+      vec3 total=textureLod(uBounce,sampleUV,lod).rgb;
+      float weights=1.;
+      for(int i=0;i<12;i++){
+        float x=(float(i)+.5)/12.;
+        float w=exp(-x*1.3);
+        vec2 direction=vec2(cos(float(i)*2.39996),sin(float(i)*2.39996));
+        total+=w*textureLod(uBounce,clamp(sampleUV+direction*tap*sqrt(x),.002,.998),lod).rgb;
+        weights+=w;
+      }
+      reflection=total/weights;
+    }
     vec3 transmitted=refract(-view,normalize(mix(vec3(0.,1.,0.),n,uBed.z)),.7502);
     vec3 bedSlope=transmitted/max(.12,-transmitted.y);
     vec3 bottom=vSurfaceWorld+bedSlope*uBed.x;
@@ -100,6 +118,18 @@ export const waterOptics=`
     subsurface*=mix(.31,1.,smoothstep(.0,.47,pathLength));
     float sparkle=pow(max(0.,dot(ray,uStar)),1450.);
     vec3 c=mix(subsurface,reflection,clamp((.071+.98*fresnel)*uWave.w,0.,.97));
+    if(uCoat>0.){
+      // Tinted reflective glaze on the same physically projected plane.
+      // A grazing coat masks the underwater surface at the contact line.
+      vec3 body=tint*.36;
+      float F=mix(.41,.89,pow(1.-ndv,4.))*uWave.w;
+      vec3 coatLight=mix(body,reflection,F);
+      // A finite reflective sheet shouldn't leave a ruler-straight seam
+      // in the distant haze. Only taper the far boundary, not the near shore.
+      float fade=smoothstep(0.,.21,min(min(vSurfaceUv.x,vSurfaceUv.y),min(1.-vSurfaceUv.x,1.-vSurfaceUv.y)));
+      fade=mix(1.,fade,smoothstep(60.,125.,length(cameraPosition-vSurfaceWorld)));
+      c=mix(c,mix(uFarColor,coatLight,fade),uCoat);
+    }
     float glimmer=pow(max(0.,dot(ray,uStar)),262.);
     c+=uGlint*(sparkle*(.4+5.8*uBed.w)+glimmer*.42*uBed.w)*smoothstep(.1,1.,pathLength);
     return c;

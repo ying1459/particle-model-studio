@@ -1,6 +1,8 @@
+import { createCurvePanel } from './shot-curve-panel.js';
 import { createPartOutliner } from './part-outliner.js';
 import { Copy, Trash2, Scan, Plus, Send, Download, RotateCcw, X } from 'lucide';
 import { LENS_FIELDS, STUDIO_PIPELINES } from '../core/scene-look.js';
+import { createSurfacePanel } from './surface-panel.js';
 import { createForgePanel } from './forge-panel.js';
 import { FORM_TYPES, FABRICS, STATIC_TYPES } from '../core/form-tools.js';
 import { actorAt } from '../core/scene-motion.js';
@@ -24,7 +26,7 @@ function num(min,max,step,value,title) {
 }
 
 export function createModelInspector(aside,host) {
-  const tabs={ objects:'部件', form:'造型',physics:'物理',motion:'运动', light:'环境', shot:'镜头', export:'输出' };
+  const tabs={ objects:'部件', form:'造型',physics:'物理',touch:'感应',motion:'运动', light:'环境', shot:'镜头', export:'输出' };
   const nav=line('nav','mw-inspector-nav');
   nav.setAttribute('aria-label','建模面板');
   const body=line('div','mw-fields');
@@ -59,15 +61,26 @@ export function createModelInspector(aside,host) {
   }
   const hint=text=>body.append(line('p','mw-hint',text));
 
+  const envelopes=createCurvePanel({host,body,line,num,render});
   const outliner=createPartOutliner({host,body,line,switchTo});
   const forge=createForgePanel({body,host,heading,hint,line,selectRow,switchTo,report});
-  function field(spec,key,object) {
+  const surface=createSurfacePanel({body,host,heading,hint,field,selectRow,vector,line,switchTo});
+  function field(spec,key,object,span=null) {
     const [title,min,max,step]=spec;
     const row=line('div','mw-value-row');
     const caption=line('label','',title);
     const number=num(min,max,step,object[key],title+'数值');
     const range=document.createElement('input');
     Object.assign(range,{type:'range',min,max,step,value:object[key],id:'model-'+key});
+    // For metre-scale controls the legal scene range is much wider than
+    // the useful drag range. Typed numbers still have the full limits.
+    function zoom(v){
+      if(!span)return;
+      range.min=Math.max(min,Number((v-span).toFixed(3)));
+      range.max=Math.min(max,Number((v+span).toFixed(3)));
+      range.value=v;
+    }
+    zoom(object[key]);
     caption.htmlFor=range.id;
     caption.title=title;
     controls.set(key,{number,range});
@@ -81,6 +94,7 @@ export function createModelInspector(aside,host) {
     for(const event of ['change','blur']) range.addEventListener(event,()=>host.end());
     number.addEventListener('change',()=>{
       if(number.value===''||!Number.isFinite(number.valueAsNumber)){number.value=object[key];return;}
+      if(span)zoom(Math.max(min,Math.min(max,number.valueAsNumber)));
       range.value=number.value;
       number.value=range.value;
       host.edit(title,()=>{object[key]=Number(number.value)});
@@ -139,7 +153,7 @@ export function createModelInspector(aside,host) {
     kind.onchange=()=>host.type(kind.value);
     const create=button('model-add','添加部件',()=>host.add(kind.value),Plus,'添加');
     create.disabled=s.objects.length>=MODEL_LIMIT;
-    add.append(kind,create,button('model-import','导入独立 GLB 与内置动画',host.pickAsset,null,'导入 GLB'));body.append(add);
+    add.append(kind,create,button('model-import',host.blender?'导入 GLB 或 .blend 静态场景':'导入独立 GLB 与内置动画',host.pickAsset,null,host.blender?'导入模型':'导入 GLB'));body.append(add);
     outliner.render(s);
     const current=host.current();
     if (!current) {
@@ -186,6 +200,9 @@ export function createModelInspector(aside,host) {
       const label=STATIC_TYPES.includes(o.type)?'设置碰撞':'调整物理';
       more.append(button('model-more-physics',label,()=>switchTo('physics'),null,label));
     }
+    if(o.type==='asset')more.append(button('mesh-finish','修改静态网格法线与材质',()=>switchTo('form'),null,'网格与材质'));
+    if(!['cloth','cushion','walker','water','grove'].includes(o.type))more.append(
+      button('mesh-touch','局部粒子感应',()=>switchTo('touch'),null,o.touch?.enabled?'感应 · 已开':'感应消散'));
     if(more.children.length)body.append(more);
     if(o.type==='walker'){
       const costume=line('div','mw-object-actions');
@@ -364,10 +381,12 @@ export function createModelInspector(aside,host) {
         },true),null,s.probe?'重设反射点':'自定义反射点'));
       }
     }
+    surface.air(s);
     forge.lighting(s);
   }
   function shot() {
     heading('成片镜头','运动与构图');
+    surface.film(host.state());
     const s=host.state(),cam=s.camera||{keys:[],follow:'',ease:'smooth'};
     const subjects=s.objects.filter(o=>o.visible);
     if(subjects.length) {
@@ -416,9 +435,10 @@ export function createModelInspector(aside,host) {
     row.append(button('show-shot','查看成片镜头',()=>host.view('shot'),null,'查看镜头'),
       button('model-preview','从头播放',()=>{host.view('shot');host.transport({type:'start'});host.transport({type:'play',direction:1});},null,'从头播放'));
     body.append(row);
+    envelopes.build(s);
     heading('时间设置');timeSettings();
   }
-  const hasTrack=s=>s.camera?.keys?.length||s.objects.some(o=>o.motion);
+  const hasTrack=s=>s.camera?.keys?.length||s.curves||s.objects.some(o=>o.motion||o.touch?.track?.length);
   function timeSettings() {
     const s=host.state();
     const timing=line('div','mw-timing');
@@ -494,13 +514,15 @@ export function createModelInspector(aside,host) {
     hint('GLB 保存当前帧几何、颜色和可烘焙的表面贴图。水面为静态网格，不含实时折射、灯光和动作。Ctrl+S 保存可编辑的 .pms。');
   }
   function render(reset=false) {
+    const hold=host.stats()?.touch?.pin;
+    if(hold&&(active!=='touch'||host.state().view!=='shot'||hold!==host.current()?.id||!host.current()?.touch?.enabled||!host.current()?.visible))host.pin();
     const scroll=body.scrollTop;
     const old=body.querySelector('.mw-list')?.scrollTop||0;
     for(const tab of nav.children)tab.setAttribute('aria-pressed',String(tab.dataset.modelTab===active));
-    route=null;
+    route=null;envelopes.reset();
     controls.clear();
     body.replaceChildren();
-    ({objects,form:forge.form,physics:forge.physics,motion,light:environment,shot,export:output})[active]();
+    ({objects,form:()=>{surface.modifier(host.current());forge.form();},physics:forge.physics,touch:surface.touch,motion,light:environment,shot,export:output})[active]();
     body.scrollTop=reset?0:scroll;
     const list=body.querySelector('.mw-list');
     if(list) {
@@ -521,7 +543,9 @@ export function createModelInspector(aside,host) {
     if(value!=null)progress.value=value;
   }
   function commands() {
-    const items=[{id:'model-motion',label:'部件运动路线',alias:'route animation walk',group:'建模',run:()=>switchTo('motion')}];
+    const items=[{id:'model-touch',label:'感应 · 局部粒子消散',alias:'hover 互动 时空 交互 散开 感应粒子',group:'建模',run:()=>switchTo('touch')},
+      {id:'model-mist',label:'局部体积雾与光照',alias:'云 雾 烟雾 光照 volume',group:'建模',run:()=>{switchTo('light');body.querySelector('[data-studio-action=add-mist]')?.scrollIntoView({block:'center'});}},
+      {id:'model-motion',label:'部件运动路线',alias:'route animation walk',group:'建模',run:()=>switchTo('motion')}];
     const light=host.state().environment?ENV_FIELDS:{...STAGE_FIELDS,exposure:ENV_FIELDS.exposure};
     for(const [group,fields] of [['light',light],['shot',SHOT_FIELDS]]) {
       for(const [key,[label]] of Object.entries(fields)) {
@@ -537,5 +561,5 @@ export function createModelInspector(aside,host) {
     return items;
   }
   return { findPart:outliner.search,resetSearch:outliner.reset,switchTo,render,updateTransform,report,commands,tab:()=>active,updatePhysics:forge.update,
-    revealLibrary:()=>{body.scrollTop=body.scrollHeight;},showTime:time=>route?.clock(time),lock(value) { nav.inert = body.inert = value; } };
+    revealLibrary:()=>{body.scrollTop=body.scrollHeight;},showTime:time=>{route?.clock(time);envelopes.clock(time);},lock(value) { nav.inert = body.inert = value; } };
 }

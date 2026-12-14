@@ -1,8 +1,16 @@
 # Particle Model Studio · 粒子模型工作室
 
-**Windows x64 · v1.3.0**　用同一份可编辑工程做三维建模、粒子动画和实景合成。可以手动调，也可以让 AI 通过 CLI / MCP 读工程、改参数、看渲染结果，再接着改。
+**Windows x64 · v1.5.1**　用同一份可编辑工程做三维建模、粒子动画和实景合成。可以手动调，也可以让 AI 通过 CLI / MCP 读工程、改参数、看渲染结果，再接着改。
 
-[**下载完整工具包 ZIP**](https://github.com/ying1459/particle-model-studio/releases/download/v1.3.0/Particle-Studio-1.3.0-Windows-x64-Toolkit.zip) · [安装版 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.3.0/Particle-Model-Studio-1.3.0-Windows-x64-Setup.exe) · [便携 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.3.0/Particle-Model-Studio-1.3.0-Windows-x64-Lite.exe) · [SHA-256](https://github.com/ying1459/particle-model-studio/releases/download/v1.3.0/SHA256SUMS-1.3.0.txt) · [更新说明](docs/releases/v1.3.0.md)
+[**下载完整工具包 ZIP**](https://github.com/ying1459/particle-model-studio/releases/download/v1.5.1/Particle-Studio-1.5.1-Windows-x64-Toolkit.zip) · [安装版 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.5.1/Particle-Model-Studio-1.5.1-Windows-x64-Setup.exe) · [便携 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.5.1/Particle-Model-Studio-1.5.1-Windows-x64-Lite.exe) · [SHA-256](https://github.com/ying1459/particle-model-studio/releases/download/v1.5.1/SHA256SUMS-1.5.1.txt) · [更新说明](docs/releases/v1.5.1.md)
+
+![《风蚀白瓷》第 119 帧，软件中的镜头节点与时间曲线](docs/images/ink-vessel-1.5.1.png)
+
+**从表面化尘，到让时间停住。** 打开工具包的 `示范工程/08_风蚀白瓷/scene.pms`。跳到第 119 帧，点「建模 → 节点」，能看到触点从哪里来、表面如何消散、粒子和云海如何进入最后的画面。点节点可返回对应参数面板，也可以直接导出高清关系图。[感应、水墨与光照手册](docs/TOUCH_AND_OPTICS.md)
+
+- 第 97–131 帧，颗粒停住，机位和云海继续移动。用「镜头 → 时间与光影曲线」修改停驻或倒流。
+- 在副本中清除已录触点，悬停瓶身，移开后看表面复原。给其他刚性部件开启「感应」也能使用，不依赖这只瓶子。
+- 「建模 → 节点」显示当前镜头的**只读关系**；要自己添加和连接粒子算子，请进入粒子工作区的「图谱」。
 
 ![《潮汐泳馆》：可编辑的三维场景，包含滑道、浮球、水面和玻璃顶棚](docs/images/forge-1.3.0.png)
 
@@ -15,7 +23,7 @@
 3. 在建模工作区按 **Ctrl+F** 找到滑道，查看它的下游引用，调整路径或支柱数，再用 **Ctrl+Z** 比较。想从更小的例子开始，可对照「05_参数风扇」和「06_三叶变体」。
 4. 保留 `scene.pms`，其中有参数、物体关系、模拟和机位。`model.glb` 是供其他软件使用的静态模型，`shot.mp4` 是可直接播放的成片。部分 `plan.json` 只记录相对上一版的修改。
 
-> 工具包包含 7 个工程、7 份 GLB、6 段视频、离线导览、能力核对表和 AI 镜头工具。**GitHub 的 Source code ZIP 是源码，不含桌面程序。** 本版 Windows 程序未做代码签名，请从[正式发布页](https://github.com/ying1459/particle-model-studio/releases/tag/v1.3.0)下载并核对哈希。
+> 工具包包含 8 个工程、8 份 GLB、7 段视频、离线导览、能力核对表和 AI 镜头工具。**GitHub 的 Source code ZIP 是源码，不含桌面程序。** 本版 Windows 程序未做代码签名，请从[正式发布页](https://github.com/ying1459/particle-model-studio/releases/tag/v1.5.1)下载并核对哈希。
 
 ## 选择创作入口
 
@@ -23,6 +31,7 @@
 | --- | --- |
 | [自己建模](docs/FORM_FORGE.md) | 从空白轮廓或 SVG 做带孔拉伸、旋转、扫掠。用 `.pmskit` 保存可调的组件，沿路径排布、承托和运动。 |
 | [做无模型粒子](docs/PARTICLE_P1.md) | Ctrl+N → 新建纯粒子场景 → 一缕青烟。可换点、球面或手绘线发射；[图谱](docs/PARTICLE_P0.md)支持多流群集、属性、力场和光丝。 |
+| [做交互式表面消散](docs/TOUCH_AND_OPTICS.md) | 建模 → 感应 → 开启感应，录制触点或按 I 进入沉浸。可切换风蚀、涡旋、飞流，独立调节表面复原与离面颗粒寿命。 |
 | [让模型消散](docs/DISSOLVE_V2.md) | 拖入模型，选择流体丝带、风化烟尘或能量爆散，调整剥落、扰动和拖丝，用关键帧编排过渡。 |
 | [在视频上叠加粒子](docs/LIVE_COMPOSITING.md) | 实景合成 → 载入星仪示例。在原始底片、透明粒子层和最终合成之间切换，单独修改遮挡、发光、混合。 |
 | [让水流跟随手势](docs/GESTURE_STUDIO.md) | 实景合成 → 手势合成 → 导入底片。可追踪手部或标记、手绘修正、局部重跟踪和补画遮挡，再打包交接。 |
@@ -113,6 +122,7 @@ npm run electron
 
 ```powershell
 # 退出应用后，按需要串行执行
+npm run test:contact
 npm run test:forge
 npm run test:composite
 npm run test:automation
@@ -126,11 +136,12 @@ npm run dist:win:release
 | `automation`、`examples` | CLI、MCP、离线镜头与可复用配方 |
 | `scripts`、`docs` | 测试、打包、操作手册和版本记录 |
 
-[打包、同机位对照与回归](docs/FORM_FORGE_DEVELOPMENT.md) · [本机验证记录](docs/releases/v1.3.0-local.md) · [提交问题或建议](https://github.com/ying1459/particle-model-studio/issues)
+[打包、同机位对照与回归](docs/FORM_FORGE_DEVELOPMENT.md) · [本机验证记录](docs/releases/v1.5.1-local.md) · [提交问题或建议](https://github.com/ying1459/particle-model-studio/issues)
 
 <details>
 <summary>历史版本与展示素材</summary>
 
+- [1.3.0 更新说明](docs/releases/v1.3.0.md) · [本机验证](docs/releases/v1.3.0-local.md)
 - [1.0.24 更新说明](docs/releases/v1.0.24.md) · [消散效果](docs/images/dissolve-1.0.24.png) · [历史验收](docs/WORKSPACE_ACCEPTANCE_2026-10-24.md)
 - [1.0.23 更新记录](docs/releases/v1.0.23.md) · [1.0.22 更新记录](docs/releases/v1.0.22.md) · [1.0.21 更新记录](docs/releases/v1.0.21.md)
 - [1.0.21 界面](docs/images/studio-1.0.21.png) · [1.0.21 图谱](docs/images/operator-graph-1.0.21.png) · [1.0.21 宣传片](https://github.com/ying1459/particle-model-studio/releases/download/v1.0.21/Particle-Model-Studio-1.0.21-Promo-1080p.mp4)

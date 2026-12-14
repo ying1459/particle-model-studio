@@ -1,0 +1,8 @@
+.shot-flow{padding:0;margin:auto;max-width:none;max-height:none;width:min(97vw,calc((100vh - 100px)*2.0548));background:#101924;color:#ebf3fa;border:1px solid #384759;border-radius:10px;box-shadow:0 16px 72px #000b;font:14px "Segoe UI","Microsoft YaHei UI",sans-serif}
+.shot-flow::backdrop{background:#03070bd6}
+.shot-flow header{display:flex;align-items:center;gap:13px;padding:11px 17px;border-bottom:1px solid #2e3b49}
+.shot-flow header strong{font-size:16px;color:#87e8d3}
+.shot-flow header span{color:#9caec1;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shot-flow-map svg{width:100%;display:block;user-select:none}
+.shot-flow-map [data-flow]{cursor:pointer;outline:none}
+.shot-flow-map [data-flow]:is(:hover,:focus-visible)>rect:first-of-type{stroke:#c8ffed;stroke-width:2;fill:#1b2b39}

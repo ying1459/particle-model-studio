@@ -5,14 +5,21 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { seedSequence, shutterSamples } from '../core/modeling-recipe.js';
 import { createIrradiance } from './irradiance.js';
 import { createVisibilityCheck } from './visibility-check.js';
+import { createInkPress } from './ink-press.js';
+import { windVolume } from './wind-volume.js';
 import { createInteriorOptics } from './interior-optics.js';
 import { createWaterMirrors } from './water-patch.js';
 import { createShore } from './shore.js';
+import { sampleShot } from '../core/shot-curves.js';
 import { shotAt, linkTracks } from '../core/scene-motion.js';
 import { createMaterialBake, portablePBR } from './bake-surfaces.js';
 import { bakeActor } from './glb-actor.js';
 import { buildObject, disposeTree, releasePart } from './objects.js';
 import { createDynamics, dynamicKey } from './dynamics.js';
+import { createLocalVolumes } from './local-volumes.js';
+import { createSurfaceResponse } from './surface-response.js';
+import { cacheStatus } from '../core/light-cache.js';
+import { createLightCache } from './light-cache.js';
 import { partSignature } from './scene-instances.js';
 import { createPenumbra } from './penumbra.js';
 import { createLightStage } from './light-stage.js';
@@ -192,7 +199,7 @@ export function createModelViewport(canvas, hooks={}) {
   const waterMirrors=createWaterMirrors(scene);
   const irradiance=createIrradiance(renderer,scene);
   const post=filmPass();
-  let accumulator,optics;
+  let accumulator,optics,medium,lightCache,projector,inkPress,status='none',printDistance=1;
   const target=new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType,depthBuffer:true,samples:2});
   const wire=new THREE.MeshBasicMaterial({wireframe:true,color:0x95bbb9});
   const ray=new THREE.Raycaster();
@@ -202,6 +209,9 @@ export function createModelViewport(canvas, hooks={}) {
   let previous=null,lastCamera=shot,locked=false,manipulating=false,press=null;
   let showWire=false, showGrid=true,solo=false,initialized=false,selected='';
   const request=()=>hooks.redraw?.();
+  let wind;
+  const air=()=>wind??=windVolume();
+  const response=createSurfaceResponse(scene,canvas,request,air);
   controls.addEventListener('change',request);
   controls.addEventListener('end',()=>{
     if (!locked && controls.enabled && !manipulating) hooks.orbit?.(pose());
@@ -241,15 +251,20 @@ export function createModelViewport(canvas, hooks={}) {
     setOrbit({target:center.toArray(),position:center.clone().addScaledVector(offset,distance).toArray()});
     return pose();
   }
-  function dimensions(id){
+  function worldBounds(id){
     const root=parts.get(id)?.group;
     if(!root)return null;
     const box=new THREE.Box3().setFromObject(root,true);
     if(box.isEmpty())return null;
-    return box.getSize(new THREE.Vector3()).toArray();
+    return {min:box.min.toArray(),max:box.max.toArray()};
+  }
+  function dimensions(id){
+    const box=worldBounds(id);
+    return box?box.max.map((v,i)=>v-box.min[i]):null;
   }
   const down=e=>{if(!locked && !manipulating && e.button===0)press=[e.clientX,e.clientY];};
   const pick=e=>{
+    if (response.pinning()){press=null;return;}
     if (!press || locked || manipulating || Math.hypot(e.clientX-press[0],e.clientY-press[1])>4) return;
     press=null;
     const rect=canvas.getBoundingClientRect();
@@ -270,7 +285,7 @@ export function createModelViewport(canvas, hooks={}) {
     const valid=new Set(model.objects.map(o=>o.id));
     for(const [id,part] of parts) if(!valid.has(id)){
       if(gizmo.object===part.group)gizmo.detach();
-      releasePart(part);parts.delete(id);
+      response.detach(id);releasePart(part);parts.delete(id);
     }
     for (const o of model.objects) {
       let part=parts.get(o.id);
@@ -279,11 +294,11 @@ export function createModelViewport(canvas, hooks={}) {
       if (part?.signature!==signature || part?.asset!==asset) {
         if (part) {
           if(gizmo.object===part.group)gizmo.detach();
-          releasePart(part);
+          response.detach(o.id);releasePart(part);
         }
         part=buildObject(o,asset,model);
         part.asset=asset;
-        if(!asset)penumbra.attach(part.group);
+        if(!asset||o.sculpt?.enabled)penumbra.attach(part.group);
         content.add(part.group);
         parts.set(o.id,part);
         part.signature=signature;
@@ -307,10 +322,21 @@ export function createModelViewport(canvas, hooks={}) {
     if (!initialized) setOrbit(model.orbit || defaultOrbit(model));
   }
 
-  function drawScene(model,time,width,height,output,offset=null,subject='') {
+  function drawScene({model,ambient,contact},time,width,height,output,offset=null,subject='') {
     const isShot=output || model.view==='shot';
-    const samples=offset ? 0 : output && model.quality==='fine' ? 4 : 2;
+    status=cacheStatus(model);
+    // The source rays are on a fixed sensor grid. Keep temporal shutter
+    // sampling, but do not slide that grid across depth edges each subframe.
+    const registered=isShot&&!subject&&status==='ready'&&Math.abs(width/height-model.width/model.height)<.012;
+    if(registered)offset=null;
+    const samples=offset ? 0 : output && (model.quality==='fine'||registered&&model.quality==='cinema') ? 4 : 2;
     sync(model,time);
+    const cards=value=>{
+      for(const o of model.objects)if(o.sculpt?.style==='sheet')parts.get(o.id).group.traverse(n=>{
+        if(n.userData.mediumCard)n.material.uniforms.uTime.value=value;
+      });
+    };
+    if(ambient!==time)cards(ambient);
     const inspectId=subject || selected;
     const isolation=(subject || (solo && !isShot)) && parts.get(inspectId)?.group.visible;
     if (subject && !isolation) throw Error('检查部件不存在或已隐藏。');
@@ -331,6 +357,7 @@ export function createModelViewport(canvas, hooks={}) {
     shot.position.fromArray(transform.position);
     shot.fov=transform.fov;
     shot.lookAt(...transform.target);
+    if(model.filmRoll&&!subject)shot.rotateZ(THREE.MathUtils.degToRad(model.filmRoll));
     if (subject) {
       const center=subjectBox.getCenter(new THREE.Vector3()),size=subjectBox.getSize(new THREE.Vector3());
       const radius=Math.max(size.x*height/width,size.y,.1);
@@ -356,15 +383,45 @@ export function createModelViewport(canvas, hooks={}) {
     if (offset) camera.setViewOffset(width,height,offset.x,offset.y,width,height);
     else if(camera.view?.enabled)camera.clearViewOffset();
     camera.updateProjectionMatrix();
+    if(isShot&&!subject&&(model.filmShiftX||model.filmShiftY)){
+      // Offset the optical centre, preserving vertical lines and stereo /
+      // subpixel offsets. Invert the same projection for picking and haze.
+      camera.projectionMatrix.elements[8]+=2*model.filmShiftX;
+      camera.projectionMatrix.elements[9]+=2*model.filmShiftY;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    }
     camera.updateMatrixWorld();
     const attention=subject?subjectBox.getCenter(new THREE.Vector3()):
       isShot?new THREE.Vector3().fromArray(transform.target):controls.target;
+    printDistance=camera.position.distanceTo(attention);
     stage.light(model,!!isolation,camera,attention);
     penumbra.update(model,key,physical&&!isolation);
     controls.enabled=!locked&&!manipulating&&!isShot;
     gizmo.enabled=!locked&&!isShot&&!!gizmo.object;
     gizmo.visible=false;
     grid.visible=false;
+    // Never use a fixed view's light on a changed set or an orbit camera.
+    const fixed=physical&&registered;
+    if(lightCache&&(!model.lightCache||lightCache.cache.surface!==model.lightCache.surface||
+      lightCache.cache.behind!==model.lightCache.behind)){
+      lightCache.dispose();lightCache=null;
+    }
+    if(fixed&&!lightCache)lightCache=createLightCache(model.lightCache);
+    projector=fixed?lightCache:null;
+    if(projector){
+      projector.weight(model.rayLight);
+      if(projector.needs(target)){
+        cards(0);
+        response.update(parts,model,camera,height,time,{output:true,disabled:true});
+        renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
+        irradiance.update(model,parts,world,time,false);
+        waterMirrors.reflect(renderer,camera,width,height,parts,model,
+          model.environment?()=>world.reflect(renderer,camera,width,height):null);
+        projector.calibrate(renderer,camera,target,scene,parts.get(projector.cache.target).group);
+        cards(ambient);
+      }
+    }
+    response.update(parts,model,camera,height,contact,{output,projector,disabled:!!subject||!isShot&&(showWire||manipulating)});
     // Refresh shadows only once; the reflection and direct views share them.
     renderer.shadowMap.autoUpdate=false;
     renderer.shadowMap.needsUpdate=true;
@@ -379,33 +436,48 @@ export function createModelViewport(canvas, hooks={}) {
       });
     }
     renderer.setRenderTarget(target);
-    try { renderer.render(scene,camera); }
+    let triangles;
+    try { triangles=response.render(renderer,camera,target,projector,physical?model.wash:0,output); }
     finally {
       renderer.setRenderTarget(null);
       if(showWire && !isShot)content.traverse(node=>{
         if(node.userData.solid){node.material=node.userData.solid;delete node.userData.solid;}
       });
     }
-    return renderer.info.render.triangles;
+    return triangles;
   }
 
-  function render(model,time,width,height,{output=false,subject=''}={}) {
+  function render(document,time,width,height,{output=false,subject='',ambient:clock=time}={}) {
+    const frame=sampleShot(document,time,clock);
+    const {model,ambient}=frame;
     const cinema=output&&model.quality==='cinema';
     let triangles=0;
+    response.beginFrame(cinema?4:1);
     if (cinema) {
       accumulator ||= createAccumulator();
       for (const [i,offset] of shutterSamples(model,time).entries()) {
-        triangles=drawScene(model,offset.time,width,height,true,offset,subject);
+        triangles=drawScene(sampleShot(document,offset.time),offset.time,width,height,true,offset,subject);
         accumulator.accumulate(renderer,target,i===0);
       }
     } else {
       if (accumulator) {accumulator.dispose();accumulator=null;}
-      triangles=drawScene(model,time,width,height,output,null,subject);
+      triangles=drawScene(frame,time,width,height,output,null,subject);
     }
     const source=cinema?accumulator.buffer:target;
     if(model.pipeline==='physical'&&target.depthTexture&&!subject){
       optics??=createInteriorOptics();
-      optics.draw(renderer,source,target.depthTexture,output||model.view==='shot'?shot:orbit,key,model);
+      const camera=output||model.view==='shot'?shot:orbit;
+      let fog=null;
+      if((!projector||model.rayLight<1)&&model.volumes?.length&&!(solo&&model.view!=='shot'&&!output)){
+        medium??=createLocalVolumes();
+        fog=medium.render(renderer,model,target.depthTexture,camera,key,stage.brightestSpot(),ambient,width,height,output);
+      }
+      if(model.wash>0){
+        inkPress??=createInkPress(air);
+        inkPress.film.setSize(width,height);
+      }
+      optics.draw(renderer,source,target.depthTexture,camera,key,model,ambient,fog,projector,model.wash>0?inkPress.film:null);
+      if(model.wash>0)inkPress.draw(renderer,target.depthTexture,camera,model,projector,printDistance,response.pigment(),ambient,key,time);
     }else post.draw(renderer,source,model,time,!subject && (output || model.view==='shot'));
     return {width,height,time,triangles,samples:cinema?4:1};
   }
@@ -462,7 +534,7 @@ export function createModelViewport(canvas, hooks={}) {
     }finally{bake.dispose();}
   }
   return {
-    anchor:id=>parts.get(id)?.group.position.toArray(),visibility:id=>qa.check(shot,id),render,glb,focus,dimensions,pose,setOrbit,defaultOrbit,coverage,
+    response,anchor:id=>parts.get(id)?.group.position.toArray(),visibility:id=>qa.check(shot,id),render,glb,focus,dimensions,worldBounds,pose,setOrbit,defaultOrbit,coverage,
     setLocked(value){locked=value;controls.enabled=!locked&&lastCamera===orbit;gizmo.enabled=controls.enabled&&!!gizmo.object;},
     setMode(mode){gizmo.setMode(mode);request();},
     setWire(value){showWire=!!value;request();},
@@ -474,12 +546,12 @@ export function createModelViewport(canvas, hooks={}) {
       gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
       return pixels;
     },
-    stats(){return { dynamics:dynamics?.stats(),objects:parts.size,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,
+    stats(){return { lightCache:{status,active:!!projector},touch:response.stats(),dynamics:dynamics?.stats(),objects:parts.size,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,
       mode:gizmo.getMode(),wire:showWire,grid:showGrid,solo };},
     dispose(){
       canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointerup',pick);
-      controls.dispose();gizmo.detach();gizmo.dispose();gizmo.removeFromParent();
-      stage.dispose();world.dispose();waterMirrors.dispose();irradiance.dispose();qa.dispose();optics?.dispose();post.dispose();accumulator?.dispose();target.dispose();key.shadow.dispose();wire.dispose();
+      lightCache?.dispose();response.dispose();controls.dispose();gizmo.detach();gizmo.dispose();gizmo.removeFromParent();
+      stage.dispose();world.dispose();waterMirrors.dispose();irradiance.dispose();qa.dispose();medium?.dispose();inkPress?.dispose();wind?.dispose();optics?.dispose();post.dispose();accumulator?.dispose();target.dispose();key.shadow.dispose();wire.dispose();
       parts.forEach(releasePart);parts.clear();
       disposeTree(content);disposeTree(floor);disposeTree(grid);renderer.dispose();
     }

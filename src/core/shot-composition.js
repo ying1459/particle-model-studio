@@ -59,6 +59,10 @@ export function retimeShot(scene,duration) {
   const ratio=duration/scene.duration;
   const retime=t=>t*ratio;
   const times=[...(scene.camera?.keys||[]).map(k=>k.time),...scene.objects.flatMap(o=>o.motion?[o.motion.end]:o.surface?.impulses.map(hit=>hit.time)||[])];
+  for(const keys of Object.values(scene.curves||{}))for(const key of keys)times.push(key.time);
+  // With a recorded source clock, keys in the take remain in source
+  // seconds. Only the edit time of the clock envelope is stretched.
+  if(!scene.curves?.touchTime)for(const o of scene.objects)for(const key of o.touch?.track||[])times.push(key.time);
   if(times.some(t=>retime(t)>120+1e-7))throw Error('等比伸缩后的路线或机位超出 120 秒。');
   for(const k of scene.camera?.keys||[])k.time=Math.min(120,retime(k.time));
   for(const actor of scene.objects)if(actor.motion){
@@ -66,6 +70,8 @@ export function retimeShot(scene,duration) {
     actor.motion.end=Math.min(120,retime(actor.motion.end));
   }
   for(const {surface} of scene.objects)if(surface)for(const hit of surface.impulses)hit.time=Math.min(120,retime(hit.time));
+  for(const keys of Object.values(scene.curves||{}))for(const key of keys)key.time=Math.min(120,retime(key.time));
+  if(!scene.curves?.touchTime)for(const o of scene.objects)for(const key of o.touch?.track||[])key.time=Math.min(120,retime(key.time));
   scene.seconds=retime(scene.seconds);
   scene.duration=duration;
 }

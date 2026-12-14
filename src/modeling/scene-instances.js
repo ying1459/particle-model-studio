@@ -173,5 +173,5 @@ export function buildDesign(o,root,model,primitive) {
 export function partSignature(o,model){
   const extra=o.type==='assembly'?model?.components?.find(c=>c.id===o.source):null;
   return JSON.stringify([o.type,o.color,o.finish,o.variant,o.shape,o.stride,o.bag,o.clip,o.rate,o.inPlace,!!o.motion,
-    o.anchor,o.buoy,o.graphic,o.pbr,o.profile,o.bevel,o.detail,o.rail,o.twist,o.endScale,o.smooth,o.frame,o.repeat,o.repeat?.some(m=>m.space==='assembly')||o.scatter||o.along?o.scale:null,o.scatter,o.along,o.along?.align==='span'?o.position[1]:null,o.along&&model.objects.find(p=>p.id===o.along.track),(o.scatter||o.along)&&o.rotation,o.params,extra,o.sim,o.surface]);
+    o.anchor,o.buoy,o.graphic,o.pbr,o.profile,o.bevel,o.detail,o.rail,o.twist,o.endScale,o.smooth,o.frame,o.repeat,o.repeat?.some(m=>m.space==='assembly')||o.scatter||o.along?o.scale:null,o.scatter,o.along,o.along?.align==='span'?o.position[1]:null,o.along&&model.objects.find(p=>p.id===o.along.track),(o.scatter||o.along)&&o.rotation,o.params,extra,o.sim,o.surface,o.sculpt]);
 }

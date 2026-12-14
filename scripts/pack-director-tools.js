@@ -11,11 +11,11 @@ const {version,license,author}=JSON.parse(await readFile(input('package.json'),'
 await mkdir(path.dirname(dest),{recursive:true});
 await mkdir(dest); // explicit new destination only
 const entries=[
-  'LICENSE','docs/FORM_FORGE.md','THIRD_PARTY_NOTICES.md','docs/AI_AUTOMATION.md','docs/STUDIO_WORKFLOW.md',
+  'LICENSE','docs/TOUCH_AND_OPTICS.md','docs/FORM_FORGE.md','THIRD_PARTY_NOTICES.md','docs/AI_AUTOMATION.md','docs/STUDIO_WORKFLOW.md',
   '.agents/skills/particle-studio-director/SKILL.md','.agents/skills/particle-studio-director/agents/openai.yaml',
-  'automation/cli.js','automation/client.js','automation/director.js','automation/shot-runner.js',
+  'automation/blend-scene.js','automation/blend-light.js','electron/blend-static.py','electron/blend-light.py','automation/cli.js','automation/client.js','automation/director.js','automation/shot-runner.js',
   'src/core/studio-automation.js','src/core/modeling-recipe.js','src/core/scene-motion.js',
-  'src/core/form-tools.js','src/core/scene-look.js','src/core/graphic.js','src/core/assembly-kit.js','src/core/profile-path.js','src/core/vector-import.js',
+  'src/core/form-tools.js','src/core/scene-look.js','src/core/surface-response.js','src/core/grain-history.js','src/core/shot-curves.js','src/core/light-cache.js','src/core/graphic.js','src/core/assembly-kit.js','src/core/profile-path.js','src/core/vector-import.js',
   'src/core/studio-capabilities.js','src/core/scene-links.js','src/core/shot-director.js','src/core/shot-composition.js','src/core/studio-transport.js','src/core/live-composite-timeline.js',
   ...(await readdir(input('examples/forge'))).filter(name=>/^[\w-]+\.(json|pmskit|svg)$/.test(name)).map(name=>'examples/forge/'+name),
   ...(await readdir(input('examples/shots'))).filter(name=>name.endsWith('.json')).map(name=>'examples/shots/'+name)
@@ -26,7 +26,7 @@ for (const name of entries) {
 }
 await writeFile(out('package.json'),JSON.stringify({
   name:'particle-studio-director-tools',type:'module',private:true,version,license,author,
-  scripts:{shot:'node automation/director.js',cli:'node automation/cli.js',mcp:'node automation/mcp-server.js'}
+  scripts:{blend:'node automation/blend-scene.js','blend:light':'node automation/blend-light.js',shot:'node automation/director.js',cli:'node automation/cli.js',mcp:'node automation/mcp-server.js'}
 },null,2)+'\n');
 const bundle=await rolldown({
   input:input('automation/mcp-server.js'),platform:'node',

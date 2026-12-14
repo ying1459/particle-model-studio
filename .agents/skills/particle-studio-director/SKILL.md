@@ -13,6 +13,16 @@ description: 使用本项目 Particle Model Studio / 粒子模型工作室制作
 - 若用户明确要求在正在编辑的桌面工程上操作，走下方的“实时编辑”。不要一边在交互工程里工作一边用独立进程假定两者状态相同。
 - 若只给出需求而未指定技术细节，优先从空白、已有项目或可调部件起稿，按实际需求选用样板。实际导入模型需用用户提供或已获许可的本地、自包含 GLB。不要上传项目、安装全局插件、花费生成额度或读取凭据。
 
+## 静态场景与感应作品
+
+- 对明确交给你的 Blender 静态场景，先看[感应和光影](../../../docs/TOUCH_AND_OPTICS.md)。用本机软件的 `node automation/blend-scene.js 原文件.blend 新工程.pms`，必要时显式追加本机 Blender 路径。转换在工厂配置下禁用自动执行。检查缺图报告；不要把展陈项目、客户素材或路径放入发布目录。
+- 读 `--inspect`，保留原机位，先在相同视角检查阴影、亮部、遮挡、云片、镜面和移轴，再用 `--project` 做差量。按实际对象 ID 写入 `touch`，只选刚性面。用保留空轨迹的工程供现场交互，录制轨迹另存示范成片。把灯光、体积、感应设置写回可编辑的 `.pms`，不是用一张背景图替代三维物体。
+- 验收实际指针：命中、穿空、快速转向、移出与复原；固定时间前后对照。若用 `--present` 启动，Esc 回到建模编辑器。
+
+- 固定画面追原片时，可选用本机 `node automation/blend-light.js 原场景.blend 导入.pms 新工程.pms mesh-1 Blender路径 128`。只为同一静态场景、固定镜头、单感应主体采集双层原光照。明确区分本机 Cycles 烘焙和工作区实时渲染，换机位或改场景后重新检查缓存是否生效。先并排看同机位静帧，再看消散中和完全复原。
+- 要表面本身局部化尘，优先用 `touch.motion:"dust"`，不是光丝；以实体缺口、墨点来源、后景露出与回位为验收条件。水墨用 `set:{pipeline:"physical",wash:1,washBlack:1}`（黑地白墨）或 `washBlack:0`（素纸黑墨）。`wash:0` 回看原光影。`washHills` 为可选程序远景，保留原场景时设 0。固定触点停留至少 5 秒，确认空中仍有不同批次的墨粒；释放后区分表面复原与空中余墨。时间曲线可用 curves.touchTime 暂停或反向回放感应，curves.airTime 独立控制烟水。云海用 washClouds、washHeight、washSpan、washSilk、washWind 和 washDrift；明暗塑形用 washShade。先调半径与穿透，再调 `bearing`、`framing`、`cohesion`、`eddy`、`imprint` 和 `ink`。
+- 用 `touch.motion:"silk"` 开启飞流。分开控制 radius、scatter 与 unfold；用 imprint 留结构，tear 打破圆形破口，ink 调节墨影。要求黑白时用光影增强、saturation=0，检查静帧 RGB 是否相等。保持旧版紧凑旋涡用 `vortex`。
+
 ## 独立创作
 
 1. **先核对，不用术语代替实现。** 用户点名技术时，先 `node automation/director.js --support 关键词`，或 `studio_scene_catalog({"support":"术语或编号"})`。V 为样例或测试走过，C 为仅代码可查，P 只实现部分效果，A 需素材自带，N 暂未接入，D 属于创作方法。P 和 A 不承诺全功能，N 不当作现成功能调用，零命中要另查，不能从同义词推断。检查 scope 防止把粒子区的能力说成建模区已具备。复核手段是对比画面、数据和来源，不是统计命中数量。

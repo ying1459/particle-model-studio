@@ -1,5 +1,7 @@
-import { MODEL_PRESETS, MODEL_TYPES, MODEL_LIMIT, ENV_FIELDS, SHOT_FIELDS, STAGE_FIELDS, MODEL_FINISHES, SKIES, STAGE_LOOKS, HORIZONS } from './modeling-recipe.js';
+import { CURVE_LIMIT } from './shot-curves.js';
+import { CURVE_FIELDS, MODEL_PRESETS, MODEL_TYPES, MODEL_LIMIT, ENV_FIELDS, SHOT_FIELDS, STAGE_FIELDS, MODEL_FINISHES, SKIES, STAGE_LOOKS, HORIZONS } from './modeling-recipe.js';
 
+import { VOLUME_FIELDS, VOLUME_LIMIT, AIR_FIELDS, SCULPT_FIELDS, SCULPT_STYLES, SCULPT_COLORS, TOUCH_FIELDS, TOUCH_MOTIONS, TOUCH_COLORS, TRACK_LIMIT } from './surface-response.js';
 import { LENS_FIELDS, PATTERNS, MATERIAL_FIELDS, STUDIO_PIPELINES } from './scene-look.js';
 import { STATIC_TYPES, SCATTER_FIELDS, COLLIDERS, ANCHORS, SIM_FIELDS, SURFACE_FIELDS, COMPONENT_LIMIT, FORM_LIMITS } from './form-tools.js';
 import { LINK_FIELD } from './assembly-kit.js';
@@ -43,7 +45,7 @@ const camera=object({
   keys:array(object({time:number(0,120),position:xyz,target:xyz,fov:number(8,100)},['time','position','target']),0,48)
 });
 const sceneSettings=object({
-  ...Object.fromEntries(Object.entries({...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS}).map(([key,[,min,max,step]])=>[key,
+  ...Object.fromEntries(Object.entries({...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS,...AIR_FIELDS}).map(([key,[,min,max,step]])=>[key,
     step===1?integer(min,max):number(min,max)])),
   environment:boolean,probe:xyz,pipeline:choice(Object.keys(STUDIO_PIPELINES)),horizon:choice(Object.keys(HORIZONS)),floor:boolean,atmosphere:choice(Object.keys(SKIES)),backdrop:optionProperties.colorA,width:integer(128,3840),height:integer(128,2160),fps:integer(1,60),duration:number(.25,120),quality,hardware:boolean
 });
@@ -81,8 +83,12 @@ const parameter=object({...keyValue.properties,label:form.name,min:number(-10000
   targets:array(binding,1,96)},['key','min','max','value','targets']);
 const definition=object({id:subjectId,name:form.name,parts:array(object(form,['id','type']),1,64),controls:array(parameter,0,24)},['id','parts']);
 const lightVariant=object(Object.fromEntries(Object.entries(sceneSettings.properties)
-  .filter(([key])=>['pipeline','atmosphere','environment','backdrop','horizon','probe',...Object.keys(ENV_FIELDS),...Object.keys(LENS_FIELDS),...Object.keys(STAGE_FIELDS)].includes(key))));
+  .filter(([key])=>['pipeline','atmosphere','environment','backdrop','horizon','probe',...Object.keys(ENV_FIELDS),...Object.keys(LENS_FIELDS),...Object.keys(AIR_FIELDS),...Object.keys(STAGE_FIELDS)].includes(key))));
+const tints=colors=>Object.fromEntries(Object.keys(colors).map(k=>[k,optionProperties.colorA]));
 const actor=object({
+  touch:object({enabled:boolean,motion:choice(Object.keys(TOUCH_MOTIONS)),...numericFields(TOUCH_FIELDS),...tints(TOUCH_COLORS),
+    track:array(object({time:number(0,120),point:xyz},['time']),0,TRACK_LIMIT)}),
+  sculpt:object({enabled:boolean,style:choice(Object.keys(SCULPT_STYLES)),...numericFields(SCULPT_FIELDS),...tints(SCULPT_COLORS)}),
   ...form,type:choice(Object.keys(MODEL_TYPES)),variant:integer(0,1),motion:movement,source:subjectId,params:array(keyValue,0,24),
   along:object({track:{type:'string',maxLength:80},count:integer(1,256),start:number(0,1),end:number(0,1),align:choice(['none','yaw','tangent','span']),level:number(-500,500),tints:array(optionProperties.colorA,0,16)}),
   scatter:object({...numericFields(SCATTER_FIELDS),enabled:boolean,spread:array(number(0,200),3,3),tints:array(optionProperties.colorA,0,16)}),
@@ -92,8 +98,14 @@ const actor=object({
 },['id']);
 const revision=integer(0,Number.MAX_SAFE_INTEGER);
 const fixture=object({id:subjectId,name:form.name,kind:choice(['panel','point','spot']),gobo:{type:'string',maxLength:80},angle:number(2,84),penumbra:number(0,1),position:xyz,target:xyz,color:form.color,
-  power:number(0,500),range:number(.05,200),width:number(.02,100),height:number(.02,100),visible:boolean},['id']);
+  power:number(0,50000),range:number(.05,200),width:number(.02,100),height:number(.02,100),visible:boolean},['id']);
+const volume=object({id:subjectId,name:form.name,enabled:boolean,color:form.color,position:xyz,rotation:form.rotation,
+  extent:array(number(.005,500),3,3),...numericFields(VOLUME_FIELDS)},['id']);
 const shotPlan=object({
+  curves:object(Object.fromEntries(Object.entries(CURVE_FIELDS).map(([field,[,min,max]])=>[
+    field,array(object({time:number(0,120),value:number(min,max)},['time','value']),0,CURVE_LIMIT)
+  ]))),
+  volumes:array(volume,1,VOLUME_LIMIT),removeVolumes:array(subjectId,1,VOLUME_LIMIT),
   fixtures:array(fixture,1,8),removeFixtures:array(subjectId,1,8),
   blank:{type:'boolean',enum:[true]},components:array(definition,1,COMPONENT_LIMIT),removeComponents:array(subjectId,1,COMPONENT_LIMIT),
   template:choice(Object.keys(MODEL_PRESETS)),look:choice([...Object.keys(SKIES),...Object.keys(STAGE_LOOKS)]),set:sceneSettings,objects:array(actor,0,MODEL_LIMIT),remove:array(subjectId,0,MODEL_LIMIT),
@@ -105,7 +117,7 @@ const shotPlan=object({
 export const AUTOMATION_METHODS = Object.freeze({
   scene_catalog: {description:'Read available modeling templates, geometry library, editable fields, units, motion and camera recipe. Optional support query (e.g. GI, DLSS, PCSS, 布料 or WA03) instead returns reviewed support levels, scope, limitations and evidence. Partial and imported-only are not native implementations. Check before promising features.',readOnly:true,schema:object({support:{type:'string',minLength:1,maxLength:128}})},
   scene_read: {description:'Inspect the reusable 3D shot, objects, available GLB clips, revision, timing and warnings. No embedded binary data.',readOnly:true,schema:object()},
-  scene_apply: {description:'Create or patch geometry and a 3D shot in one undoable edit. blank:true starts empty. Build SVG profiles, arrays, components, cloth and water via scene_catalog. Omit blank/template to edit current state; look relights without rebuilding. Upsert objects by id. Use compose with subject ID to auto-frame (frame, push, follow, orbit), or specify camera keys. retime scales routes and keys with set.duration. Optional dryRun validates without mutation; revision checks stale edits. Frame numbers are 1-based; motion and camera times are seconds.',schema:shotPlan},
+  scene_apply: {description:'Create or patch geometry and a 3D shot in one undoable edit. blank:true starts empty. Build SVG profiles, arrays, components, cloth and water via scene_catalog. Omit blank/template to edit current state; look relights without rebuilding. Upsert objects by id. Use compose with subject ID to auto-frame (frame, push, follow, orbit), or specify camera keys. curves animates numeric fields and independent touchTime and airTime clocks. retime scales routes and keys with set.duration. Optional dryRun validates without mutation; revision checks stale edits. Frame numbers are 1-based; motion and camera times are seconds.',schema:shotPlan},
   scene_import: {description:'Add an offline self-contained GLB (up to 32 MiB) to the modeling shot. Returns the id and embedded animation clips. Does not replace the particle scene.',schema:object({path:string,id:subjectId,position:xyz,height:number(.05,50),revision},['path'])},
   scene_preview: {description:'See the actual modeling camera as PNG, or a contact sheet of up to 9 one-based frames. Optional subject isolates one object, or compare 2-9 lighting variations at one frame via looks. Returns tone metrics, projected bounds and simulation diagnostics. Does not change the playhead.',schema:object({
     frames:array(sceneFrame,1,9),looks:array(lightVariant,2,9),audit:boolean,subject:subjectId,width:integer(128,3840),height:integer(128,2160),outputPath:string,overwrite:boolean,revision
@@ -162,8 +174,8 @@ function validate(value, schema, at = 'params') {
 export function validateAutomationRequest(method, params = {}) {
   if (!Object.hasOwn(AUTOMATION_METHODS, method)) throw new AutomationError('UNKNOWN_METHOD', `Unknown method: ${method}`);
   validate(params, AUTOMATION_METHODS[method].schema);
-  if (method === 'scene_apply' && !['blank','template','fixtures','removeFixtures','components','removeComponents','look','frame','camera','compose','select'].some(key=>Object.hasOwn(params,key)) &&
-      !params.objects?.length && !params.remove?.length && !Object.keys(params.set||{}).length) {
+  if (method === 'scene_apply' && !['blank','template','fixtures','removeFixtures','volumes','removeVolumes','components','removeComponents','look','frame','camera','compose','select'].some(key=>Object.hasOwn(params,key)) &&
+      !params.objects?.length && !params.remove?.length && !Object.keys(params.set||{}).length && !Object.keys(params.curves||{}).length) {
     throw new AutomationError('INVALID_PARAMS','Pass a template or at least one scene edit.');
   }
   if (method==='scene_apply'&&params.blank&&params.template)throw new AutomationError('INVALID_PARAMS','Choose blank OR template.');

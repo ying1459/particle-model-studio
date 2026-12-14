@@ -1,0 +1,32 @@
+.mw-boot {position:fixed;z-index:10000;inset:0;display:grid;place-items:center;background:#111519;color:#c6cbd2;font:14px "Microsoft YaHei UI",sans-serif;letter-spacing:.08em}
+#modelingWorkspace .mw-inspector-nav .studio-button {min-width:0;padding-inline:1px}
+.mw-swatch-row {display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;margin:12px 0}
+.mw-swatch-row label {display:flex;align-items:center;gap:6px;color:#becbd5;cursor:pointer}
+#modelingWorkspace .mw-swatch-row input[type=color] {padding:2px;width:28px;height:23px;cursor:pointer;border-radius:5px}
+.mw-fold {margin:10px 0 14px;border-block:1px solid var(--studio-line);padding:1px 0}
+.mw-fold summary {color:#bccbd8;font-weight:550;padding:10px 2px;cursor:pointer;user-select:none}
+.mw-fold[open] summary {color:var(--studio-accent)}
+.mw-fold summary:hover {color:white}
+.mw-fold[open] {padding-bottom:7px}
+#modelingWorkspace .mw-local-actions {margin:8px 0;gap:6px}
+#modelingWorkspace .mw-local-actions button {padding-inline:6px;white-space:nowrap}
+#modelingWorkspace .mw-local-actions :is([data-studio-action=touch-clear],[data-studio-action=remove-mist]) {flex:0 0 34px}
+#modelingWorkspace .mw-local-actions button {flex:1 1 auto;min-width:0;justify-content:center}
+#modelingWorkspace .mw-local-actions [aria-pressed=true] {background:#183c35;color:#8ce5c3;border-color:#3b786a}
+#modelingWorkspace .mw-take:not([hidden]) {display:flex;align-items:center;gap:9px}
+#modelingWorkspace .mw-take {position:absolute;top:13px;left:50%;transform:translateX(-50%);background:#0b1019ee;
+  border:1px solid #404953;border-radius:7px;box-shadow:0 6px 28px #0005;padding:5px 7px 5px 14px;
+  font-variant-numeric:tabular-nums;color:white;white-space:nowrap}
+.mw-take output:before {content:"";display:inline-block;background:#ff8869;width:7px;height:7px;border-radius:50%;margin-right:9px;vertical-align:1px}
+#modelingWorkspace.mw-exhibit {position:fixed!important;inset:0!important;z-index:2000!important;
+  width:100vw!important;height:100vh!important;display:block!important;background:#000}
+#modelingWorkspace.mw-exhibit>.mw-toolbar,#modelingWorkspace.mw-exhibit>.mw-timeline,
+#modelingWorkspace.mw-exhibit>.mw-inspector {display:none}
+#modelingWorkspace.mw-exhibit .mw-stage {position:absolute;inset:0;width:100%;height:100%;background:#000}
+#modelingWorkspace.mw-exhibit .mw-stage canvas {cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='17' height='17'%3E%3Ccircle cx='8.5' cy='8.5' r='3' stroke='%23171920' fill='%23f2eadd' stroke-opacity='.64'/%3E%3C/svg%3E") 8 8, crosshair}
+@media (max-width:1200px){
+  #modelingWorkspace [data-studio-action='model-present']{font-size:0;min-width:29px;gap:0}
+}
+@media (max-width:1080px){
+  #modelingWorkspace .mw-inspector-nav .studio-button{font-size:11px}
+}

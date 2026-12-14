@@ -35,7 +35,9 @@ export function createLightStage({renderer,scene,key,hemi,floor}) {
       if(l.kind==='spot'){
         lamp.target.position.fromArray(l.target);fixtures.add(lamp.target);
         lamp.castShadow=true;
-        lamp.shadow.mapSize.set(1024,1024);lamp.shadow.bias=-.000065;
+        const res=l.power>500?2048:1024;
+        lamp.shadow.mapSize.set(res,res);lamp.shadow.bias=-.000065;
+        lamp.shadow.camera.near=Math.min(.45,l.range*.05);
         lamp.shadow.normalBias=.004;
         if(slides[i])lamp.map=graphicMap(slides[i]);
       }
@@ -117,7 +119,12 @@ export function createLightStage({renderer,scene,key,hemi,floor}) {
     hemi.groundColor.set(0x897797);
     hemi.intensity=isolated?1.58:model.fillPower;
     key.color.set('#fff2df');
-    key.position.copy(attention).add(new THREE.Vector3(14*sin,17,14*cos));
+    if(isolated||model.sunTilt==null||model.sunTilt===50.52754)key.position.copy(attention).add(new THREE.Vector3(14*sin,17,14*cos));
+    else{
+      const tilt=THREE.MathUtils.degToRad(model.sunTilt);
+      const direction=new THREE.Vector3(Math.cos(tilt)*sin,Math.sin(tilt),Math.cos(tilt)*cos);
+      key.position.copy(attention).addScaledVector(direction,Math.max(Math.hypot(14,17),span*1.25));
+    }
     key.target.position.copy(attention);
     key.intensity=isolated?2.8:model.lightPower;
     rim.target.position.copy(attention);
@@ -127,5 +134,6 @@ export function createLightStage({renderer,scene,key,hemi,floor}) {
     fitShadow(range,range);
     key.shadow.normalBias=Math.min(.005,range*.00055);
   }
-  return {light,dispose(){environment?.dispose();clearLights();scene.remove(rim,rim.target,fixtures);}};
+  const brightestSpot=()=>fixtures.children.reduce((a,l)=>l.isSpotLight&&l.intensity>(a?.intensity||0)?l:a,null);
+  return {light,brightestSpot,dispose(){environment?.dispose();clearLights();scene.remove(rim,rim.target,fixtures);}};
 }

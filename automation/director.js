@@ -90,8 +90,8 @@ async function main() {
     if(path.extname(raw[0]).toLowerCase()==='.pmskit'){
       return print(readKit(await readFile(raw[0],'utf8'),makeModelObject).map(d=>({id:d.id,name:d.name,parts:d.parts.map(p=>p.id),controls:d.controls})));
     }
-    const {assets,...recipe}=await loadProject(raw[0]);
-    return print({recipe,assets:assets?.map(({id,name})=>({id,name})),...sceneSummary(recipe)});
+    const {assets,lightCache,...recipe}=await loadProject(raw[0]);
+    return print({recipe,...(lightCache&&{lightCache:{target:lightCache.target,samples:lightCache.samples,frame:lightCache.frame}}),assets:assets?.map(({id,name})=>({id,name})),...sceneSummary(recipe)});
   }
   const source=name==='--render'?raw.shift():name.replace(/^@/,'');
   if(!source||name==='--render'&&path.extname(source).toLowerCase()!=='.pms')throw Error('请指定独立建模 .pms 文件。');

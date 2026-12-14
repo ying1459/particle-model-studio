@@ -1,8 +1,10 @@
-# Particle Model Studio 1.3 · 把镜头交给软件
+# Particle Model Studio 1.5.1 · 把镜头交给软件
 
 要自己画轮廓、做参数组件、沿线支撑、布料或入水镜头，先看[从造型到可复用镜头](FORM_FORGE.md)。
 
 建模工作区和 AI 使用同一个场景、同一套参数、同一渲染器。对话助手负责把意图整理成数据，程序负责建物体、走路线、运镜、检查和交付。没有在程序里塞进一段固定视频，也不必每次写一份独立动画代码。程序本身不是聊天模型。
+
+交互展陈、局部粒子与 `.blend` 静态转场景见[感应和光影](TOUCH_AND_OPTICS.md)。
 
 ## 人在界面里怎么做
 
@@ -50,7 +52,7 @@ node automation/director.js "@examples/shots/studio-push.json" --out "棚拍-01"
 从包含 EXE 与「AI镜头工具包」的交付目录执行。原生模式需要**绝对路径**，路径有空格时加双引号。
 
 ```powershell
-$exe = (Resolve-Path '.\Particle-Model-Studio-1.3.0-Windows-x64-Lite.exe').Path
+$exe = (Resolve-Path '.\Particle-Model-Studio-1.5.1-Windows-x64-Lite.exe').Path
 $json = (Resolve-Path '.\AI镜头工具包\examples\shots\studio-push.json').Path
 $out = Join-Path $PWD '全新镜头01'
 & $exe --studio-shot "$json" --studio-out "$out" --studio-video | Out-Null

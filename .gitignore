@@ -18,6 +18,9 @@ lizi.rar
 *.glb
 !/public/cs.glb
 *.gltf
+*.blend
+*.blend[0-9]*
+*.pms
 *.fbx
 *.obj
 *.stl

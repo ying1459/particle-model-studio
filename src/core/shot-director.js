@@ -1,7 +1,8 @@
 import {
-  MODEL_LIMIT, MODEL_PRESETS, MODEL_TYPES, MODEL_SIZES, ENV_FIELDS, SHOT_FIELDS, SHAPE_FIELDS, STAGE_FIELDS, MODEL_FINISHES, STAGE_LOOKS, SKIES, relight,
+  CURVE_FIELDS, MODEL_LIMIT, MODEL_PRESETS, MODEL_TYPES, MODEL_SIZES, ENV_FIELDS, SHOT_FIELDS, SHAPE_FIELDS, STAGE_FIELDS, MODEL_FINISHES, STAGE_LOOKS, SKIES, relight,
   makeModelObject, modelingPreset, normalizeModelingRecipe
 } from './modeling-recipe.js';
+import { VOLUME_FIELDS, VOLUME_LIMIT, AIR_FIELDS, SCULPT_FIELDS, SCULPT_STYLES, SCULPT_COLORS, TOUCH_FIELDS, TOUCH_MOTIONS, TOUCH_COLORS, TRACK_LIMIT, TOUCH_BUDGET } from './surface-response.js';
 import { LENS_FIELDS, PATTERNS, MATERIAL_FIELDS, STUDIO_PIPELINES } from './scene-look.js';
 import { SCATTER_FIELDS, formKeys, checkFormEdit, FORM_LIMITS, STATIC_TYPES, FORM_TYPES, ANCHORS, SIM_FIELDS, SURFACE_FIELDS, DEFAULT_RAIL, DEFAULT_PROFILE } from './form-tools.js';
 import { verifyBudget, KIT_FORMAT } from './assembly-kit.js';
@@ -23,9 +24,16 @@ export function sceneCatalog() {
       const [parameter,min,max,step,initial]=SHAPE_FIELDS[type];
       return {type,label,shape:{parameter,min,max,step,initial}};
     }),
-    settings:fields({...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS}), sizes:MODEL_SIZES, limit:MODEL_LIMIT,
+    settings:fields({...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS,...AIR_FIELDS}), sizes:MODEL_SIZES, limit:MODEL_LIMIT,
     looks:{...SKIES,...Object.fromEntries(Object.entries(STAGE_LOOKS).map(([id,entry])=>[id,entry.label]))},
     finishes:MODEL_FINISHES,
+    volumes:{fields:fields(VOLUME_FIELDS),limit:VOLUME_LIMIT,help:'Physical pipeline only. volumes:[{id,position,extent,rotation,color,density,cover}]. extent full lengths in metres; removeVolumes:[id]. Depth clipped and lit in 3D.'},
+    curves:{fields:fields(CURVE_FIELDS),help:'curves:{field:[{time,value}]} in seconds, 1 to 48 keys in increasing order. Two keys interpolate linearly, matching values hold, reversals ease. touchTime controls recorded contacts only, airTime the ink atmosphere independently. [] removes one field.'},
+    inkWash:'set:{pipeline:"physical",wash:1,washBlack:1} for white ink on black; washBlack:0 for dark ink on paper. wash:0 restores the lens. washShade models cast and contact shadows in white ink. washClouds>0 enables depth-integrated mist; washHeight is world Y and washSpan a size in metres. washSilk shapes wisps, washWind is degrees in XZ, washDrift advances the air and water. washHills:0 keeps native terrain only. Use dust on rigid objects to deposit their eroded surfaces as pigment.',
+    touch:{fields:fields(TOUCH_FIELDS),motions:TOUCH_MOTIONS,colors:TOUCH_COLORS,maxSamples:TOUCH_BUDGET,maxKeys:TRACK_LIMIT,
+      help:'objects[].touch on rigid parts. Set motion:dust for continuous shedding while held. The source closes over release; grains in flight retain their birth position and impulse for lifetime seconds at most. Tune flow, eddy, cohesion, shards, inheritance, ink and strata. Use motion:silk for flowing strands (bearing, breadth, balance, unfold, imprint); vortex keeps compact orbits. Set enabled:false to park. The live cursor hits the actual surface; radius is part-local metres. Optional track:[{time,point:[x,y,z]},{time}] in part space. A single point holds until the next key. Omit point for release; [] clears. Allow lifetime and about two release times for the tail. Physical pipeline for height fog and night sky.'},
+    sculpt:{fields:fields(SCULPT_FIELDS),colors:SCULPT_COLORS,styles:SCULPT_STYLES,
+      help:'objects[].sculpt is a non-destructive normal / surface modifier on static GLB. angle degrees, weight 0..1. structure uses bounds of imported sections; strata uses slope and height.'},
     forge:{
       version:1,pipeline:STUDIO_PIPELINES,fixtures:'Up to 8 light sources. Patch fixtures:[{id,kind:panel|point|spot,position,target,width,height,color,power,range,visible}]. removeFixtures:[id]. No visible geometry. Panel and spot face target. Spot: optional gobo (object ID with graphic), angle, penumbra.',
       graphic:'On box/extrude: {aspect,plane:xy|xz|zy,paper,caption,ink,layers:[{profile,fill,stroke,outline,count,angle}]}. Horizontal range -1..1, +Y up. Print on the mesh or reference its ID from a spot projector.',
@@ -51,7 +59,7 @@ export function sceneCatalog() {
 // Embedded GLBs stay inside .pms. For those, omit template so links resolve
 // against the already-open project and never put media in the clipboard.
 export function compactShotPlan(recipe) {
-  const {schemaVersion,preset,seconds,objects,selected,camera,view,orbit,assets,components,fixtures,...values}=recipe;
+  const {schemaVersion,preset,seconds,objects,selected,camera,view,orbit,assets,lightCache,components,fixtures,volumes,curves,...values}=recipe;
   const linked=objects.some(o=>o.type==='asset');
   const base=modelingPreset(preset);
   const delta=(target,source)=>Object.fromEntries(Object.entries(target)
@@ -70,7 +78,7 @@ export function compactShotPlan(recipe) {
   return {
     ...(!linked&&(preset==='studio'?{blank:true}:{template:preset})),
     ...(Object.keys(set).length&&{set}),...(!linked&&remove.length&&{remove}),
-    ...(fixtures&&{fixtures}),...(components&&{components}),...(patches.length&&{objects:patches}),...(camera&&{camera}),
+    ...(curves&&{curves}),...(volumes&&{volumes}),...(fixtures&&{fixtures}),...(components&&{components}),...(patches.length&&{objects:patches}),...(camera&&{camera}),
     ...(selected&&(linked||selected!==base.selected)&&{select:selected}),
     ...(frame!==1&&{frame})
   };
@@ -107,6 +115,8 @@ export function sceneSummary(model, frames=[1]) {
     if (item.type==='walker' && (route.average??route.speed)>1.9)warnings.push(item.name+' 的行走速度偏快，请延长运动时间或缩短距离。');
     if (item.type==='asset')used.add(item.asset);
   }
+  if(Object.values(model.curves||{}).some(keys=>keys.at(-1).time>model.duration))
+    warnings.push('有曲线关键帧位于成片结束之后。');
   if (model.camera?.keys.some(k=>k.time>model.duration))warnings.push('有机位位于成片结束之后。');
   const samples=frames.map(frame=>{
     const time=grid.timeAt(frame),camera=shotAt(model,time);
@@ -122,13 +132,27 @@ export function sceneSummary(model, frames=[1]) {
 // Construct the complete next recipe before touching the renderer. Sparse updates
 // are by stable ID, so renaming or sorting a part cannot retarget an edit.
 export function applyShotPlan(current,plan={},measure) {
-  assertFields(plan,{fixtures:1,removeFixtures:1,blank:1,components:1,removeComponents:1,template:1,look:1,set:1,objects:1,remove:1,select:1,frame:1,camera:1,compose:1,retime:1,dryRun:1,revision:1},'镜头指令');
+  assertFields(plan,{curves:1,volumes:1,removeVolumes:1,fixtures:1,removeFixtures:1,blank:1,components:1,removeComponents:1,template:1,look:1,set:1,objects:1,remove:1,select:1,frame:1,camera:1,compose:1,retime:1,dryRun:1,revision:1},'镜头指令');
   if(plan.blank&&plan.template)throw Error('空白工程与场景样板请二选一。');
   const base=plan.blank?modelingPreset('studio'):plan.template?modelingPreset(plan.template):current;
   if(!base)throw Error('需要指定空白工程、样板或现有建模工程。');
-  const {assets=[],...model}=base;
+  const {assets=[],lightCache,...model}=base;
   const next=structuredClone(model);
+  if(lightCache&&!plan.template)next.lightCache=lightCache;
   if (assets.length && !plan.template)next.assets=assets.slice();
+  if(plan.volumes||plan.removeVolumes){
+    const list=new Map((next.volumes||[]).map(item=>[item.id,item]));
+    const seen=new Set();
+    for(const id of plan.removeVolumes||[]){
+      if(!list.delete(id))throw Error('找不到雾体：'+id);
+      seen.add(id);
+    }
+    for(const item of plan.volumes||[]){
+      if(seen.has(item.id))throw Error('雾体编辑重复：'+item.id);
+      list.set(item.id,{...list.get(item.id),...item});seen.add(item.id);
+    }
+    next.volumes=Array.from(list.values());
+  }
   if(plan.fixtures||plan.removeFixtures){
     const lights=new Map((next.fixtures||[]).map(l=>[l.id,l])),changed=new Set();
     for(const key of plan.removeFixtures||[]){
@@ -156,10 +180,14 @@ export function applyShotPlan(current,plan={},measure) {
   }
   if (plan.look)relight(next,plan.look);
   const settings=plan.set||{};
-  assertFields(settings,{...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS,pipeline:1,probe:1,atmosphere:1,backdrop:1,width:1,height:1,fps:1,duration:1,hardware:1,quality:1,environment:1,horizon:1,floor:1},'场景参数');
+  assertFields(settings,{...ENV_FIELDS,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS,...AIR_FIELDS,pipeline:1,probe:1,atmosphere:1,backdrop:1,width:1,height:1,fps:1,duration:1,hardware:1,quality:1,environment:1,horizon:1,floor:1},'场景参数');
   if (plan.retime) {
     if (!Number.isFinite(settings.duration))throw Error('等比伸缩需要指定时长。');
     retimeShot(next,settings.duration);
+  }
+  if(plan.curves!==undefined){
+    assertFields(plan.curves,CURVE_FIELDS,'镜头曲线');
+    next.curves={...next.curves,...plan.curves};
   }
   Object.assign(next,settings);
   if (!MODEL_SIZES.some(([w,h])=>w===next.width&&h===next.height))throw Error('请选择 scene-catalog 列出的有效分辨率组合。');
@@ -168,7 +196,7 @@ export function applyShotPlan(current,plan={},measure) {
   next.objects=next.objects.filter(o=>!removals.has(o.id));
   for (const edit of plan.objects||[]) {
     assertFields(edit,{id:1,type:1,name:1,position:1,rotation:1,scale:1,color:1,finish:1,visible:1,shape:1,variant:1,motion:1,
-      asset:1,clip:1,rate:1,stride:1,inPlace:1,bag:1,...Object.fromEntries(formKeys.map(k=>[k,1]))},'部件');
+      touch:1,sculpt:1,asset:1,clip:1,rate:1,stride:1,inPlace:1,bag:1,...Object.fromEntries(formKeys.map(k=>[k,1]))},'部件');
     const id=edit.id;
     if(!id||seen.has(id)||removals.has(id))throw Error('部件 ID 缺失、重复或同时删除：'+id);
     seen.add(id);
@@ -180,7 +208,7 @@ export function applyShotPlan(current,plan={},measure) {
     const changes={...edit};
     if(previous?.type===type){
       if(edit.pbr&&(!edit.pbr.pattern||edit.pbr.pattern===previous.pbr?.pattern))changes.pbr={...previous.pbr,...edit.pbr};
-      for(const key of ['sim','surface','scatter','buoy','along','graphic'])if(edit[key])changes[key]={...previous[key],...edit[key]};
+      for(const key of ['sim','surface','scatter','buoy','along','graphic','sculpt','touch'])if(edit[key])changes[key]={...previous[key],...edit[key]};
       if(edit.params?.length&&(!edit.source||edit.source===previous.source)){
         const keys=new Set(edit.params.map(p=>p.key));
         changes.params=[...(previous.params||[]).filter(p=>!keys.has(p.key)),...edit.params];

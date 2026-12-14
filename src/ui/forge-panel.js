@@ -203,7 +203,7 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
       name.onchange=()=>change({name:name.value||lamp.name});color.onchange=()=>change({color:color.value});
       top.append(name,color);body.append(top);
       vec('位置',lamp.position,position=>change({position}));
-      numeric('亮度',lamp.power,power=>change({power}),0,500,.05);
+      numeric('亮度',lamp.power,power=>change({power}),0,50000,.05);
       if(lamp.kind!=='point')vec('照向',lamp.target,target=>change({target}));
       if(lamp.kind==='spot'){
         selectRow('投影图案',[['','无'],...s.objects.filter(o=>o.graphic).map(o=>[o.id,o.name])],lamp.gobo||'',gobo=>change({gobo}));

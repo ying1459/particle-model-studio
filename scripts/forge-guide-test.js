@@ -22,7 +22,9 @@ try{
   // Keep this test's path and command out of the user's actual clipboard.
   await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.lastCopy=text;}}}));
   await page.goto(pathToFileURL(path.join(root,'00_开始.html')).href);
-  await page.waitForFunction(()=>document.querySelectorAll('#gallery img').length===7);
+  await page.waitForFunction(n=>document.querySelectorAll('#gallery img').length===n,collection.length);
+  const version=await el('header .brand small').textContent();
+  assert(/^\d+\.\d+\.\d+$/.test(version)&& (await el('footer').textContent()).includes(version),'guide version mismatch');
   await page.evaluate(()=>Promise.all([...document.images].filter(i=>i.src).map(image=>image.decode())));
   await screenshot('01-home');
   for(const [i,item] of collection.entries()){

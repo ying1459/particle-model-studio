@@ -1,4 +1,5 @@
 import './styles.css';
+import { version as STUDIO_VERSION } from '../package.json';
 import './ui/capability-browser.css';
 import * as THREE from 'three';
 import * as GaussianSplats3D from '@mkkellogg/gaussian-splats-3d';
@@ -1133,6 +1134,10 @@ function setupWorkspaceLayout() {
     blocked:()=>Boolean(projectOperation||undoHistory.restoring||liveCompositeWorkspace?.getStats().exporting||!initialModelReady),
     getRevision: () => studioSession.revision('modeling'),
     onEdit: revision => studioSession.edit('modeling', revision),
+    onImported: filename => {
+      studioSession.openModel(filename.replace(/\.blend$/i,'')+'_场景.pms',false);
+      studioSession.edit('modeling');syncProjectName();
+    },
     transfer: createModeledParticleScene,
     showScene: () => {
       showParticleControls();
@@ -5926,6 +5931,21 @@ async function initializeStartupModel() {
     // Let the module finish registering the project API. This path never
     // requests the bundled GLB or constructs the fallback mesh.
     await Promise.resolve();
+    if(urlParams.get('exhibit')==='1'&&window.electronAPI?.launchModelProject){
+      const cover=document.createElement('div');
+      cover.className='mw-boot';cover.textContent='正在准备三维场景…';
+      document.body.append(cover);
+      try{
+        const launch=await window.electronAPI.launchModelProject();
+        initialModelReady=true;
+        await applyProjectDocument(launch.document,{name:launch.name,linked:false});
+        modelingWorkspace.present();
+        setStatus('Ready');
+        return;
+      }catch(error){
+        showStatusToast('沉浸预览未启动：'+error.message,'error');
+      }finally{cover.remove();}
+    }
     await newParticleScene(initialSourcePreset, { startup: true });
     initialModelReady = true;
     setStatus('Ready');
@@ -18677,7 +18697,7 @@ function captureProjectDocument() {
   return {
     format: PROJECT_FORMAT,
     schemaVersion: PROJECT_SCHEMA_VERSION,
-    appVersion: '1.3.0',
+    appVersion: STUDIO_VERSION,
     savedAt: new Date().toISOString(),
     scene: {
       options: sceneOptions,
@@ -18717,7 +18737,7 @@ function captureProjectDocument() {
 function captureActiveProject(scope = activeProjectScope()) {
   if (scope === 'scene') return captureProjectDocument();
   return {
-    format: PROJECT_FORMAT, schemaVersion: PROJECT_SCHEMA_VERSION, appVersion: '1.3.0',
+    format: PROJECT_FORMAT, schemaVersion: PROJECT_SCHEMA_VERSION, appVersion: STUDIO_VERSION,
     savedAt: new Date().toISOString(), scene: { options:{}, model:null, sceneModels:null },
     ...(scope === 'modeling' ? { modeling:modelingWorkspace.getDocument() } :
       { liveComposite:liveCompositeWorkspace.getDocument() })
@@ -22286,6 +22306,11 @@ const fileDropUi=installFileDrop({
       }
       for(const entry of plan.accepted.filter(e=>!composite.includes(e))){
         const file=files[entry.index];
+        if(workspace==='modeling'&&/\.blend$/i.test(file.name)) {
+          if(await modelingWorkspace.importBlend(file))count++;
+          else return;
+          continue;
+        }
         if(workspace==='modeling'&&/\.glb$/i.test(file.name)) {
           await modelingWorkspace.importAsset(file);
           count++;

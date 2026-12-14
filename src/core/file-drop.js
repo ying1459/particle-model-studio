@@ -15,6 +15,8 @@ export function planFileDrop(files,{workspace='layout',zone='main'}={}) {
     if(entries.length!==1)throw new Error('工程文件请单独拖入，避免覆盖刚导入的其他素材。');
     return {mode:'project',accepted:entries,rejected:[]};
   }
+  if(workspace==='modeling'&&zone==='main'&&entries.length>1&&files.some(f=>/\.blend$/i.test(f.name)))
+    throw Error('Blender 文件包含整套场景，请单独拖入。');
   if(workspace==='modeling'&&zone==='main'&&files.some(f=>!f.isDirectory&&/\.(svg|pmskit)$/i.test(f.name))){
     if(entries.length!==1)throw Error('请单独拖入 SVG 轮廓或组件包。');
     return {mode:'form-design',accepted:[{...entries[0],kind:'design'}],rejected:[]};

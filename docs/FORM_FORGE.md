@@ -1,4 +1,6 @@
-# Particle Model Studio 1.3 · 从造型到可复用镜头
+# Particle Model Studio 1.5.1 · 从造型到可复用镜头
+
+静态 GLB 网格修改器、Blender 灯光与雾体、鼠标消散、沉浸预览及录制见[感应和光影](TOUCH_AND_OPTICS.md)。
 
 **先试一次改动，再决定要不要从头搭。** 打开软件，按 Ctrl+O 选择 `示范工程/01_潮汐泳馆/scene.pms`；不要打开 MP4 或 GLB 期待还能拉动原来的路径。切到「建模」工作区。成片镜头是交付机位，自由视图用来造型。按 Ctrl+Shift+S 先另存一份。
 

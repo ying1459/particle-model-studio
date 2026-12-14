@@ -131,9 +131,9 @@ export function buildWater(o,root){
   const m=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.42,metalness:.09});
   const uniforms={uBelow:{value:null},uFloorDepth:{value:null},uPoolVP:{value:new THREE.Matrix4()},
     uPoolSize:{value:new THREE.Vector3()},uBed:{value:new THREE.Vector4()},
-    uPlaneHeight:{value:0},uMirrorDepth:{value:null},uMirrorBack:{value:new THREE.Matrix4()},
+    uPlaneHeight:{value:0},uRoughMirror:{value:o.surface.roughness||0},uCoat:{value:o.surface.coating||0},uMirrorDepth:{value:null},uMirrorBack:{value:new THREE.Matrix4()},
     uMirror:{value:new THREE.Matrix4()},uBounce:{value:null},uWave:{value:new THREE.Vector4()},
-    uStar:{value:new THREE.Vector3()},uGlint:{value:sky.clone()}};
+    uFarColor:{value:new THREE.Color()},uStar:{value:new THREE.Vector3()},uGlint:{value:sky.clone()}};
   m.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
     shader.vertexShader=decl+shader.vertexShader.replace('#include <begin_vertex>',`
@@ -176,6 +176,7 @@ export function buildWater(o,root){
         const a=model.lightAngle*Math.PI/180;
         uniforms.uStar.value.set(Math.sin(a),1.18,Math.cos(a)).normalize();
       }
+      uniforms.uFarColor.value.set(model.backdrop);
       uniforms.uGlint.value.set(model.environment?0xffd7af:0xddefff);
       droplets(state.spray,time,o);
     }
@@ -247,6 +248,12 @@ export function createWaterMirrors(scene) {
       for(const [y,receivers] of levels){
         const buffer=targets[index]??=new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(16,16,THREE.UnsignedIntType)});
         index++;
+        const mips=model.objects.some(o=>o.surface?.roughness>0);
+        if(buffer.texture.generateMipmaps!==mips){
+          buffer.dispose();
+          buffer.texture.generateMipmaps=mips;
+          buffer.texture.minFilter=mips?THREE.LinearMipmapLinearFilter:THREE.LinearFilter;
+        }
         const scale=Math.min(.79,1640/Math.max(width,height));
         buffer.setSize(Math.max(16,Math.round(width*scale)),Math.max(16,Math.round(height*scale)));
         camera.copy(main);

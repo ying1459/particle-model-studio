@@ -10,6 +10,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import ffmpegStaticPath from 'ffmpeg-static';
 import { injectSphericalMetadata } from './spatial-metadata.js';
 import { documentScope } from '../src/core/studio-session.js';
+import { importBlendScene } from '../automation/blend-scene.js';
+import { bakeBlendLight } from '../automation/blend-light.js';
+import { normalizeModelingRecipe } from '../src/core/modeling-recipe.js';
 import { compositeTimeline } from '../src/core/live-composite-timeline.js';
 import { exportResolution, normalizeExportFormat } from '../src/core/export-resolution.js';
 import { startAutomationServer } from '../automation/server.js';
@@ -36,6 +39,10 @@ const sceneJobs = new SceneJobs();
 // announce a second control pipe over the user's running interactive editor.
 const batchMode=process.argv.includes('--studio-shot');
 const batchPartition='studio-shot-batch';
+const presentArg=process.argv.indexOf('--present');
+const requestedProject=process.argv[presentArg+1];
+const launchFile=!batchMode&&presentArg>=0&&/\.pms$/i.test(requestedProject||'')
+  ?path.resolve(process.env.PORTABLE_EXECUTABLE_DIR||process.cwd(),requestedProject):null;
 const LARGE_PROJECT_STREAM_THRESHOLD_BYTES = 480 * 1024 * 1024;
 const PROJECT_DATA_URL_PATTERN = Buffer.from('"dataUrl":"data:', 'utf8');
 const MIN_SHARP_CHECKPOINT_BYTES = 1024 * 1024 * 1024;
@@ -141,7 +148,7 @@ function createMainWindow() {
   window.setMenu(null);
 
   const particleStart = process.argv.find(arg => /^--particles=(point|orb|mist|smoke)$/.test(arg));
-  const query = batchMode ? '?particles=point' : particleStart ? '?' + particleStart.slice(2) : '';
+  const query = launchFile ? '?particles=point&exhibit=1' : batchMode ? '?particles=point' : particleStart ? '?' + particleStart.slice(2) : '';
   return window.loadURL('particle://app/index.html' + query);
 }
 
@@ -520,6 +527,49 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('studio-exhibit', (event, on) => {
+    if (!batchMode && mainWindow && !mainWindow.isDestroyed() && event.sender===mainWindow.webContents) {
+      if (process.env.PARTICLE_STUDIO_BACKGROUND!=='1') mainWindow.setFullScreen(on===true);
+    }
+  });
+  ipcMain.handle('launch-model-project',async event=>{
+    if(!launchFile||!mainWindow||event.sender!==mainWindow.webContents)throw Error('启动时未指定建模工程。');
+    const {document}=await readProjectDocument(launchFile);
+    validateProjectDocument(document);
+    if(documentScope(document)!=='modeling')throw Error('沉浸启动需要独立建模工程。');
+    return {name:path.basename(launchFile),document};
+  });
+  let illuminationJob=null;
+  const owner=event=>mainWindow&&event.sender===mainWindow.webContents&&!batchMode;
+  app.on('will-quit',()=>illuminationJob?.abort());
+  ipcMain.handle('cancel-blend-light',event=>{
+    if(owner(event))illuminationJob?.abort();
+  });
+  ipcMain.handle('bake-blend-light',async(event,payload)=>{
+    if(!owner(event)||illuminationJob)throw Error('请先完成当前光照烘焙。');
+    const file=payload?.path;
+    if(typeof file!=='string'||!path.isAbsolute(file)||!/^.+\.blend$/i.test(file))
+      throw Error('请选择原始 .blend 文件。');
+    const task=new AbortController();
+    illuminationJob=task;
+    const stop=()=>task.abort();
+    event.sender.once('destroyed',stop);
+    try{
+      const doc=normalizeModelingRecipe(payload.modeling);
+      const cache=await bakeBlendLight(file,await findBlenderExecutable(),doc,payload.target,payload.samples,task.signal);
+      return {ok:true,cache};
+    }catch(e){return {ok:false,error:e.message||'光照烘焙失败。',cancelled:task.signal.aborted};}
+    finally{event.sender.off('destroyed',stop);illuminationJob=null;}
+  });
+  ipcMain.handle('import-blend-scene',async(event,payload)=>{
+    if(!mainWindow||event.sender!==mainWindow.webContents||batchMode)throw Error('请在建模工作区导入。');
+    const file=payload?.path;
+    if(typeof file!=='string'||!path.isAbsolute(file)||!/\.blend$/i.test(file))throw Error('请选择本地 .blend 文件。');
+    try{
+      const result=await importBlendScene(file,await findBlenderExecutable());
+      return {ok:true,...result};
+    }catch(e){return {ok:false,error:e.message||'读取 Blender 场景失败。'};}
+  });
   ipcMain.handle('open-project', async (event, payload) => {
     return openProjectFile(event, payload);
   });
@@ -1660,7 +1710,7 @@ async function convertBlendToGlb(payload) {
   try {
     const log = await runProcess(
       blenderPath,
-      ['--factory-startup', '--background', blendPath, '--python', scriptPath, '--', outputPath],
+      ['--factory-startup', '--background', '--disable-autoexec', blendPath, '--python-exit-code', '4', '--python', scriptPath, '--', outputPath],
       {
         cwd: path.dirname(blenderPath),
         timeoutMs: 20 * 60 * 1000
@@ -2198,6 +2248,12 @@ async function findBlenderExecutable() {
   const fromRegistry = await findBlenderFromRegistry();
   if (fromRegistry) {
     return fromRegistry;
+  }
+  const steam=[process.env['PROGRAMFILES(X86)']&&path.join(process.env['PROGRAMFILES(X86)'],'Steam'),
+    ...['C','D','E','F','G','H'].map(drive=>drive+':/SteamLibrary')].filter(Boolean);
+  for(const root of steam){
+    const exe=path.join(root,'steamapps','common','Blender','blender.exe');
+    if(existsSync(exe))return exe;
   }
 
   const roots = [

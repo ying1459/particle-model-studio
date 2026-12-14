@@ -63,7 +63,7 @@ export function normalizeFixtures(data) {
     if(l.gobo&&(kind!=='spot'||typeof l.gobo!=='string'||!/^[\w-]{1,80}$/.test(l.gobo)))throw Error('投影片需要聚光灯和有效的贴花部件 ID。');
     if(kind!=='point'&&position.every((v,i)=>Math.abs(v-target[i])<.001))throw Error('面光源朝向需要与位置分开。');
     return {id:l.id,kind,name:String(l.name||(kind==='panel'?'面光源':kind==='spot'?'投影灯':'点光源')).slice(0,40)||l.id,position,target,
-      power:number(l.power??(kind==='panel'?3:12),0,500),width:number(l.width??2,.02,100),height:number(l.height??1,.02,100),
+      power:number(l.power??(kind==='panel'?3:12),0,50000),width:number(l.width??2,.02,100),height:number(l.height??1,.02,100),
       ...(kind==='spot'&&{angle:number(l.angle??32,2,84),penumbra:number(l.penumbra??.12,0,1),gobo:l.gobo||''}),
       range:number(l.range??10,.05,200),color,visible:l.visible!==false};
   });

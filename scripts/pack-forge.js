@@ -82,7 +82,7 @@ async function generate(){
   await copy(source('docs/releases/v'+version+'-local.md'),'01_验证记录.md');
   await write('02_质检.json',JSON.stringify(checked,null,2)+'\n');
   await packCapabilities(release);
-  await write('00_开始.html',doc.replace('__STUDIO__',()=>data).replace('__VERSION__',version));
+  await write('00_开始.html',doc.replaceAll('__VERSION__',version).replace('__STUDIO__',()=>data));
   console.log(JSON.stringify({guide:inRelease('00_开始.html'),projects:items.length,decoded:checked.decoded}));
 }
 async function bundle(){
@@ -109,7 +109,7 @@ async function bundle(){
       assert(!entry.isSymbolicLink()&&!/(^|\/)(node_modules|profile|credentials|\.git|tokens?|\.env|connection\.json)(\/|$)|\.(log|tmp|bak|db|key|sqlite)$/i.test(key),key);
       if(entry.isDirectory())await collect(key);
       else{
-        assert(/\.(md|txt|yaml|json|js|svg|pmskit)$|\/LICENSE$/i.test(key),key);
+        assert(key===tool+'/electron/blend-static.py'||key===tool+'/electron/blend-light.py'||/\.(md|txt|yaml|json|js|svg|pmskit)$|\/LICENSE$/i.test(key),key);
         files.push(key);
       }
     }
@@ -127,7 +127,7 @@ async function bundle(){
   for(const name of files.sort()){
     const st=await lstat(inRelease(name));
     assert(st.isFile()&&st.size>0,name);
-    if(/\.(pms|pmskit|json|md|html|js|txt|yaml)$/i.test(name)){
+    if(/\.(pms|pmskit|json|md|html|js|py|txt|yaml)$/i.test(name)){
       const text=await readFile(inRelease(name),'utf8');
       assert(!/wxid_|AppData[\\/]+Local|PARTICLE_STUDIO_CONNECTION=.{6,}|[a-z]:[\\/]+(?:Users[\\/]+|[^"\r\n]*[\\/]+verification[\\/]+)|\/(?:home|Users)\/[^/]+\//i.test(text),name);
     }
@@ -143,6 +143,12 @@ async function bundle(){
   zip.end();await done;
   const hashes=[sums.find(s=>s.endsWith(exe)),(await sha(zipName))+'  '+zipName];
   await write('SHA256-下载校验.txt',hashes.join('\n')+'\n');
+  const setup=exe.replace('-Lite.exe','-Setup.exe');
+  if(existsSync(inRelease(setup))){
+    assert((await lstat(inRelease(setup))).isFile());
+    const published=[hashes[0],(await sha(setup))+'  '+setup,hashes[1]];
+    await write('SHA256SUMS-'+version+'.txt',published.join('\n')+'\n');
+  }
   console.log(JSON.stringify({zipName,bytes:(await lstat(inRelease(zipName))).size,files:files.length+1,hashes}));
 }
 if(mode==='--render')await render();

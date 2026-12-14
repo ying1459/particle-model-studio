@@ -9,6 +9,7 @@ import validator from 'gltf-validator';
 import { inspectGlb } from '../src/modeling/glb-actor.js';
 import { normalizeModelingRecipe } from '../src/core/modeling-recipe.js';
 import { applyShotPlan,splitShotSource } from '../src/core/shot-director.js';
+import { sampleShot } from '../src/core/shot-curves.js';
 import { objectLinks } from '../src/core/scene-links.js';
 import { validateAutomationRequest } from '../src/core/studio-automation.js';
 import { collection } from './forge-collection.js';
@@ -121,6 +122,14 @@ export async function checkCollection(release) {
       const last=dynamics.at(-1).bodies[0];
       assert(last.solver==='nedo+xpbd'&&last.accepted>0&&last.contacts>0);
       if(item.recipe==='pull')assert(last.pinned>0&&dynamics.at(-1).bodies.length===2);
+    }
+    if(item.recipe==='ink-vessel'){
+      const t=m.objects.find(o=>o.id==='vessel')?.touch;
+      assert(t?.enabled&&t.motion==='dust'&&t.track.length>=2);
+      const a=sampleShot(m,96/m.fps),b=sampleShot(m,130/m.fps);
+      assert(Math.abs(a.contact-3.6)<1e-10&&Math.abs(b.contact-a.contact)<1e-10,'contact must hold during the camera move');
+      assert(b.ambient>a.ambient&&b.model.washClouds!==a.model.washClouds);
+      assert(sampleShot(m,6).contact>b.contact);
     }
     if(item.base!=null){
       assert.deepEqual(m.components,models[item.base].components);

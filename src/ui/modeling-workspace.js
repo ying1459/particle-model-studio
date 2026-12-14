@@ -1,4 +1,5 @@
-import { Camera, Orbit, Send, Film, Move3d, Rotate3d, Maximize2, Grid3x3, Scan, Box, Play, Pause, StepBack, StepForward, SkipBack, SkipForward } from 'lucide';
+import { createShotFlow } from './shot-flow.js';
+import { Network, Expand, Camera, Orbit, Send, Film, Move3d, Rotate3d, Maximize2, Grid3x3, Scan, Box, Play, Pause, StepBack, StepForward, SkipBack, SkipForward } from 'lucide';
 import { EMBEDDED_GLB_CHARS, MODEL_LIMIT, MODEL_PRESETS, makeModelObject, modelingPreset, normalizeModelingRecipe } from '../core/modeling-recipe.js';
 import { validateAutomationRequest } from '../core/studio-automation.js';
 import { createDirectorPanel } from './shot-director-panel.js';
@@ -14,10 +15,12 @@ import { renderShotProof } from './shot-proof.js';
 import { sceneTimeline } from '../core/studio-transport.js';
 import { button, icon } from './studio-controls.js';
 import { createModelInspector } from './modeling-inspector.js';
+import { createTouchSession } from './model-touch-session.js';
 import './modeling-workspace.css';
+import './surface-response.css';
 
-const clone=({assets,...value})=>({...structuredClone(value),...(assets&&{assets:assets.slice()})});
-const comparable=({assets,view,orbit,seconds,selected,...recipe})=>JSON.stringify(recipe);
+const clone=({assets,lightCache,...value})=>({...structuredClone(value),...(lightCache&&{lightCache}),...(assets&&{assets:assets.slice()})});
+const comparable=({assets,lightCache,view,orbit,seconds,selected,...recipe})=>JSON.stringify([recipe,lightCache?.signature]);
 function download(url,name) {
   const link=document.createElement('a');link.href=url;link.download=name;link.click();
   if(url.startsWith('blob:'))setTimeout(()=>URL.revokeObjectURL(url),3000);
@@ -58,6 +61,8 @@ export function createModelingWorkspace(actions) {
   input.type='file';input.accept='.glb';input.hidden=true;input.id='modelGlbInput';root.append(input);
   const desktop=window.electronAPI;
   const supportsVideo=typeof desktop?.beginCompositeExport==='function';
+  const blender=typeof desktop?.importBlendScene==='function';
+  if(blender)input.accept='.glb,.blend';
   const current=()=>state.objects.find(item=>item.id===state.selected);
   const timeline=()=>sceneTimeline(state.duration,state.fps);
   const redraw=()=>{dirty=true;};
@@ -71,10 +76,57 @@ export function createModelingWorkspace(actions) {
     return el;
   };
   const kitInput=intake('.pmskit'),svgInput=intake('.svg');
+  const lightSource=intake('.blend');
+  lightSource.id='modelLightSource';
+  let lightRequest=null,baking=false;
+  lightSource.onchange=async()=>{
+    const file=lightSource.files[0],pending=lightRequest;
+    lightSource.value='';lightRequest=null;
+    if(!file||!pending||busy||experience.recording())return;
+    if(!confirm('用所选 .blend 的原灯光、材质和当前单机位计算两层光照。可能需要几分钟，期间可取消。原文件不会被改写。'))return;
+    let result;
+    const {lightCache,...modeling}=normalizeModelingRecipe(state);
+    // The old field stays inside the renderer. Do not ship it to the worker.
+    baking=true;
+    try{
+      await exclusive(async()=>{
+        report('正在计算两层光照 · '+pending.samples+' 采样',0);
+        loading.hidden=false;
+        loading.textContent='Cycles 正在烘焙前景与后景…';
+        result=await desktop.bakeBlendLight({path:desktop.getPathForFile(file),modeling,...pending});
+        if(!result?.ok)throw Error(result?.error||'烘焙未完成。');
+      });
+    }finally{
+      baking=false;loading.hidden=true;loading.textContent='正在准备三维场景…';
+    }
+    if(cancelled||result?.cancelled){report('已取消光照烘焙');return;}
+    if(!result?.ok)return;
+    view('shot');
+    edit('应用原镜头光照',()=>{
+      state.lightCache=result.cache;state.rayLight=1;
+    },true);
+    report('双层原光照已就绪 · 保存工程即可离线使用');
+  };
+  const experience=createTouchSession({root,stage,canvas,get:()=>state,getEngine:()=>viewport,
+    view,report:(...a)=>report(...a),patch,redraw,pause,seek,active:()=>active});
   const inspector=createModelInspector($('.mw-inspector'),{
     state:()=>state,current,busy:()=>busy,type:value=>value ? (insert=value) : insert, desktop:supportsVideo,
     begin,end,edit,redraw,select,focus,add,duplicate,remove,view,transport,clamp,
-    patch,createForm,pause,fullScene,compareLights,dimensions:id=>viewport?.dimensions(id),stats:()=>viewport?.stats(),
+    record:id=>{releasePin();experience.record(id);},present:showExhibit,blender,
+    bake:typeof desktop?.bakeBlendLight==='function'?(target,samples)=>{
+      lightRequest={target,samples};lightSource.click();
+    }:null,
+    viewHeight:o=>{
+      const camera=shotAt(state,state.seconds);
+      const d=Math.hypot(...o.position.map((v,i)=>v-camera.position[i]));
+      return 2*d*Math.tan(camera.fov*Math.PI/360)/Math.max(...o.scale);
+    },
+    pin:id=>{
+      if(id){pause();view('shot');}
+      viewport?.response.pin(id);
+    },
+    patch,createForm,pause,fullScene,compareLights,stats:()=>viewport?.stats(),
+    dimensions:id=>viewport?.dimensions(id),worldBounds:id=>viewport?.worldBounds(id),
     report:(...args)=>report(...args),pickKit:()=>kitInput.click(),pickSvg:()=>svgInput.click(),
     exportVideo,exportPng,exportGlb,transfer,cancel,focusExport,returnToEditor,review:()=>review,
     pickAsset:()=>input.click(),asset:id=>library.get(id),recordCamera,clearCamera,seek,checkShot,
@@ -86,8 +138,35 @@ export function createModelingWorkspace(actions) {
   });
   input.onchange=async()=>{
     const file=input.files[0];input.value='';
-    if(file)try {await importAsset(file);} catch(e) {failure(e);}
+    if(file)try {await (/\.blend$/i.test(file.name)?importBlend(file):importAsset(file));} catch(e) {failure(e);}
   };
+  async function importBlend(file){
+    if(busy||experience.recording())throw Error('请先结束录制或输出。');
+    const filePath=desktop?.getPathForFile?.(file);
+    if(!blender||!filePath)throw Error('请在桌面版导入 .blend，并确保 Blender 已安装。');
+    if(state.objects.length&&!confirm('导入 Blender 的静态场景、机位与灯光会替换当前建模内容，可撤销。继续？'))return false;
+    end();pause();lock(true);
+    loading.hidden=false;loading.textContent='正在读取 Blender 静态场景…';
+    let result,next;
+    try{
+      result=await desktop.importBlendScene({path:filePath});
+      if(!result?.ok)throw Error(result?.error||'读取 Blender 场景失败。');
+      next=normalizeModelingRecipe(result.modeling);
+      await prepareAssets(next);
+    }finally{
+      lock(false);loading.hidden=true;
+      loading.textContent='正在准备三维场景…';
+    }
+    experience.clear();viewport?.response.reset();
+    edit('导入 Blender 静态场景',()=>{state=next;});
+    actions.onImported?.(file.name);
+    mode='translate';wire=solo=false;review=null;
+    inspector.resetSearch();restoreView();inspector.switchTo('objects');
+    error='';renderUi();
+    const notes=result.report?.warnings||[];
+    report('已导入 '+next.objects.length+' 个部件 · '+(notes[0]||'静态快照，材质为实时近似'));
+    return true;
+  }
   function failure(e) {
     error=e?.message||String(e);
     report(error,null,true);
@@ -138,10 +217,12 @@ export function createModelingWorkspace(actions) {
   function end() {
     if (!pending)return;
     const previous=pending;pending=null;
-    if (comparable(previous.state)===comparable(state))return;
+    if (previous.state.lightCache?.surface===state.lightCache?.surface&&
+        previous.state.lightCache?.behind===state.lightCache?.behind&&comparable(previous.state)===comparable(state))return;
     try {
-      if(state.components||state.objects.some(o=>o.sim||o.repeat||o.along||o.buoy||o.scatter||o.surface||o.motion?.track||o.collider))
+      if(state.components||state.volumes||state.objects.some(o=>o.touch||o.sculpt||o.sim||o.repeat||o.along||o.buoy||o.scatter||o.surface||o.motion?.track||o.collider))
         normalizeModelingRecipe(state);
+      validateTargets(state);
     }catch(e){
       state=previous.state;restoreView();renderUi();report(e.message,null,true);return;
     }
@@ -187,12 +268,15 @@ export function createModelingWorkspace(actions) {
   function pruneAssets() {
     // Edited recipes share immutable GLB bytes. Keep at least one full undo
     // even across model-heavy templates, but don't retain 80 sets of meshes.
-    const attached=new Set();
+    const attached=new Set(),lights=new Set();
     let retained=0;
     const include=doc=>{
       let extra=0;
       for(const asset of doc.assets||[])if(!attached.has(asset.id))extra+=asset.dataUrl.length;
+      const rays=doc.lightCache;
+      if(rays&&!lights.has(rays.surface))extra+=rays.surface.length+rays.behind.length;
       if(retained+extra>2*EMBEDDED_GLB_CHARS)return false;
+      if(rays)lights.add(rays.surface);
       for(const asset of doc.assets||[])attached.add(asset.id);
       retained+=extra;
       return true;
@@ -208,12 +292,20 @@ export function createModelingWorkspace(actions) {
       releaseActor(record);library.delete(id);
     }
   }
+  function validateTargets(doc,added=[]){
+    for(const o of doc.objects)if(o.type==='asset'&&o.touch?.enabled){
+      const asset=added.find(item=>item.id===o.asset)||library.get(o.asset);
+      if(asset?.deformed||asset?.clips?.[o.clip])
+        throw Error('「'+o.name+'」正在变形。感应消散请使用静态 GLB，或先导出当前姿态。');
+    }
+  }
   async function prepareAssets(doc) {
     const staged=[];
     try {
       for(const data of doc.assets||[]) {
         if(library.get(data.id)?.dataUrl!==data.dataUrl)staged.push(await loadActor(data));
       }
+      validateTargets(doc,staged);
     }catch(e){staged.forEach(releaseActor);throw e;}
     for(const actor of staged) {
       const old=library.get(actor.id);
@@ -222,6 +314,7 @@ export function createModelingWorkspace(actions) {
     }
   }
   async function setDocument(document) {
+    experience.clear();viewport?.response.reset();
     if (busy)throw Error('建模镜头正在输出。');
     const next=document ? normalizeModelingRecipe(document) : modelingPreset();
     pause();pending=null;
@@ -243,9 +336,10 @@ export function createModelingWorkspace(actions) {
   }
 
   function readScene() {
-    const {assets=[],...recipe}=normalizeModelingRecipe(state);
+    const {assets=[],lightCache,...recipe}=normalizeModelingRecipe(state);
     const metadata=assets.map(item=>({id:item.id,name:item.name,clips:library.get(item.id)?.clips||[]}));
     return { active,busy,revision:actions.getRevision(),recipe,assets:metadata,
+      ...(lightCache&&{lightCache:viewport?.stats().lightCache}),
       ...sceneSummary(recipe,[timeline().frameAt(state.seconds)]) };
   }
   function assertCurrent(params) {
@@ -263,6 +357,7 @@ export function createModelingWorkspace(actions) {
       const asset=library.get(o.asset);
       if(!asset || o.clip>=Math.max(1,asset.clips.length)) throw Error('未找到 GLB 或动画片段：'+o.name);
     }
+    validateTargets(next);
     const grid=sceneTimeline(next.duration,next.fps);
     if(plan.dryRun)return {dryRun:true,revision:actions.getRevision(),...sceneSummary(next,[1,Math.ceil(grid.frames/2),grid.frames])};
     if(!active)actions.activate();
@@ -299,6 +394,11 @@ export function createModelingWorkspace(actions) {
       report('已载入 '+item.name+' · '+library.get(descriptor.id).clips.length+' 个动画片段');
       return {id,...readScene()};
     } finally {lock(false);}
+  }
+  const flowMap=createShotFlow({host:{stats:()=>viewport?.stats()},inspect,current:()=>state,select,panel:inspector.switchTo});
+  async function openFlow(){
+    if(busy||!active)return;
+    try{await flowMap.open();}catch(e){failure(e);}
   }
   function openDirector() { if(!busy)director.open(); }
   async function inspect(params={}) {
@@ -372,9 +472,9 @@ export function createModelingWorkspace(actions) {
   }
   preset.addEventListener('change',()=>choosePreset(preset.value));
   function select(id,retain=false) {
-    if (busy || !state.objects.some(o=>o.id===id))return;
+    if (busy||experience.recording()||experience.isPresenting()||!state.objects.some(o=>o.id===id))return;
     if(solo && state.selected!==id) { focus(id);return; }
-    if(retain||['form','physics'].includes(inspector.tab())){
+    if(retain||['form','physics','touch'].includes(inspector.tab())){
       state.selected=id;inspector.render();syncToolbar();redraw();return;
     }
     if(lastTap?.id===id && performance.now()-lastTap.time<330) {
@@ -410,6 +510,7 @@ export function createModelingWorkspace(actions) {
       const base=replaceParams?clone(state):state;
       if(replaceParams)for(const row of plan.objects)base.objects.find(o=>o.id===row.id).params=[];
       const next=applyShotPlan(base,plan);
+      validateTargets(next);
       next.view=state.view;
       if(state.orbit)next.orbit=structuredClone(state.orbit);
       edit(label,()=>{state=next;});
@@ -510,9 +611,15 @@ export function createModelingWorkspace(actions) {
     },true);
     report('已删除 · Ctrl+Z 可撤销');
   }
+  function releasePin(){
+    if(!viewport?.response.pinning())return;
+    viewport.response.pin();inspector.render();
+  }
+  function showExhibit(){releasePin();experience.present();}
   function view(value) {
     if(busy)return;
     state.view=value;
+    if(value==='orbit')releasePin();
     if(value==='orbit'&&review) {
       solo=review.solo;wire=review.wire;
       viewport?.setIsolation(solo);viewport?.setWire(wire);
@@ -559,7 +666,9 @@ export function createModelingWorkspace(actions) {
   const bridge=button('copy-as-particles','复制选中部件到粒子场景，保留可编辑建模工程',transfer,Send,'复制为粒子');
   const planBtn=button('shot-plan','用 JSON 镜头配方进行批量编辑',openDirector,Film,'配方');
   const proofBtn=button('shot-proof','实际渲染六帧检查',()=>checkShot(),null,'六帧检查');
-  $('.mw-toolbar').append(planBtn,proofBtn,bridge);
+  const presentBtn=button('model-present','沉浸预览 · I（Esc 返回）',showExhibit,Expand,'沉浸');
+  const nodes=button('shot-flow','镜头节点 · 查看部件与渲染关系',openFlow,Network,'节点');
+  $('.mw-toolbar').append(planBtn,nodes,proofBtn,bridge,presentBtn);
   canvas.addEventListener('pointerdown',()=>canvas.focus({preventScroll:true}));
   function syncToolbar() {
     const custom=state.preset==='studio'&&state.objects.length;
@@ -618,6 +727,7 @@ export function createModelingWorkspace(actions) {
   function transport(command) {
     if(busy)return;
     const grid=timeline();
+    if(command.type!=='pause')releasePin();
     if (command.type==='step')return seek(grid.frameAt(state.seconds)+command.amount);
     if (command.type==='start')return seek(1);
     if (command.type==='end')return seek(grid.frames);
@@ -635,9 +745,9 @@ export function createModelingWorkspace(actions) {
     const aspect=state.view==='shot'?state.width/state.height:area.width/area.height;
     const w=Math.min(area.width,area.height*aspect), h=w/aspect;
     canvas.style.width=w+'px';canvas.style.height=h+'px';
-    const ratio=Math.min(window.devicePixelRatio||1, 1728/Math.max(w,h));
+    const ratio=Math.min(window.devicePixelRatio||1,(experience.isPresenting()?1920:1728)/Math.max(w,h));
     const start=performance.now();
-    preview=viewport.render(state,state.seconds,Math.max(2,Math.round(w*ratio)),Math.max(2,Math.round(h*ratio)));
+    preview=viewport.render(state,state.seconds,Math.max(2,Math.round(w*ratio)),Math.max(2,Math.round(h*ratio)),{ambient:experience.ambient()});
     frameMs=performance.now()-start;
     dataReady=true;dirty=false;loading.hidden=true;
     if(inspector.tab()==='physics')inspector.updatePhysics();
@@ -651,8 +761,8 @@ export function createModelingWorkspace(actions) {
       const t=Math.min(timeline().lastTime,Math.floor(time*state.fps)/state.fps);
       if (state.seconds!==t) {state.seconds=t;updateTime();dirty=true;}
     }
-    if (dirty){
-      try{draw();}catch(e){dirty=playing=false;failure(e);}
+    if (experience.beforeDraw(now)||dirty||viewport.response.animating()){
+      try{draw();experience.afterDraw(now);}catch(e){experience.clear();viewport.response.reset();dirty=playing=false;failure(e);}
     }
   }
   const resize=new ResizeObserver(redraw);
@@ -709,6 +819,7 @@ export function createModelingWorkspace(actions) {
   let cancelling;
   async function cancel() {
     cancelled=true;
+    if(baking){await desktop.cancelBlendLight();return;}
     const id=job;job='';
     if(id)await (cancelling=desktop.cancelCompositeExport({id}).catch(()=>{}));
   }
@@ -801,7 +912,10 @@ export function createModelingWorkspace(actions) {
     if((event.ctrlKey||event.metaKey)&&key==='f'){event.preventDefault();inspector.findPart();return;}
     if((event.ctrlKey||event.metaKey)&&key==='d'){event.preventDefault();duplicate();return;}
     if(event.ctrlKey||event.metaKey)return;
-    if(key==='f')focus();
+    if(key==='escape'&&viewport?.response.pinning()){
+      releasePin();report('已恢复鼠标悬停');
+    }else if(key==='i'&&!event.repeat)showExhibit();
+    else if(key==='f')focus();
     else if(key==='/')soloBtn.click();
     else if(key==='g'||key==='w')transform('translate');
     else if(key==='r'||key==='e')transform('rotate');
@@ -814,7 +928,7 @@ export function createModelingWorkspace(actions) {
 
   return {
     root,canvas,transport,shortcut,focusExport,exportVideo,exportPng,exportGlb,supportsVideo,
-    readScene,applyPlan,inspect,importAsset,importDesign,pickAsset:()=>input.click(),automationExport,openDirector,
+    readScene,applyPlan,inspect,importAsset,importDesign,importBlend,present:showExhibit,pickAsset:()=>input.click(),automationExport,openDirector,
     inspectPlanFile:file=>{openDirector();return director.importRecipe(file);},
     progress:id=>ticket===id?progress:null,
     cancelJob:async id=>{if(id===ticket)await cancel();},
@@ -825,9 +939,10 @@ export function createModelingWorkspace(actions) {
       {id:'model-find-part',group:'建模',label:'搜索部件',alias:'search filter',run:inspector.findPart},
       {id:'model-kit',group:'建模',label:'导入组件包',run:()=>kitInput.click()},
       {id:'scene-auto',group:'建模',label:'按选中部件自动取景',enabled:()=>!!current()?.visible&&!busy,run:()=>composeCamera('frame')},
+      {id:'scene-nodes',group:'建模',label:'镜头节点 · 参数关系图',run:openFlow},
       {id:'scene-plan',group:'建模',label:'编辑镜头配方 JSON',run:openDirector},
       {id:'scene-proof',group:'建模',label:'六帧检查',run:()=>checkShot()},
-      {id:'scene-import',group:'建模',label:'导入自带 GLB',run:()=>input.click()},
+      {id:'scene-import',group:'建模',label:blender?'导入 GLB 或 Blender 静态场景':'导入自带 GLB',run:()=>input.click()},
       {id:'model-shot',group:'建模',label:'成片镜头',run:()=>view('shot')},
       {id:'model-orbit',group:'建模',label:'自由视图',run:returnToEditor},
       {id:'model-particles',group:'建模',label:'复制为粒子',enabled:()=>!!current()?.visible&&!busy,run:transfer},
@@ -835,7 +950,7 @@ export function createModelingWorkspace(actions) {
       ...state.objects.map(o=>({id:'model-object-'+o.id,label:o.name,group:'建模 / 部件',run:()=>select(o.id)})),
       ...inspector.commands()
     ],
-    active:()=>active, busy:()=>busy, getDocument,setDocument,
+    active:()=>active, busy:()=>busy||experience.recording(), getDocument,setDocument,
     async activate() {
       active=true;root.hidden=false;
       renderUi();
@@ -846,12 +961,12 @@ export function createModelingWorkspace(actions) {
     },
     deactivate() {
       if(!active)return;
-      pause();end();active=false;root.hidden=true;
+      experience.clear();viewport?.response.reset();pause();end();active=false;root.hidden=true;
       cancelAnimationFrame(raf);
     },
     canUndo:()=>!busy&&history.length>0,canRedo:()=>!busy&&future.length>0,
     undo:()=>undo(false),redo:()=>undo(true),
-    getStats:()=>({active,lastExport,ready:dataReady,busy,playing,direction,frameMs,preview,error,...viewport?.stats()}),
-    dispose(){active=false;resize.disconnect();cancelAnimationFrame(raf);viewport?.dispose();director.dispose();library.forEach(releaseActor);library.clear();root.remove();}
+    getStats:()=>({active,recording:experience.recording(),presenting:experience.isPresenting(),lastExport,ready:dataReady,busy,playing,direction,frameMs,preview,error,...viewport?.stats()}),
+    dispose(){experience.dispose();active=false;resize.disconnect();cancelAnimationFrame(raf);viewport?.dispose();director.dispose();flowMap.dispose();library.forEach(releaseActor);library.clear();root.remove();}
   };
 }
