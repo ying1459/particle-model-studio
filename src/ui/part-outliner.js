@@ -1,9 +1,10 @@
 import { Eye, EyeOff } from 'lucide';
+import { copiesOf } from '../core/form-tools.js';
 import { MODEL_TYPES } from '../core/modeling-recipe.js';
 import { objectLinks, sceneLinks } from '../core/scene-links.js';
 import { button } from './studio-controls.js';
 
-const roles={track:'运动路径',along:'沿线阵列',handle:'布料牵引',buoy:'水面',gobo:'灯光投影',follow:'机位跟随',instance:'组件',asset:'素材'};
+const roles={track:'运动路径',along:'沿线阵列',ground:'贴地散布',handle:'布料牵引',buoy:'水面',gobo:'灯光投影',follow:'机位跟随',instance:'组件',asset:'素材'};
 const scopes={all:'全部',related:'有关联',motion:'有运动',physics:'有物理',copies:'多实例',hidden:'已隐藏'};
 const fold=value=>String(value).normalize('NFKC').toLowerCase();
 
@@ -42,6 +43,8 @@ export function createPartOutliner({host,body,line,switchTo}) {
       row.classList.toggle('muted',!o.visible);
       const type=MODEL_TYPES[o.type];
       const select=button('select-part',o.name+' · '+type+' / '+o.id+' · 双击定位',()=>host.select(o.id),null,o.name);
+      const copies=copiesOf(o);
+      if(copies>1)select.append(line('small','mw-copies',' × '+copies));
       select.dataset.modelId=o.id;
       select.setAttribute('aria-pressed',String(selected===o.id));
       select.addEventListener('dblclick',()=>host.focus(o.id));

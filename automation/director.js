@@ -4,13 +4,19 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { surveyFrame } from '../src/core/frame-survey.js';
+import { surveyLand,predictCover,coverWarnings } from '../src/core/elevation.js';
+import { checkPlacements } from '../src/core/placement.js';
 import { fileURLToPath } from 'node:url';
+import { meshSelection } from '../src/core/scene-parts.js';
+import { lightWarnings } from '../src/core/light-study.js';
+import { checkDayFit } from '../src/core/day-fit.js';
 import { sceneCatalog, applyShotPlan, sceneSummary, splitShotSource } from '../src/core/shot-director.js';
 import { objectLinks, sceneLinks } from '../src/core/scene-links.js';
 import { AUTOMATION_METHODS, validateAutomationRequest } from '../src/core/studio-automation.js';
 import { makeModelObject, normalizeModelingRecipe } from '../src/core/modeling-recipe.js';
 import { readKit, kitText } from '../src/core/assembly-kit.js';
-import { readShotOptions, loadShotInputs } from './shot-runner.js';
+import { readShotOptions, loadShotInputs, loadShotLights } from './shot-runner.js';
 
 const usage=`Particle Model Studio · 镜头批处理
   node automation/director.js @examples/shots/blue-tracking.json --out "新的输出目录" --video
@@ -21,10 +27,13 @@ const usage=`Particle Model Studio · 镜头批处理
 默认只输出镜头工程、静帧和多帧检查图。有行人时自动附上局部动作检查。
   --render FILE    从已有独立建模工程的保存帧直接输出，不需要新配方
   --frame N        指定当前静帧和 GLB 的取样帧，可覆盖配方（不裁短视频）
+  --moments        按粒子触点、停驻、倒放、入水等实际动作选择检查帧
   --frames A,B,C   自选 1～9 个检查帧，含构图、可见性、色调和物理抽样
   --support [词]   查看能力核对表，例如 --support GI、--support 布料、--support WA03；* 列全部
   --catalog        离线列出原生建模、参数绑定、物理与运镜能力
   --schema         输出 scene_apply 的 JSON Schema
+  --probe FILE F TARGET U,V ...  画幅内定位；F 为 1 起始帧，TARGET 为 ground / 地形 ID / z:0 等平面，UV 左上角 0,0
+  --survey FILE ID X,Z ...  查询地形表面的高度、法线、坡度和可覆盖比例（世界坐标）
   --links FILE [ID]  列出工程内的引用；指定 ID 后仅检查上游、下游与同源实例
   --inspect FILE   读取 .pmskit 参数或 .pms 结构（不输出二进制）
   --split FILE --out NEW  将原生 .pms 拆为镜头 JSON、可复用组件包及清单
@@ -34,10 +43,12 @@ const usage=`Particle Model Studio · 镜头批处理
   --svg ID=FILE    读取纯几何 SVG，赋给 objects 中的轮廓部件（默认宽 2 米）
   --project FILE   指定建模底稿，JSON 仅提供改动，不包含 template
   --asset ID=FILE  在独立进程导入自带 GLB，可重复使用
-  --looks FILE     同一机位对比 2～9 组布光参数，输出 looks.png、亮度与高光占比
+  --looks FILE     同机位对比 2～9 组布光。输入参数数组或 looks.json，结果可在同帧试光重新打开
   --subject ID     额外检查一个部件
   --video          生成 MP4（无音频）
   --glb            烘焙当前帧全部可见部件；加 --selected 仅输出所选部件
+  --objects A,B    GLB 仅烘焙这些可见 ID，保留相对位置。与 --selected 二选一
+  --origin base    GLB 原点：base 底部中心、center 几何中心、world 保留世界坐标。多件默认 base
   --app FILE       使用指定的 Particle Model Studio.exe。不修改前台已打开的工程。`;
 const root=fileURLToPath(new URL('../',import.meta.url));
 const [name,...raw]=process.argv.slice(2);
@@ -78,6 +89,20 @@ async function main() {
     await write('source.json',pretty(manifest));
     return print({ok:true,directory,...manifest});
   }
+  if(name==='--probe'){
+    const [file,frame,target,...pairs]=raw;
+    if(!file||!frame||!target||!pairs.length)throw Error('请用 --probe 工程.pms 帧号 ground|地形ID|z:0 U,V [U,V ...]');
+    const plane=/^([xyz]):([^:]+)$/i.exec(target);
+    const points=pairs.map(p=>p.split(',').map(s=>s.trim()?Number(s):NaN));
+    const option=plane?{axis:plane[1].toLowerCase(),level:Number(plane[2])}:target==='ground'?{}:{id:target.replace(/^id:/,'')};
+    return print(surveyFrame(await loadProject(file),{frame:Number(frame),...option,points}));
+  }
+  if(name==='--survey'){
+    const [file,id,...pairs]=raw;
+    if(!file||!id||!pairs.length)throw Error('请用 --survey 工程.pms 地形ID X,Z [X,Z ...]');
+    const points=pairs.map(p=>p.split(',').map(s=>s.trim()?Number(s):NaN));
+    return print(surveyLand(await loadProject(file),{id,points}));
+  }
   if(name==='--links'){
     if(!raw[0]||raw.length>2)throw Error('请用 --links 建模.pms [ID]');
     const model=await loadProject(raw[0]);
@@ -100,11 +125,11 @@ async function main() {
   for(let i=0;i<raw.length;i++) {
     const flag=raw[i];
     if(flag==='--check'){check=true;continue;}
-    if(['--video','--glb','--selected'].includes(flag)) {
+    if(['--video','--glb','--selected','--moments'].includes(flag)) {
       args.push('--studio-'+flag.slice(2));
       continue;
     }
-    if(!['--app','--out','--project','--asset','--subject','--kit','--svg','--graphic','--looks','--frame','--frames'].includes(flag))throw Error('未知参数：'+flag);
+    if(!['--app','--out','--project','--asset','--subject','--kit','--svg','--graphic','--looks','--frame','--frames','--origin','--objects'].includes(flag))throw Error('未知参数：'+flag);
     const value=raw[++i];
     if(!value||value.startsWith('--'))throw Error('缺少参数：'+flag);
     if(flag==='--app') {app=path.resolve(value);continue;}
@@ -116,7 +141,7 @@ async function main() {
       // packaged build may exit before startup if ID=C:\\... precedes a flag.
       if(!value.slice(at+1))throw Error('请为 '+flag+' 指定文件路径。');
       args.push(value.slice(0,at),path.resolve(value.slice(at+1)));
-    }else args.push(['--subject','--frame','--frames'].includes(flag)?value:path.resolve(value));
+    }else args.push(['--subject','--frame','--frames','--origin','--objects'].includes(flag)?value:path.resolve(value));
   }
   if(check&&!args.includes('--studio-out'))args.push('--studio-out',root);
   const options=readShotOptions(args);
@@ -124,12 +149,25 @@ async function main() {
     if(options.assets.length)throw Error('请在桌面应用中导入并校验 GLB；--check 仅检查已内嵌的引用。');
     const plan=await loadShotInputs(options);
     const current=options.project?await loadProject(options.project):null;
-    const {compose,...direct}=plan;
+    const {compose,place,dayFit,...direct}=plan;
     const model=applyShotPlan(current,direct);
+    if(place)checkPlacements(model,place);
+    if(dayFit)checkDayFit(model,dayFit,plan.set);
     const summary=sceneSummary(model,options.frames||[1]);
+    if(options.looks){
+      const sets=await loadShotLights(options.looks);
+      summary.lightVariants=sets.length;
+      summary.warnings.push(...lightWarnings(model,sets));
+    }
+    if(options.glb){
+      const {include,anchor}=meshSelection(model,options.selected?model.selected:options.objects,options.origin);
+      summary.mesh={objects:include.map(o=>o.id),origin:anchor};
+    }
+    const terrain=predictCover(model.objects);
+    if(terrain.length){summary.terrain=terrain;summary.warnings.push(...coverWarnings(terrain));}
     if(options.frames?.some(n=>n>summary.frames))throw Error('检查帧应在 1 到 '+summary.frames+' 之间。');
     if(compose&&!model.objects.some(o=>o.id===(compose.subject||model.selected)&&o.visible))throw Error('自动取景主体不存在或已隐藏。');
-    return print({ok:true,mode:'data-only',deferred:compose?['compose','render']:['render'],
+    return print({ok:true,mode:'data-only',deferred:[...(place?['place']:[]),...(compose?['compose']:[]),...(dayFit?['dayFit']:[]),'render'],
       components:model.components?.map(d=>d.id),...summary});
   }
   if(existsSync(options.out))throw Error('输出目录已存在。请指定一个新目录。');

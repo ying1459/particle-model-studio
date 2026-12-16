@@ -1,6 +1,22 @@
 # AI 控制：CLI 与 MCP
 
-1.5.1 提供 20 个操作（含 1.0.24 的 11 个原操作）。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+1.9.0 提供 20 个操作（含 1.0.24 的 11 个原操作）。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+
+## 地形与场景构建
+
+[地形指令](LANDFORMS.md)覆盖 `type:"terrain"`、`terrain.stamps`、`patchLayers` / `patchPads` / `patchPaths`、`along.path`、`scatter.tile` 和 `place.side:"terrain"`。先用 `studio_scene_catalog` 查看 terrain 的单位及预算。用 `studio_scene_read({survey:{id:"ground",points:[[0,0]]}})` 核对世界空间的实际表面，或在独立工程上执行 `node automation/director.js --survey 工程.pms ground "0,0"`。不需要外部地形生成脚本。自定义输出宽高成对传入并使用偶数像素。
+
+## 日光、校样与分组交付
+
+从空白构件到有空气层次的镜头，见[日光传输](DAYLIGHT.md)。`dayFit:{}` 一次适配镜头，`dayFit:{subject:"body"}` 适配局部，`set.bounceCache` 取 0 逐点、1 混合、2 光网，`set.bounceOcclusion` 控制反弹光路径阻隔。`scene_read.lastRenderDaylight` 可核对缓存尺寸和构建次数。
+
+试光交接：`--check --looks 表.json` 预检参数，正式导出得到 `looks.png` 与 `looks.json`。后者可再次用于 `--looks`，或者拖到桌面建模区。界面生成的试光表也能直接给 CLI 用。MCP `scene_preview.looks` 接收 2–9 个稀疏设置对象，不是报告封装；传报告中的各行 `set`。遇到已有曲线以曲线为准，`warnings` 标出具体候选与略过项。[分档、采用和撤销](DAYLIGHT.md#同一帧选光不抄参数)。
+
+`scene_export` 的 GLB 可传 `objects:["body","trim"]`，与 `selectedOnly:true` 互斥；清单不接受隐藏、缺失或重复 ID。`origin` 取 `world`、`base` 或 `center`，不传时全部可见按工程坐标、指定清单按底部中心、仅当前选中按几何中心。命令行对应 `--glb --objects body,trim --origin base`。完成后在 `scene_job.timing` 或 `result.json.mesh` 查 ID、原点和从原坐标减去的 `pivot`。视频不接受网格选项。
+
+## 效果与组片
+
+[制作工作流](PRODUCTION.md)说明 `automation/look.js` 与 `automation/reel.js`：先检查分组差异，再另存工程；一次命令导出分镜、节点册和带配乐的多镜头视频。它们按显式给定的本地路径工作，与 MCP 操作分开。MCP 的 `scene_preview` 支持 `moments:true`，按实测入水或感应回放选帧，不与 `frames`、`looks`、`subject` 同用。
 
 ## 模型感应与照明
 
@@ -46,7 +62,7 @@ node automation/cli.js render-frame '{"outputPath":"D:/Exports/preview.png","wid
   "mcpServers": {
     "particle-model-studio": {
       "command": "node",
-      "args": ["D:/Particle Studio 1.5/AI镜头工具包/automation/mcp-server.js"]
+      "args": ["D:/Particle Studio 1.6/AI镜头工具包/automation/mcp-server.js"]
     }
   }
 }
@@ -66,9 +82,9 @@ CLI 命令使用连字符；MCP 工具使用 `studio_` 前缀和下划线。
 | `select-model` / `select_model` | 选择模型，不推进或重置流动 | `id` |
 | `set-camera` / `set_camera` | 修改镜头姿态与可选焦距 | `position`, `target`, `focalLength` |
 | `undo` / `redo` | 按活动工作区撤销、重做（也包括人工 UI 编辑） | 无 |
-| `scene-catalog` / `scene_catalog` | 起始样板、类型、参数范围、自动机位 | 无 |
-| `scene-read` / `scene_read` | 读取建模配方、帧、revision、GLB 片段、警告，不含素材字节 | 无 |
-| `scene-apply` / `scene_apply` | 一次应用差量，或只校验 | blank 或 template、look、set、objects、components、fixtures、remove、removeComponents、removeFixtures、select、camera 或 compose、retime、frame、revision、dryRun |
+| `scene-catalog` / `scene_catalog` | 工作面绘制、表面摆放、图层、参数范围、自动机位 | 无 |
+| `scene-read` / `scene_read` | 读取建模配方、帧、revision、GLB 片段、警告，不含素材字节 | 可选 survey（地形 XZ 查询）、probe（画幅定位） |
+| `scene-apply` / `scene_apply` | 一次应用差量，或只校验 | blank 或 template、look、set、world、dayFit、draw、place、unpack、curves、objects、components、fixtures、volumes、remove、removeComponents、removeFixtures、select、camera 或 compose、retime、frame、revision、dryRun |
 | `scene-import` / `scene_import` | 添加自包含 GLB，返回角色 ID 与动画片段 | 绝对 path、id、position、height、revision |
 | `scene-preview` / `scene_preview` | 实际机位或单件近景 PNG；返回投影边界和提示 | frames（1–9 项）、subject、looks（同一帧 2–9 组）、audit、width、height、outputPath、overwrite、revision |
 | `scene-export` / `scene_export` | 创建异步建模视频 / 静态几何任务 | 绝对 path（.mp4 或 .glb）、selectedOnly（仅 GLB）、overwrite、revision |
@@ -82,7 +98,15 @@ CLI 命令使用连字符；MCP 工具使用 `studio_` 前缀和下划线。
 
 `preview: true` 会重设当前模型的粒子化、消散进度、速度、颗粒尺寸与适量辉光，保留颜色、数量、镜头及关键帧；普通风格切换保留这些创作参数。`set_options` 与 `apply_style` 当前面向 **Creator**，在自定义 Graph 模式中返回明确错误，避免悄悄改写图谱。
 
+## 画幅测量与光照范围
+
+`studio_scene_read({"probe":{"frame":1,"points":[[0.36,0.8],[0.5,0.63]]}})` 查询视线遇到的最近静态地形。传 `id` 仅查指定地块，或用 `"axis":"z","level":0` 改查坐标平面。每次 1–128 对 UV，左上 0,0，右下 1,1。返回 `point` 为世界 XYZ、`focusDistance` 为光轴深度、`distance` 为斜距。它不拾取前景建筑或树丛。反向查高程用 `studio_scene_read({"survey":{"id":"base","points":[[1,3]]}})`。
+
+`studio_scene_apply({"dayFit":{}})` 按成片画幅适配照明，指定 `{"dayFit":{"subject":"surface","margin":1.5}}` 按真实部件包围盒计算。不要和手动 `set.probe` 或投影范围一起提交。使用 `studio_scene_preview` 的 `looks` 在同一帧比较光照；用 `timing.continuity` 找视频中需回看的帧。完整步骤见[日光与校样](DAYLIGHT.md)。
+
 ## 推荐建模工作流
+
+优先查看[通用建模](MODELING.md)。`draw` 生成普通可编辑部件，`place` 用真实边界对齐，`unpack` 拆开组件或从直线阵列提取一件，`world` 独立调环境层。跨工程用 `node automation/parts.js --list` 和 `--take` 取件，目标工程不被覆盖。空白场景不实例化样板。
 
 1. `studio_status` 核对工作区和就绪状态，`studio_scene_catalog` 查询能力，`studio_scene_read` 读取原始 ID 与 revision。
 2. 已有内容先备份。将[样例](../examples/shots/studio-push.json)或差量提交给 `studio_scene_apply`，先用 `dryRun:true`、确认 warnings 和帧数，再带相同 revision 正式提交。blank:true 从零重建，template 会重建样板；只改天色用 look。scene-read 和预检可查看 links 与 build。一次应用可撤销。

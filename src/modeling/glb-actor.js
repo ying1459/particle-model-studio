@@ -1,3 +1,4 @@
+import { noiseField,saturate } from '../core/elevation.js';
 import * as THREE from 'three';
 import { finishImportedMesh } from './mesh-finish.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -93,6 +94,24 @@ function placedClip(clip,removeTravel) {
   return result;
 }
 
+// GLTFLoader shares materials across instances. Day transport must not
+// attach a viewport's shader uniforms to the library or another document.
+// Copy material state once per actor, while maps and meshes stay shared.
+export function isolateActorLight(part){
+  if(part.lightingMaterials)return;
+  const local=new Map();
+  function material(m){
+    if(!m?.isMeshStandardMaterial)return m;
+    if(!local.has(m))local.set(m,m.clone());
+    return local.get(m);
+  }
+  part.group.traverse(node=>{
+    if(!node.isMesh||node.userData.studioModified||node.userData.mediumCard)return;
+    node.material=Array.isArray(node.material)?node.material.map(material):material(node.material);
+  });
+  part.lightingMaterials=[...local.values()];
+}
+
 export function buildAsset(o,parent,asset) {
   if(!asset)throw Error('请先载入 GLB 部件。');
   const root=cloneSkeleton(asset.gltf.scene);
@@ -125,15 +144,90 @@ export function buildAsset(o,parent,asset) {
   };
 }
 
+// Portable GLB does not execute the landscape shader. Retain the slope,
+// snow and path colors as vertex pigment, while the .pms keeps all controls.
+// Weather, sub-pixel relief and wind are native viewport effects only.
+export function landPigment(source,t){
+  const mesh=source.clone();
+  const {position,normal,color,cavity}=mesh.attributes;
+  const rock=new THREE.Color(t.rock),ice=new THREE.Color(t.snowColor),sample=new THREE.Color();
+  const dir=(t.bearing||0)*Math.PI/180,dx=Math.cos(dir)*(t.snowDrift||0),dz=-Math.sin(dir)*(t.snowDrift||0);
+  const noise=noiseField(t.seed),line=Math.cos(t.snowSlope*Math.PI/180),cliff=Math.cos(t.cliff*Math.PI/180);
+  for(let i=0;i<position.count;i++){
+    const x=position.getX(i),y=position.getY(i),z=position.getZ(i),valley=cavity.getY(i)+.8*(dx*normal.getX(i)+dz*normal.getZ(i));
+    const grit=noise(x*1.15+y*.31,z*.83-y*.55);
+    const slope=normal.getY(i)+grit*.06*t.grain;
+    const raw=1-cavity.getZ(i);
+    sample.fromBufferAttribute(color,i);
+    sample.lerp(rock,saturate(.5+(cliff-slope)*4.3)*raw);
+    const cover=t.snow?saturate(.5+(y-t.snowLine)/t.snowFade+valley*.5)*saturate(.68+(slope+.22*valley-line)*3.3):0;
+    sample.lerp(ice,cover*raw);
+    sample.multiplyScalar(cavity.getX(i)*(1+t.grain*grit*.26*(1-.75*cover)));
+    color.setXYZ(i,saturate(sample.r),saturate(sample.g),saturate(sample.b));
+  }
+  mesh.deleteAttribute('cavity');
+  return mesh;
+}
+
 // Static snapshot at the sampled pose for GLB delivery and particle conversion.
 // Do not export the authoring skeleton in bind pose or retain hidden helpers.
-export function bakeActor(source,prepare) {
+export function bakeActor(source,prepare,imported=false) {
   const group=new THREE.Group();group.name=source.name;
+  const groundMeshes=new Map();
   source.parent?.updateWorldMatrix(true,false);
   source.updateMatrixWorld(true);
+  // A glTF instance batch can be nested under a scaled, rotated parent.
+  // Preserve that TRS chain instead of decomposing an already sheared
+  // product or expanding thousands of imported copies into separate nodes.
+  const frames=new Map();
+  function frame(parent){
+    if(!parent)return group;
+    if(frames.has(parent))return frames.get(parent);
+    const root=parent===source;
+    const next=new THREE.Group();
+    (root?parent.matrixWorld:parent.matrix).decompose(next.position,next.quaternion,next.scale);
+    (root?group:frame(parent.parent)).add(next);frames.set(parent,next);
+    return next;
+  }
   source.traverseVisible(node=>{
     if(!node.isMesh||node.userData.helper)return;
-    let geometry=node.geometry;
+    if(imported&&node.isInstancedMesh&&!node.morphTargetInfluences?.length){
+      if(!node.count)return;
+      const copy=node.clone(false);
+      if(node===source){
+        node.matrixWorld.decompose(copy.position,copy.quaternion,copy.scale);
+        copy.updateMatrix();group.add(copy);
+      }else frame(node.parent).add(copy);
+      return;
+    }
+    // Expanding a meadow into hundreds of thousands of Object3Ds would
+    // exhaust memory. Keep its shared mesh and EXT_mesh_gpu_instancing.
+    if(!imported&&node.isInstancedMesh&&node.userData.groundCover){
+      const copy=node.clone(false);
+      // HDR leaf-tip weights can exceed 1 in the native shader. Redistribute
+      // that gain to instance tints so glTF COLOR_0 stays in its legal range.
+      // Frustum buckets reference a shared prototype. Normalize one copy,
+      // not the live geometry and not one independent GLB mesh per bucket.
+      if(!groundMeshes.has(node.geometry)){
+        const geometry=node.geometry.clone();
+        const colors=geometry.attributes.color.array;
+        const gains=[1,1,1];
+        if(node.instanceColor){
+          for(let i=0;i<colors.length;i++)gains[i%3]=Math.max(gains[i%3],colors[i]);
+        }
+        for(let i=0;i<colors.length;i++)colors[i]=saturate(colors[i]/gains[i%3]);
+        groundMeshes.set(node.geometry,{geometry,gains});
+      }
+      const {geometry,gains}=groundMeshes.get(node.geometry);
+      copy.geometry=geometry;
+      if(copy.instanceColor){
+        const hues=copy.instanceColor.array;
+        for(let i=0;i<hues.length;i++)hues[i]=saturate(hues[i]*gains[i%3]);
+      }
+      node.matrixWorld.decompose(copy.position,copy.quaternion,copy.scale);
+      copy.updateMatrix();group.add(copy);return;
+    }
+    let geometry=!imported&&node.userData.landMaterial?landPigment(node.geometry,node.userData.landMaterial):node.geometry;
     if(node.isSkinnedMesh || node.morphTargetInfluences?.length){
       node.skeleton?.update();
       geometry=geometry.clone();
@@ -154,11 +248,11 @@ export function bakeActor(source,prepare) {
     const material=node.userData.exportMaterial||node.material;
     for(let i=0;i<(node.isInstancedMesh?node.count:1);i++){
       const copy=new THREE.Mesh(geometry,material);
-      if(node.isInstancedMesh&&node.instanceColor){
+      if(node.isInstancedMesh&&node.instanceColor&&!node.userData.neutralTint){
         const color=new THREE.Color();node.getColorAt(i,color);
         copy.material=material.clone();copy.material.color.multiply(color);
       }
-      copy.name=node.name+(node.isInstancedMesh?' #'+(i+1):'');
+      copy.name=node.name+(node.isInstancedMesh&&node.count>1?' #'+(i+1):'');
       const world=node.matrixWorld.clone();
       if(node.isInstancedMesh){
         const local=new THREE.Matrix4();

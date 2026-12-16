@@ -1,9 +1,10 @@
 import { Aperture, Radio, Play, Maximize, Trash2, Plus } from 'lucide';
+import { DAY_FIELDS } from '../core/scene-look.js';
 import { button } from './studio-controls.js';
 import {cacheLabels,cacheStatus} from '../core/light-cache.js';
 import {
   AIR_FIELDS, TOUCH_FIELDS, TOUCH_MOTIONS, SCULPT_FIELDS, SCULPT_STYLES, VOLUME_FIELDS, VOLUME_LIMIT,
-  canRespond, contactRadius, fitCloudBank, TOUCH_BUDGET
+  canRespond, suggestContact, fitCloudBank
 } from '../core/surface-response.js';
 
 export function createSurfacePanel({body,host,heading,hint,field,selectRow,vector,line,switchTo}){
@@ -160,15 +161,7 @@ export function createSurfacePanel({body,host,heading,hint,field,selectRow,vecto
     const opt=o.touch,enabled=!!opt?.enabled;
     const toggle=button('touch-enable',enabled?'关闭局部粒子感应':'开启局部粒子感应',()=>{
       if(enabled)return change({enabled:false},'关闭局部感应');
-      let value={enabled:true};
-      if(!opt){
-        const dims=host.dimensions(o.id);
-        const span=dims?Math.max(...dims.map((v,i)=>v/o.scale[i])):1;
-        const available=TOUCH_BUDGET-objects.reduce((n,item)=>n+(item.touch?.enabled?item.touch.count:0),0);
-        value={enabled:true,motion:'dust',radius:contactRadius(span,host.viewHeight(o)),
-          count:Math.min(320000,Math.max(1000,available)),depth:1.84,scatter:1.98,twist:.26,size:1.07,glow:1.48,
-          bearing:147,lift:.08,breadth:1.09,eddy:1.17,cohesion:.91,ink:1.17,imprint:.46,softness:.08,unfold:1.78,lifetime:3.95};
-      }
+      const value=opt?{enabled:true}:suggestContact(o,objects,host.dimensions(o.id),host.viewHeight(o));
       if(change(value,'开启局部感应'))host.view('shot');
     },Aperture,enabled?'关闭感应':'开启感应');
     toggle.setAttribute('aria-pressed',String(enabled));
@@ -251,16 +244,22 @@ export function createSurfacePanel({body,host,heading,hint,field,selectRow,vecto
   function air(scene){
     lighting(scene);
     print(scene);
-    if(!scene.environment)field(AIR_FIELDS.sunTilt,'sunTilt',scene);
+    const day=!!scene.daylight&&scene.pipeline==='physical';
+    if(!day&&!scene.environment)field(AIR_FIELDS.sunTilt,'sunTilt',scene);
     if(scene.pipeline!=='physical')return;
     for(const key of ['agx','bounceLight','bounceReach'])field(AIR_FIELDS[key],key,scene);
-    fold('air','高度雾与天幕',()=>{
+    fold('land-light',day?'移动云影':'大场景投影与云影',()=>{
+      for(const k of [...(day?[]:['shadowSpan','shadowLead']),'cloudShade','shadeSize','shadeBias','shadeShift'])field(AIR_FIELDS[k],k,scene);
+      hint(day?'云影在空间中移动，同时遮挡地表与雾中的阳光。速度跟随云层漂移。':'投影宽度为 0 时自动对焦；指定宽度后可平移覆盖区。云影只影响主光，速度跟随云层漂移。');
+    });
+    fold('air',day?'空气透视与散射':'高度雾与天幕',()=>{
+      if(day)for(const k of ['airLight','airForward'])field(DAY_FIELDS[k],k,scene);
       for(const [key,spec] of Object.entries(AIR_FIELDS)){
         if(!/^(air|sky|night|moon)/.test(key))continue;
-        if(scene.environment&&!key.startsWith('air'))continue;
+        if((day||scene.environment)&&!key.startsWith('air'))continue;
         field(spec,key,scene);
       }
-      hint('天幕渐变为 0 时沿用纯色背景。亮度和反弹半径仅影响光影增强管线。');
+      hint(day?'高度雾与局部雾体一起计算。近处留清以镜头为起点；空气底色跟随环境图层。':'天幕渐变为 0 时沿用纯色背景。亮度和反弹半径仅影响光影增强管线。');
     });
     const volumes=scene.volumes||[];
     heading('局部体积雾',volumes.length+' / '+VOLUME_LIMIT);
@@ -284,11 +283,11 @@ export function createSurfacePanel({body,host,heading,hint,field,selectRow,vecto
     swatches(v,{color:'雾色'},update);
     for(const key of ['density','cover','scatter'])field(VOLUME_FIELDS[key],key,v);
     fold('airFlow','翻卷与散射',()=>{
-      for(const key of ['billow','turbulence','speed','phase','seed'])commitField(v,key,VOLUME_FIELDS[key],update);
+      for(const key of ['billow','turbulence','wisps','speed','phase','seed'])commitField(v,key,VOLUME_FIELDS[key],update);
     });
     hint('范围为局部三轴的完整尺寸。光照读取主光和最亮聚光灯的实际阴影。');
   }
-  return {touch,modifier,air,film(scene){
+  return {fold,touch,modifier,air,film(scene){
     fold('film','镜头移轴与滚转',()=>{
       for(const k of ['filmShiftX','filmShiftY','filmRoll'])field(AIR_FIELDS[k],k,scene);
     });

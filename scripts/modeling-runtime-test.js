@@ -55,6 +55,8 @@ try {
   await tab('modeling');
   await page.waitForFunction(()=>particleStudio.getModelingStats().ready||particleStudio.getModelingStats().error);
   await wait();
+  assert.equal(await page.evaluate(()=>particleStudio.getModelingDocument().objects.length),0);
+  await page.evaluate(()=>particleStudio.automation('scene_apply',{template:'sunset'}));
   const menu=async(name,id)=>{
     await el('#workspace-menu-'+name).click();
     await el('[data-command="'+id+'"]').click();

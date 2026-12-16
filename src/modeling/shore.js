@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { waterWindow,applyMirrorWindow } from './lake-window.js';
+import { clipWater,waterCamera,waterSheets,waterVertex,waterOptics } from './lake-radiance.js';
+import { updateShade } from './weather-shade.js';
+import { outdoorSky } from './day-atmosphere.js';
+import { sunDirection,solarColor } from './day-field.js';
+import { worldLayers } from '../core/world-layers.js';
 import { seedSequence } from '../core/modeling-recipe.js';
 import { disposeTree } from './objects.js';
 
@@ -18,6 +24,10 @@ const common = `
   varying vec3 positionW;
   uniform vec3 sun;
   uniform vec2 mood;
+  uniform vec3 skyTop,skyEdge,waterTint,cloudTint,sunTint,ridgeTint,cityTint;
+  uniform float solarRadius;
+  uniform float skyKind,solarStrength;
+  uniform vec4 worldOptics;
   uniform float clouds, haze, wind, waves, speed, seed, lights, glow, radiance;
   uniform sampler2D randomTile;
   float hash(vec2 p) {
@@ -42,11 +52,19 @@ const common = `
     return mix(mix(evening,night,mood.x),morning,mood.y);
   }
   vec3 atmosphere(vec3 d) {
+    if(skyKind<1.5){
+      float weight=1.-exp(-max(0.,d.y)*3.45);
+      return pow(max(vec3(0.),mix(skyEdge,skyTop,weight)),vec3(1./2.2));
+    }
     float angle=max(0.,d.y);
     float sunDistance=length(d.xy-sun.xy)+max(0.,d.z);
     float halo=exp(-sunDistance*4.);
     vec3 horizon=tintScene(vec3(.856,.538,.326),vec3(.96,.49,.34),vec3(1.,.85,.64));
     vec3 upper=tintScene(vec3(.219,.264,.447),vec3(.06,.118,.262),vec3(.38,.64,.767));
+    if(skyKind>2.5){
+      vec3 painted=mix(skyTop,skyEdge,exp(-angle*5.2));
+      return pow(painted,vec3(.454545))+.27*sunTint*halo;
+    }
     vec3 c=mix(upper,horizon,exp(-angle*6.6));
     c+=vec3(.245,.30,.154)*halo;
     c+=vec3(.064,.112,.123)*exp(-sunDistance*12.);
@@ -63,16 +81,34 @@ const worldVertex = `
   }
 `;
 
-const skyFragment=common+`
+// Keep the radiance dome at optical infinity. In particular an oblique
+// reflection clip plane must not cut a black line across reflected sky.
+const skyVertex=`
+  varying vec3 positionW;
+  void main(){
+    positionW=cameraPosition+position;
+    vec4 clip=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
+    gl_Position=clip.xyww;
+  }
+`;
+const skyFragment=common+outdoorSky+`
   void main(){
     vec3 d=normalize(positionW-cameraPosition);
+    if(skyKind<1.5){gl_FragColor=vec4(linearize(atmosphere(d)),1.);return;}
+    if(uSolarSky.w>.5){
+      vec3 c=daylightSky(d);
+      // Ground occupies the lower hemisphere of the open-sky probe.
+      // Do not shine a second horizon upward through walls and roofs.
+      if(uSkyProbe>.5)c=mix(vec3(.086,.076,.057),c,smoothstep(-.095,.081,d.y));
+      gl_FragColor=vec4(c,1.);return;
+    }
     float angle=max(.0001,d.y);
     float solar=length(d-sun);
     vec3 c=atmosphere(d);
     float air=exp(-solar*3.55);
     // Two wind-driven sheets, in perspective, with independently lit rims.
     vec2 p=d.xz/(.09+angle);
-    p=p*vec2(1.5,1.38)+seed*2.17;
+    p=p*vec2(1.5,1.38)/worldOptics.x+seed*2.17;
     vec2 flow=vec2(speed*wind*.028,speed*wind*.006);
     vec2 v=p*1.04+vec2(0.,fbm(p+7.+flow)*.56)+flow;
     float field=.78*fbm(v*1.38)+.22*fbm(v*5.75+flow*.85);
@@ -81,22 +117,24 @@ const skyFragment=common+`
     mask*=smoothstep(.006,.095,d.y)*smoothstep(.13,.51,clouds);
     float edge=smoothstep(cap-.08,cap+.06,field)-smoothstep(cap+.01,cap+.15,field);
     vec3 underneath=tintScene(vec3(.19,.174,.244),vec3(.07,.098,.18),vec3(.35,.446,.515));
-    underneath+=vec3(.34,.215,.12)*air;
+    if(skyKind>2.5)underneath=pow(cloudTint,vec3(.454545));
+    underneath+=(skyKind>2.5?.32*sunTint:vec3(.34,.215,.12))*air;
     underneath+=vec3(.255,.156,.082)*edge*air;
+    underneath*=worldOptics.y;
     c=mix(c,underneath,mask*(.86-.23*air));
     vec2 cirrus=p*vec2(1.18,5.45)+flow*.58;
     float veil=fbm(cirrus);
     c+=.16*vec3(1.,.89,.93)*(veil-.46)*smoothstep(.009,.129,d.y)*clouds;
     c+=.078*edge*vec3(1.,.807,.51)*air*smoothstep(.002,.08,d.y);
-    float disc=1.-smoothstep(.0053,.008,solar);
+    float disc=1.-smoothstep(.0053*solarRadius,.008*solarRadius,solar);
     float bloom=.195*exp(-solar*55.)+.115*exp(-solar*16.)+.015/(1.+solar*9.);
     c+=vec3(1.,.87,.57)*bloom*glow*(1.-mood.x*.81)*(1.-mask*.85);
     c=min(c,.76)+.29*(1.-exp(-max(vec3(0.),c-.76)*3.5));
     c+=glow*vec3(.18,.115,.065)*exp(-solar*52.)*(1.-mood.x);
-    c=mix(c,vec3(1.4,1.35,1.19),disc*(1.-mask*.72));
+    c=mix(c,skyKind>2.5?pow(sunTint,vec3(.454545))*1.38:vec3(1.4,1.35,1.19),disc*(1.-mask*.72));
     vec3 radiated=linearize(c)*(1.+radiance);
     if(radiance>0.){
-      radiated+=radiance*vec3(1.,.875,.68)*(.92*exp(-solar*6.)+3.4*exp(-solar*31.)+14.*disc)*(1.-mask*.65);
+      radiated+=radiance*(skyKind>2.5?sunTint:vec3(1.,.875,.68))*(.92*exp(-solar*6.)+3.4*exp(-solar*31.)+14.*disc)*(1.-mask*.65);
     }
     gl_FragColor=vec4(radiated,1.);
   }`;
@@ -112,7 +150,7 @@ function ridgeValues(seed) {
 
 // Staggered, eroded strips of real terrain. Distant layers have a different
 // scatter coefficient; changing the camera reveals the individual ridges.
-function terrain(seed) {
+function terrain(seed,valleyOffset) {
   const rand=ridgeValues(seed*7949);
   const vertices=[], attrs=[], indices=[];
   const rows=13,cols=1250;
@@ -135,7 +173,7 @@ function terrain(seed) {
         const d=depth-60*(1-v)+rand(angle*9+level*19)*10;
         const x=angle*(depth+24);
         const rock=noise(angle*4.3+v*.36,v*1.27);
-        const valley=Math.min(1.15,Math.pow(Math.abs(angle-.103+level*.003),.92)*2.47);
+        const valley=Math.min(1.15,Math.pow(Math.abs(angle-valleyOffset+level*.003),.92)*2.47);
         const hill=.008+level*.002+(rock-.46)*.015+valley*(.012+level*.012+rock*.019)+
           .006*Math.sin(angle*27+level*4)+.003*Math.sin(angle*54-level*2);
         const profile=Math.pow(v,.73)*(.96+.05*rand(i*.88+row));
@@ -176,10 +214,10 @@ const landFragment=common+`
     c+=vec3(1.,.73,.59)*((detail-.45)*.064+(face-.55)*.011)*(1.-layer*.48);
     c+=vec3(.082,.062,.092)*haze*(1.+1.15*layer)*(1.-smoothstep(.002,.094,d.y));
     c=mix(c,atmosphere(d),clamp(haze*haze*.37*(.28+layer),0.,.62));
-    gl_FragColor=vec4(linearize(c),1.);
+    gl_FragColor=vec4(linearize(c)*ridgeTint,1.);
   }`;
 
-const lakeFragment=common+`
+const lakeFragment=common+waterOptics+`
   uniform sampler2D reflection;
   uniform mat4 mirrorMatrix;
   uniform vec2 resolution;
@@ -199,21 +237,37 @@ const lakeFragment=common+`
     float f1=n(q*2.34+t2+f0*.5)-.5;
     float f2=n(q*vec2(4.38,5.8)-t1*1.28)-.5;
     float f3=n(q*vec2(8.2,14.)+t2*2.26)-.5;
+    if(uSkyField.w>.5){
+      vec2 px=fwidth(q);
+      float coverage=max(px.x,px.y);
+      f3*=1.-smoothstep(.21,1.37,coverage);
+      f2*=1.-smoothstep(.39,2.1,coverage);
+      f1*=1.-smoothstep(.74,3.8,coverage);
+      f0*=1.-smoothstep(1.42,8.6,coverage);
+      longWave*=1.-smoothstep(2.2,13.5,coverage);
+    }
     float ripple=(f0*.36+f1*.36+f2*.244+f3*.13);
     float crinkle=(f0*.47+f1*.38+f2*.22+f3*.18)*waves;
     float bend=(longWave*.16+ripple)*waves;
     vec4 reflected=mirrorMatrix*vec4(positionW,1.);
     vec2 uv=reflected.xy/reflected.w*.5+.5;
     vec2 shift=vec2(.009*crinkle,.11*bend)*mix(1.12,.38,farMix);
+    if(uSkyField.w>.5)shift*=vec2(1.87,1.36);
     vec2 sampleUv=clamp(uv+shift,.002,.998);
     float diffusion=.004+.007*waves;
     vec3 bounce=texture2D(reflection,sampleUv).rgb*.56;
     bounce+=texture2D(reflection,sampleUv+vec2(.001,diffusion)).rgb*.22;
     bounce+=texture2D(reflection,sampleUv-vec2(.001,diffusion)).rgb*.22;
+    if(uSkyField.w>.5){
+      gl_FragColor=vec4(lakeRadiance(dir,bounce,sampleUv,bend,ripple,longWave,f3),1.);
+      return;
+    }
     vec3 refl=pow(max(vec3(0.),bounce),vec3(.4545));
     vec3 water=tintScene(vec3(.101,.117,.173),vec3(.038,.069,.126),vec3(.19,.292,.325));
     float fresnel=.17+.72*pow(1.-clamp(dir.y+.08*bend,0.,1.),3.);
-    vec3 c=mix(water,refl,clamp(.72*fresnel+.215*farMix+.18*bend,.05,.78));
+    water*=pow(waterTint,vec3(.4545));
+    water=mix(water,pow(waterTint,vec3(.4545))*(1.+.25*ripple),worldOptics.z);
+    vec3 c=mix(water,refl,min(.98,worldOptics.w*clamp(.72*fresnel+.215*farMix+.18*bend,.05,.78)));
     c*=tintScene(vec3(1.,.88,.78),vec3(.87,.94,1.15),vec3(1.1,1.14,1.1));
     vec3 reflectionRay=reflect(-dir,vec3(0.,1.,0.));
     vec3 delta=reflectionRay-sun;
@@ -221,9 +275,10 @@ const lakeFragment=common+`
     float align=abs(delta.x+clamp(crinkle,-.3,.3)*span*.91);
     float alignZ=exp(-max(0.,delta.z)*22.);
     float beam=exp(-align/span)*alignZ;
-    float tail=exp(-abs(delta.y)*4.6);
+    float tail=exp(-abs(delta.y)*4.6)*solarStrength;
     float sunAbove=smoothstep(-.016,.035,sun.y);
     vec3 warm=tintScene(vec3(1.,.65,.35),vec3(.76,.312,.15),vec3(.96,.86,.66));
+    if(skyKind>2.5)warm=sunTint;
     float glint=pow(max(0.,1.-abs(crinkle-.03)*2.38),5.);
     float crest=smoothstep(.108,.31,bend+f2*.133);
     float foam=glint*.49+crest*.85;
@@ -269,7 +324,7 @@ function waterfront(group,seed,uniforms) {
       float a=length(normalize(positionW-cameraPosition)-sun);
       vec3 c=tintScene(vec3(.123,.11,.14),vec3(.027,.043,.09),vec3(.21,.263,.26));
       c+=vec3(.14,.095,.075)*exp(-a*5.)+.058*haze;
-      gl_FragColor=vec4(linearize(c),1.);
+      gl_FragColor=vec4(linearize(c)*cityTint,1.);
     }`
   })));
   const lightGeo=new THREE.BufferGeometry();
@@ -288,76 +343,176 @@ function waterfront(group,seed,uniforms) {
   group.add(new THREE.Points(lightGeo,mat));
 }
 
-export function createShore(scene) {
-  const reflection = new THREE.WebGLRenderTarget(16,16, {depthBuffer:true});
+export function createWorldLayers(scene,day) {
+  const reflection = new THREE.WebGLRenderTarget(16,16,{depthBuffer:true});
+  const linearReflection=new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType,depthBuffer:true,
+    depthTexture:new THREE.DepthTexture(16,16,THREE.UnsignedIntType)});
   const mirror = new THREE.PerspectiveCamera();
   const tile=noiseTile(), mirrorMatrix=new THREE.Matrix4();
   const world=new THREE.Group();
   scene.add(world);
   const uniforms={
+    ...day?.uniforms,
+    uSkyNoise:day?.uniforms.uSkyNoise||{value:null},uCloudPhase:{value:0},
+    uReflectedDepth:{value:null},uReflectedInverse:{value:new THREE.Matrix4()},
+    uWeatherShade:{value:new THREE.Vector4()},uWaterFalloff:{value:1},uWaterAir:{value:new THREE.Vector4()},uWaterSky:{value:new THREE.Color()},
+    uSkyProbe:{value:0},uSolarSky:{value:new THREE.Vector4()},uCloudLayer:{value:new THREE.Vector4()},
+    worldOptics:{value:new THREE.Vector4(1,1,0,1)},
+    skyKind:{value:2},solarStrength:{value:1},skyTop:{value:new THREE.Color()},skyEdge:{value:new THREE.Color()},
+    solarRadius:{value:1},
+    ...Object.fromEntries(['waterTint','cloudTint','sunTint','cityTint','ridgeTint'].map(k=>[k,{value:new THREE.Color()}])),
     sun:{ value:new THREE.Vector3() }, mood:{value:new THREE.Vector2()}, randomTile:{value:tile},
-    resolution:{value:new THREE.Vector2()}, reflection:{value:reflection.texture}, mirrorMatrix:{value:mirrorMatrix}
+    resolution:{value:new THREE.Vector2()}, reflection:{value:null}, mirrorMatrix:{value:mirrorMatrix}
   };
   for (const key of ['haze','wind','waves','clouds','glow','lights','seed','speed','radiance']) uniforms[key]={value:0};
   const sky=new THREE.Mesh(new THREE.SphereGeometry(1110,24,12),new THREE.ShaderMaterial({
-    uniforms,vertexShader:worldVertex,fragmentShader:skyFragment,side:THREE.BackSide,depthWrite:false
+    uniforms,vertexShader:skyVertex,fragmentShader:skyFragment,side:THREE.BackSide,depthWrite:false
   }));
-  sky.renderOrder=-100;
+  // Probe and visible dome share the exact same radiance code. Rendering
+  // a separate sky-only scene avoids recapturing millions of terrain
+  // triangles and reflecting the probe's own local occlusion twice.
+  const skyScene=new THREE.Scene(),dome=new THREE.Mesh(sky.geometry,sky.material);
+  skyScene.add(dome);
+  sky.frustumCulled=dome.frustumCulled=false;
+  sky.renderOrder=990;
   world.add(sky);
-  const lake=new THREE.Mesh(new THREE.PlaneGeometry(1450,1450), new THREE.ShaderMaterial({
-    uniforms,vertexShader:worldVertex,fragmentShader:lakeFragment
+  const lake=new THREE.Mesh(waterSheets(),new THREE.ShaderMaterial({
+    uniforms,vertexShader:waterVertex,fragmentShader:lakeFragment
   }));
   lake.rotation.x=-Math.PI*.5;
+  lake.frustumCulled=false;
+  lake.renderOrder=989;
   world.add(lake);
-  let shore, slope, previous=0;
+  // Build only requested layers. Enabling a skyline must not allocate a
+  // mountain mesh or trigger an extra camera pass for an absent water plane.
+  let city,slope,ridgeSeed,citySeed,lastMirror;
   return {
+    reflectionStats:()=>lastMirror,
+    queue(renderer,camera){
+      if(sky.visible)renderer.compile(skyScene,camera);
+      if(lake.visible)renderer.compile(lake,camera,scene);
+    },
     update(recipe,seconds) {
-      world.visible=recipe.environment;
+      const layers=worldLayers(recipe);
+      const ridge=layers.ridges&&recipe.mountains>.001;
+      sky.visible=layers.sky!=='solid';
+      lake.visible=layers.surface==='water';
+      lastMirror=null;
+      world.visible=sky.visible||lake.visible||layers.skyline||ridge;
       if (!world.visible) return;
-      if ((!recipe.horizon||recipe.horizon==='lake')&&previous!==recipe.seed) {
-        if (shore) disposeTree(shore);
-        previous=recipe.seed;
-        shore=new THREE.Group();
-        slope=new THREE.Mesh(terrain(recipe.seed),new THREE.ShaderMaterial({
+      const ridgeKey=recipe.seed+':'+layers.valleyOffset;
+      if(ridge&&ridgeSeed!==ridgeKey){
+        if(slope)disposeTree(slope);
+        ridgeSeed=ridgeKey;
+        slope=new THREE.Mesh(terrain(recipe.seed,layers.valleyOffset),new THREE.ShaderMaterial({
           side:THREE.DoubleSide,uniforms,
           vertexShader:'attribute vec3 ridge;varying vec3 ridgeInfo;varying vec3 landNormal;'+
             worldVertex.replace('positionW=p.xyz;', 'positionW=p.xyz;ridgeInfo=ridge;landNormal=normal;'),
           fragmentShader:landFragment
         }));
-        shore.add(slope);
-        waterfront(shore,recipe.seed,uniforms);
-        world.add(shore);
+        world.add(slope);
       }
-      lake.visible=recipe.horizon!=='sky';
-      if(shore){
-        shore.visible=!recipe.horizon||recipe.horizon==='lake';
-        slope.scale.y=Math.max(.001,recipe.mountains);
-        slope.visible=recipe.mountains>.001;
+      if(layers.skyline&&citySeed!==recipe.seed){
+        if(city)disposeTree(city);
+        citySeed=recipe.seed;
+        city=new THREE.Group();
+        waterfront(city,recipe.seed,uniforms);
+        world.add(city);
       }
+      if(slope){
+        slope.visible=ridge;
+        slope.rotation.y=THREE.MathUtils.degToRad(layers.heading);
+        slope.position.y=layers.level;
+        slope.scale.set(layers.ridgeDistance,Math.max(.001,recipe.mountains),layers.ridgeDistance);
+      }
+      if(city){
+        city.visible=layers.skyline;
+        city.rotation.y=THREE.MathUtils.degToRad(layers.heading);
+        city.position.y=layers.level;
+        city.scale.set(layers.cityDistance/172,layers.cityHeight,layers.cityDistance/172);
+      }
+      lake.position.y=layers.level;
+      uniforms.skyKind.value=layers.sky==='weather'?3:layers.sky==='atmosphere'?2:layers.sky==='gradient'?1:0;
+      uniforms.skyTop.value.set(layers.sky==='solid'?recipe.backdrop:layers.zenith);
+      uniforms.skyEdge.value.set(layers.sky==='solid'?recipe.backdrop:layers.horizonColor);
+      for(const key of ['waterTint','cloudTint','sunTint','cityTint','ridgeTint'])uniforms[key].value.set(layers[key]);
+      uniforms.worldOptics.value.set(layers.cloudScale??1,layers.cloudLight??1,layers.waterBody??0,layers.waterMirror??1);
+      uniforms.solarRadius.value=layers.solarRadius;
+      uniforms.solarStrength.value=uniforms.skyKind.value>1?1:0;
       for(const key of ['haze','wind','waves','clouds','glow','lights','seed'])uniforms[key].value=recipe[key];
       uniforms.speed.value=seconds;
       uniforms.radiance.value=recipe.pipeline==='physical'?1.03:0;
-      uniforms.sun.value.set(recipe.sunX,recipe.sunY,-1).normalize();
+      uniforms.uSolarSky.value.w=0;
+      if(recipe.pipeline==='physical'&&recipe.daylight){
+        uniforms.uSolarSky.value.set(recipe.turbidity,recipe.skyRadiance,recipe.lightPower,1);
+        uniforms.uCloudLayer.value.set(recipe.cloudBase,recipe.cloudDepth,recipe.cloudMass,recipe.cloudDetail??.58);
+        uniforms.sun.value.copy(sunDirection(recipe));
+        uniforms.sunTint.value.copy(solarColor(recipe.sunTemperature));
+        uniforms.uWaterAir.value.set(recipe.airDensity,recipe.airStart,recipe.airReach,recipe.airLevel);
+        uniforms.uWaterSky.value.set(recipe.backdrop);
+        uniforms.uWaterFalloff.value=1/recipe.airHeight;
+        updateShade(uniforms.uWeatherShade,recipe,true,seconds);
+      }else uniforms.sun.value.set(recipe.sunX,recipe.sunY,-1).normalize();
       uniforms.mood.value.set(recipe.atmosphere==='blue'?1:0,recipe.atmosphere==='mist'?1:0);
     },
-    reflect(renderer,camera,width,height) {
-      if(!world.visible||!lake.visible) return;
-      mirror.copy(camera);
-      const target=camera.getWorldDirection(new THREE.Vector3());
-      target.y*=-1;
-      mirror.position.y*=-1;
-      mirror.up.set(0,-1,0);
-      mirror.lookAt(target.add(mirror.position));
-      mirror.updateMatrixWorld();
-      mirrorMatrix.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
-      const scale=Math.min(.67,1920/Math.max(width,height));
-      reflection.setSize(Math.max(16,Math.round(width*scale)),Math.max(16,Math.round(height*scale)));
-      uniforms.resolution.value.set(reflection.width,reflection.height);
-      lake.visible=false;
-      renderer.setRenderTarget(reflection);
-      try { renderer.render(scene,mirror); }
-      finally { lake.visible=true;renderer.setRenderTarget(null);uniforms.resolution.value.set(width,height); }
+    size(width,height,phase=0){uniforms.resolution.value.set(width,height);uniforms.uCloudPhase.value=phase;},
+    captureSky(renderer,probe){
+      const time=uniforms.speed.value;
+      const shadows=renderer.shadowMap.enabled;
+      renderer.shadowMap.enabled=false;
+      dome.position.copy(probe.position);
+      uniforms.speed.value=0;uniforms.uSkyProbe.value=1;
+      try{probe.update(renderer,skyScene);}
+      finally{renderer.shadowMap.enabled=shadows;uniforms.uSkyProbe.value=0;uniforms.speed.value=time;}
     },
-    dispose() { disposeTree(world);tile.dispose();reflection.dispose(); }
+    reflect(renderer,camera,width,height,parts,live=false) {
+      if(!world.visible||!lake.visible) return;
+      waterCamera(mirror,camera,lake.position.y);
+      const solar=uniforms.uSolarSky.value.w>.5;
+      const dst=solar?linearReflection:reflection;
+      // Looking high enough, the finite mirror frustum can be completely
+      // submerged. Only sky reflects in the distant surface in this case.
+      const skyOnly=solar&&camera.position.y>lake.position.y+.0001&&!clipWater(mirror,lake.position.y);
+      if(solar)uniforms.uReflectedInverse.value.copy(mirror.projectionMatrixInverse);
+      mirrorMatrix.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
+      const scale=Math.min(live?.42:.67,1920/Math.max(width,height));
+      const w=Math.max(16,Math.round(width*scale)),h=Math.max(16,Math.round(height*scale));
+      const occluders=[];
+      if(solar&&parts)for(const part of parts.values()){
+        if(part.landscape&&part.group.visible)part.group.traverseVisible(o=>{
+          if(o.userData.landMaterial)occluders.push(o);
+        });
+      }
+      const window=solar?waterWindow(camera,lake.position.y,occluders,uniforms.waves.value,w,h):
+        {x:0,y:0,width:w,height:h};
+      lastMirror={width:w,height:h,window,triangles:0};
+      // A fully occluded frame may be the first one at a new resolution.
+      // Never bind an unattached depth texture as a material sampler: it
+      // can be allocated at its old size and break the next framebuffer.
+      uniforms.reflection.value=uniforms.uReflectedDepth.value=null;
+      if(!window)return;
+      dst.setSize(w,h);
+      dst.viewport.set(window.x,window.y,window.width,window.height);
+      applyMirrorWindow(mirror,window,dst.width,dst.height);
+      uniforms.resolution.value.set(dst.width,dst.height);
+      uniforms.reflection.value=dst.texture;
+      uniforms.uReflectedDepth.value=solar?dst.depthTexture:null;
+      lake.visible=false;
+      renderer.setRenderTarget(dst);
+      const shadows=renderer.shadowMap.enabled;
+      if(skyOnly){
+        renderer.shadowMap.enabled=false;
+        skyScene.background=scene.background;dome.visible=sky.visible;
+      }
+      try {
+        renderer.render(skyOnly?skyScene:scene,mirror);
+        lastMirror.triangles=renderer.info.render.triangles;
+      }finally{
+        if(skyOnly){skyScene.background=null;dome.visible=true;}
+        renderer.shadowMap.enabled=shadows;
+        lake.visible=true;renderer.setRenderTarget(null);uniforms.resolution.value.set(width,height);
+      }
+    },
+    dispose() { disposeTree(world);tile.dispose();reflection.dispose();linearReflection.dispose(); }
   };
 }

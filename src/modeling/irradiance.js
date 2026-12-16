@@ -1,17 +1,39 @@
 import * as THREE from 'three';
+import { worldLayers } from '../core/world-layers.js';
 import { reflectorFor } from './material-patterns.js';
 
 // A static incident-light probe for the actual project instead of the same
 // product-studio cubemap on every object. Exclude all dynamic geometry and
 // evaluate the sky at a fixed time to keep random-access renders repeatable.
+const SKY_FACE=256;
 export function createIrradiance(renderer,scene){
   let capture,probe,previous;
   function reset(){
     capture?.dispose();capture=probe=previous=null;
   }
   function update(model,parts,world,time,isolated){
-    if(isolated||model.pipeline!=='physical'||!model.environment||model.reflectionGain<=0) {
+    const solar=!!model.daylight;
+    const layers=solar?worldLayers(model):null;
+    if(isolated||model.pipeline!=='physical'||(solar?!['atmosphere','weather'].includes(layers.sky):!model.environment)||model.reflectionGain<=0) {
       if(!isolated&&capture)reset();
+      return;
+    }
+    if(solar){
+      const key=JSON.stringify(['day',layers.zenith,layers.horizonColor,layers.cloudTint,layers.cloudScale,
+        layers.cloudLight,layers.solarRadius,model.sunTilt,model.lightAngle,model.sunTemperature,model.turbidity,
+        model.lightPower,model.skyRadiance,model.cloudBase,model.cloudDepth,model.cloudMass,model.cloudDetail,
+        model.clouds,model.glow,model.seed,model.probe]);
+      if(previous!==key){
+        if(!capture){
+          capture=new THREE.WebGLCubeRenderTarget(SKY_FACE,{type:THREE.HalfFloatType});
+          probe=new THREE.CubeCamera(.12,1200,capture);
+        }
+        probe.position.fromArray(model.probe||[0,1.72,0]);
+        world.captureSky(renderer,probe);
+        previous=key;
+      }
+      scene.environment=capture.texture;
+      scene.environmentIntensity=model.reflectionGain;
       return;
     }
     const movable=o=>o.motion||o.buoy||o.sim||o.surface||['walker','sailboat','skiff','lamp'].includes(o.type)
@@ -22,10 +44,10 @@ export function createIrradiance(renderer,scene){
     const linked=steady.filter(o=>o.along||o.type==='asset').map(o=>parts.get(o.id)?.group.uuid);
     const stamp=JSON.stringify([steady,linked,model.components,model.fixtures,model.lightPower,model.fillPower,
       model.sunX,model.sunY,model.horizon,model.seed,model.clouds,model.glow,model.lights,model.haze,model.mountains,
-      model.atmosphere,model.softness,model.probe]);
+      model.atmosphere,model.softness,model.probe,model.world,model.backdrop]);
     if(previous!==stamp){
       if(!capture){
-        capture=new THREE.WebGLCubeRenderTarget(256,{type:THREE.HalfFloatType});
+        capture=new THREE.WebGLCubeRenderTarget(SKY_FACE,{type:THREE.HalfFloatType});
         probe=new THREE.CubeCamera(.12,1200,capture);
       }
       const hidden=[];
@@ -54,5 +76,20 @@ export function createIrradiance(renderer,scene){
     scene.environment=capture.texture;
     scene.environmentIntensity=model.reflectionGain;
   }
-  return {update,dispose:reset};
+  // Only the mapping and dimensions enter a Three program key. Supply
+  // that layout during link, never at draw time: waiting for six sky
+  // renders and PMREM before starting all surface links serializes startup.
+  function queueSolar(model,layers,content,camera){
+    const prior=scene.environment;
+    const lit=model.reflectionGain>0&&['weather','atmosphere'].includes(layers.sky);
+    const layout=lit?new THREE.Texture({width:SKY_FACE*3,height:SKY_FACE*4},THREE.CubeUVReflectionMapping):null;
+    try{
+      scene.environment=layout;
+      renderer.compile(content,camera,scene);
+    }finally{
+      scene.environment=prior;
+      layout?.dispose();
+    }
+  }
+  return {update,queueSolar,dispose:reset};
 }

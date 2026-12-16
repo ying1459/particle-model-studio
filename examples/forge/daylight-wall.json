@@ -1,0 +1,22 @@
+{
+  "blank": true,
+  "world": {"sky": "weather", "surface": "none"},
+  "set": {
+    "pipeline": "physical", "daylight": 1, "quality": "cinema", "filmSamples": 8, "shutterAngle": 0, "sensorAA": 0.6,
+    "pupilMM": 18, "focusDistance": 8, "lightAngle": -48, "sunTilt": 35,
+    "skySamples": 12, "clouds": 0.56, "cloudCast": 0.45, "groundDamp": 0.6,
+    "rainWear": 0.48, "lichen": 0.31
+  },
+  "objects": [
+    {"id": "base", "type": "terrain", "shape": 18, "color": "#666345",
+     "terrain": {"length": 18, "relief": 0.23, "erosion": 0.44,
+       "pads": [{"width": 5, "length": 1.2, "height": 0}]}},
+    {"id": "surface", "type": "extrude", "shape": 0.3, "rake": -0.06,
+     "profile": "M-2 0H2V3.1H-2Z M-.64 0.42H.64V1.8A.64 .64 0 0 1 -.64 1.8Z",
+     "color": "#ac9983", "pbr": {"pattern": "limestone", "size": 0.56},
+     "courses": {"width": 0.42, "height": 0.24, "gap": 0.012, "chip": 0.66}}
+  ],
+  "camera": {"keys": [{"time": 0, "position": [3.6,2.5,7.3], "target": [0,1.5,0], "fov": 34}]},
+  "dayFit": {"subject": "surface", "margin": 1.6},
+  "select": "surface"
+}

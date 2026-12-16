@@ -1,7 +1,8 @@
 import { createCurvePanel } from './shot-curve-panel.js';
 import { createPartOutliner } from './part-outliner.js';
-import { Copy, Trash2, Scan, Plus, Send, Download, RotateCcw, X } from 'lucide';
-import { LENS_FIELDS, STUDIO_PIPELINES } from '../core/scene-look.js';
+import { Box, Cylinder, Pentagon, Spline, FolderInput, PackageOpen, Copy, Trash2, Scan, Plus, Send, Download, RotateCcw, X } from 'lucide';
+import { AIR_FIELDS } from '../core/surface-response.js';
+import { DAY_FIELDS,SENSOR_FIELDS,LENS_FIELDS, STUDIO_PIPELINES } from '../core/scene-look.js';
 import { createSurfacePanel } from './surface-panel.js';
 import { createForgePanel } from './forge-panel.js';
 import { FORM_TYPES, FABRICS, STATIC_TYPES } from '../core/form-tools.js';
@@ -9,7 +10,12 @@ import { actorAt } from '../core/scene-motion.js';
 import { createRouteMap } from './route-map.js';
 import { sceneTimeline } from '../core/studio-transport.js';
 import { COMPOSITIONS } from '../core/shot-composition.js';
-import { SKIES, HORIZONS, relight, MODEL_FINISHES, STAGE_FIELDS, STAGE_LOOKS, ENV_FIELDS, SHOT_FIELDS, SHAPE_FIELDS, MODEL_TYPES, MODEL_SIZES, MODEL_LIMIT } from '../core/modeling-recipe.js';
+import { unpackMode, canExtractOne } from '../modeling/unpack.js';
+import { editLand, landInfo } from './land-editor.js';
+import { editPlacement } from './part-placement.js';
+import { PLACEMENT } from '../core/placement.js';
+import { WORLD_COLORS, WORLD_SURFACES, WORLD_FIELDS, WORLD_TOGGLES, SKY_TYPES, worldLayers, editWorld } from '../core/world-layers.js';
+import { SKIES, AIM_FIELD, relight, MODEL_FINISHES, STAGE_FIELDS, STAGE_LOOKS, ENV_FIELDS, SHOT_FIELDS, SHAPE_FIELDS, MODEL_TYPES, MODEL_SIZES, MODEL_LIMIT } from '../core/modeling-recipe.js';
 import { button } from './studio-controls.js';
 
 function line(tag, name, value) {
@@ -84,7 +90,11 @@ export function createModelInspector(aside,host) {
     caption.htmlFor=range.id;
     caption.title=title;
     controls.set(key,{number,range});
+    const heavy=host.state().pipeline==='physical'&&host.state().daylight&&
+      ['skySpan','farSpan','skySamples','skyRadiance','sunTemperature','cloudMass','cloudDetail','cloudDepth','cloudBase','turbidity','bounceOcclusion','bounceLength'].includes(key);
+    if(heavy)range.addEventListener('change',()=>host.edit(title,()=>{object[key]=Number(range.value)}));
     range.addEventListener('input',()=>{
+      if(heavy){number.value=range.value;return;}
       host.begin(title);
       number.value=range.value;
       object[key]=Number(range.value);
@@ -148,22 +158,61 @@ export function createModelInspector(aside,host) {
     const kind=document.createElement('select');
     kind.id='modelObjectType';
     kind.setAttribute('aria-label','添加部件类型');
-    Object.entries(MODEL_TYPES).forEach(([v,k])=>kind.add(new Option(k,v)));
+    const categories=[
+      ['基础几何',['box','sphere','cylinder','cone','torus']],
+      ['参数造型',['extrude','revolve','sweep','assembly']],
+      ['地形与植被',['terrain','grove']],
+      ['模拟表面',['cloth','cushion','water']],
+      ['外部模型',['asset']],
+      ['示例部件',['vase','walker','house','pine','lamp','bicycle','pier','sailboat','skiff']]
+    ];
+    for(const [group,ids] of categories){
+      const opt=document.createElement('optgroup');opt.label=group;
+      for(const id of ids)opt.append(new Option(MODEL_TYPES[id],id));
+      kind.append(opt);
+    }
     kind.value=host.type();
     kind.onchange=()=>host.type(kind.value);
     const create=button('model-add','添加部件',()=>host.add(kind.value),Plus,'添加');
     create.disabled=s.objects.length>=MODEL_LIMIT;
     add.append(kind,create,button('model-import',host.blender?'导入 GLB 或 .blend 静态场景':'导入独立 GLB 与内置动画',host.pickAsset,null,host.blender?'导入模型':'导入 GLB'));body.append(add);
+    if(s.objects.length){
+      const place=line('div','mw-placement');
+      const select=document.createElement('select');
+      select.setAttribute('aria-label','新部件位置');select.title='普通添加和 GLB 导入的摆放方式';
+      for(const [side,label] of Object.entries(PLACEMENT))select.add(new Option(label,side));
+      const tile=host.current();
+      const land=tile?.terrain&&tile.visible&&!tile.motion&&!tile.rotation[0]&&!tile.rotation[2];
+      if(land)select.add(new Option('地形中心','tile'),0);
+      select.value=land&&host.placement.side==='right'&&!host.placement.manual?'tile':
+        !land&&host.placement.side==='tile'?'right':host.placement.side;
+      const gap=num(-100,100,.05,host.placement.gap,'摆放间距');
+      gap.onchange=()=>{gap.value=host.placement.gap=Math.min(100,Math.max(-100,Number(gap.value)||0));};
+      const showGap=()=>{gap.disabled=['origin','center','tile'].includes(select.value);};
+      select.onchange=()=>{
+        host.placement.side=select.value;host.placement.manual=true;showGap();
+      };
+      showGap();
+      place.append(line('span','','新增时'),select,line('span','','间距 m'),gap);
+      body.append(place);
+    }
     outliner.render(s);
     const current=host.current();
     if (!current) {
-      heading('从空白开始');
+      heading('直接绘制','工作面 · 米');
+      const start=line('div','mw-draft-types');
+      for(const [kind,label,shape] of [['box','长方体',Box],['cylinder','圆柱',Cylinder],['extrude','轮廓拉伸',Pentagon],['sweep','路径扫掠',Spline]]){
+        start.append(button('start-'+kind,'绘制'+label,()=>host.sketch(kind),shape,label));
+      }
+      body.append(start);
+      hint('在视图中拖出尺寸或点出路径。绘制后仍可编辑轮廓、阵列和材质。');
+      heading('从已有内容开始');
       const quick=line('div','mw-button-stack');
-      quick.append(button('model-draw','绘制自己的轮廓',()=>host.createForm('extrude'),null,'绘制轮廓 → 拉伸'),
-        button('model-load-svg','导入 SVG',host.pickSvg,null,'导入 SVG'),
-        button('model-load-kit','复用组件包',host.pickKit,null,'复用组件包'));
+      quick.append(button('model-take','从建模工程取件',host.pickParts,FolderInput,'从工程取件'),
+        button('model-load-svg','导入 SVG',host.pickSvg,null,'导入 SVG 轮廓'),
+        button('model-load-kit','复用组件包',host.pickKit,PackageOpen,'导入组件包'),
+        button('model-draw','打开截面编辑器',()=>host.createForm('extrude'),null,'打开轮廓编辑器'));
       body.append(quick);
-      hint('「造型」可创建截面、扫掠和阵列。「物理」可添加布面、弹性体与水面。');
       return;
     }
     const o=current;
@@ -180,17 +229,48 @@ export function createModelInspector(aside,host) {
     const color=document.createElement('input');
     Object.assign(color,{type:'color',value:o.color});
     color.setAttribute('aria-label','部件颜色');
-    color.addEventListener('input',()=>{host.begin('部件颜色');o.color=color.value;host.redraw();});
-    color.addEventListener('change',()=>{host.end();render();});
+    if(o.terrain)color.onchange=()=>host.patch({objects:[{id:o.id,color:color.value}]},'修改地形基色');
+    else{
+      color.addEventListener('input',()=>{host.begin('部件颜色');o.color=color.value;host.redraw();});
+      color.addEventListener('change',()=>{host.end();render();});
+    }
     caption.append(name,color);
     body.append(caption);
+    const split=unpackMode(o);
+    if(split){
+      const bar=line('div','mw-unpack');
+      const unpack=copy=>{
+        if(split==='drawing'&&!confirm('将结构重新生成为可编辑的基础几何与阵列。零件的微小高差、色差及截面会有近似，可撤销。继续？'))return;
+        const count=s.objects.length;
+        if(!host.patch({unpack:{id:o.id,...(copy!=null&&{copy})}},copy?'从阵列提取一件':'拆成独立部件'))return;
+        outliner.reset();switchTo('objects');
+        report('已拆为 '+(host.state().objects.length-count+1)+' 个可编辑部件 · Ctrl+Z 撤销');
+      };
+      if(canExtractOne(o)){
+        const count=o.repeat[0].count;
+        const index=num(1,count,1,Math.ceil(count/2),'要提取的序号');
+        bar.append(line('span','','第'),index,line('span','','/ '+count+' 件'),
+          button('model-extract-one','把指定的一件独立出来，保留两边的阵列',()=>unpack(index.valueAsNumber),null,'提取单件'));
+      }
+      const label=split==='component'?'拆开这个实例':split==='array'?'拆开阵列':'拆成可编辑部件';
+      const all=button('model-unpack',label+' · 不影响同源组件',()=>unpack(),null,label);
+      if(canExtractOne(o)&&o.repeat[0].count>MODEL_LIMIT-s.objects.length+1){
+        all.disabled=true;all.title='整组超过部件上限，请提取单件';
+      }
+      bar.append(all);body.append(bar);
+    }
     if (o.type==='asset') color.hidden=true;
+    else if(o.type==='terrain'){
+      const tile=line('div','mw-terrain');
+      tile.append(line('small','',landInfo(o)),button('model-terrain','编辑地形 · 高程、整地、路径与覆盖',()=>editLand(host,o),null,'编辑地形'));
+      body.append(tile);
+    }
     else if(o.type==='water')hint('在「物理」中调整水面反射、波纹和入水事件。');
     else selectRow('表面',Object.entries(MODEL_FINISHES),o.finish||'native',value=>{
       host.edit('表面材质',()=>{delete o.pbr;if(value==='native')delete o.finish;else o.finish=value;},true);
     });
     if(o.pbr)hint('「造型」中启用了材质细节。重新选取表面将重置纹理。');
-    if(o.type!=='walker'||!o.motion)field(SHAPE_FIELDS[o.type],'shape',o);
+    if(o.type!=='terrain'&&(o.type!=='walker'||!o.motion))field(SHAPE_FIELDS[o.type],'shape',o);
     const more=line('div','mw-object-actions forge-actions');
     if(STATIC_TYPES.includes(o.type)||o.type==='assembly'){
       const label=FORM_TYPES.includes(o.type)?'绘制 / 阵列':o.type==='assembly'?'组件参数':'阵列 / 组件';
@@ -200,10 +280,18 @@ export function createModelInspector(aside,host) {
       const label=STATIC_TYPES.includes(o.type)?'设置碰撞':'调整物理';
       more.append(button('model-more-physics',label,()=>switchTo('physics'),null,label));
     }
+    if(o.type==='terrain')more.append(button('land-settings','查看覆盖层和地形参数',()=>switchTo('form'),null,'覆盖层'));
     if(o.type==='asset')more.append(button('mesh-finish','修改静态网格法线与材质',()=>switchTo('form'),null,'网格与材质'));
-    if(!['cloth','cushion','walker','water','grove'].includes(o.type))more.append(
+    if(!['cloth','cushion','walker','water','grove','terrain'].includes(o.type))more.append(
       button('mesh-touch','局部粒子感应',()=>switchTo('touch'),null,o.touch?.enabled?'感应 · 已开':'感应消散'));
+    if(o.visible&&!o.sim&&!o.surface&&!o.buoy)more.append(button('model-place','按实际尺寸缩放、贴地或与另一部件对齐',()=>{
+      try{editPlacement(host);}catch(e){report(e.message,null,true);}
+    },null,'尺寸与对齐'));
     if(more.children.length)body.append(more);
+    if(o.visible&&!o.sim&&!o.surface&&!o.buoy&&!o.terrain&&!o.scatter&&!o.along&&!o.motion?.track&&s.objects.some(p=>p.visible&&p.terrain)){
+      const row=line('div','mw-object-actions');
+      row.append(button('model-drop-land','在三维画面点选地表，将部件底部放到落点',host.dropOnTerrain,Scan,'点选贴地'));body.append(row);
+    }
     if(o.type==='walker'){
       const costume=line('div','mw-object-actions');
       costume.append(button('model-costume','切换行人造型',()=>host.edit('行人造型',()=>{
@@ -222,7 +310,11 @@ export function createModelInspector(aside,host) {
     const send=button('model-transfer','将当前姿态转为粒子',()=>host.transfer(),Send,'转为粒子');
     send.disabled=!o.visible;
     actions.append(send);body.append(actions);
-    hint('位置以米计，旋转以度计。双击部件进入自由视图，可拖动三轴手柄。');
+    const parts=line('div','mw-object-actions');
+    parts.append(button('model-take','从建模工程取件',host.pickParts,FolderInput,'从工程取件'),
+      button('model-parts-save','导出选件为新的可编辑工程',host.exportParts,PackageOpen,'导出选件'));
+    body.append(parts);
+    hint('F 定位选中 · Shift+F 查看全部 · / 独显。位置以米计，旋转以度计。');
   }
   function selectRow(label,values,value,change) {
     const row=line('label','mw-select',label),select=document.createElement('select');
@@ -231,6 +323,7 @@ export function createModelInspector(aside,host) {
     select.value=String(value);
     select.onchange=()=>change(select.value);
     row.append(select);body.append(row);
+    return select;
   }
   function timingRow(object,keys) {
     const row=line('div','mw-timing');
@@ -278,7 +371,7 @@ export function createModelInspector(aside,host) {
     if(o.type==='water'||o.type==='cushion'||o.sim?.pin==='free'){
       hint(o.type==='cloth'?'自由落下时没有挂点。先在「物理」中设置固定点，再让它跟随运动。':'由物理求解驱动，请在「物理」中调整。');return;
     }
-    if(o.along||s.objects.some(item=>item.motion?.track===o.id||item.along?.track===o.id)){
+    if(o.along||o.scatter?.tile||s.objects.some(item=>item.motion?.track===o.id||item.along?.track===o.id||item.scatter?.tile===o.id)){
       hint('当前路径正在驱动其他部件。在「造型」中更改空间路径会同时改变运动。');return;
     }
     const guides=s.objects.filter(item=>item!==o&&item.type==='sweep'&&!item.motion&&!item.repeat&&!item.scatter&&!item.along&&!item.buoy);
@@ -324,57 +417,165 @@ export function createModelInspector(aside,host) {
       button('model-motion-play','按成片镜头播放',()=>{host.view('shot');host.transport({type:'start'});host.transport({type:'play',direction:1});},null,'从头预览'));
     body.append(row);
   }
+  let dayMeter;
+  function refreshDay(){
+    if(!dayMeter?.isConnected)return;
+    const s=host.state();
+    const field=host.stats()?.skyField;
+    if(field?.active&&field.resolution){
+      const spacing=s.skySpan*6/field.resolution[0];
+      dayMeter.textContent=field.directions+' 向 · '+(spacing>=1?spacing.toFixed(2)+' m':(spacing*100).toFixed(1)+' cm')+' / 格';
+      dayMeter.title='静态天光网格 · '+field.builds+' 次更新 · '+field.updates+' 次日照更新 · '+field.rainMaps+' 次地表采样';
+    }else dayMeter.textContent='待渲染';
+  }
+  function dayControls(s,sky){
+    const meter=heading('太阳与天光');
+    dayMeter=line('span','mw-day-meter','待渲染');meter.append(dayMeter);refreshDay();
+    field(['方位角 / °',...STAGE_FIELDS.lightAngle.slice(1)],'lightAngle',s);
+    field(['仰角 / °',...AIR_FIELDS.sunTilt.slice(1)],'sunTilt',s);
+    field(['直射强度',...STAGE_FIELDS.lightPower.slice(1)],'lightPower',s);
+    field(['天光强度',...STAGE_FIELDS.fillPower.slice(1)],'fillPower',s);
+    field(DAY_FIELDS.sunTemperature,'sunTemperature',s);
+    field(LENS_FIELDS.softness,'softness',s);
+    field(ENV_FIELDS.exposure,'exposure',s);
+    const row=line('div','mw-object-actions forge-actions');
+    const part=host.current();
+    const fit=(subject)=>host.patch({dayFit:subject?{subject}:{}},'按'+(subject?'所选部件':'成片镜头')+'适配日光范围');
+    const frame=button('model-fit-day-shot','按成片镜头的目标距离与画幅计算',()=>fit(),Scan,'按镜头适配');
+    const one=button('model-fit-day-part',part?.visible?'适配「'+part.name+'」的包围盒':'请先选择一个可见部件',()=>fit(part?.id),Box,'按部件适配');
+    one.disabled=!part?.visible;
+    row.append(frame,one);body.append(row);
+    surface.fold('sky-bounds','日光范围与精度',()=>{
+      // Use a detached read value until the user edits a coordinate.
+      if(s.probe)vector('中心','probe',-500,500,.1,s);
+      else body.append(button('model-day-origin','从世界原点自定义天光中心',()=>host.edit('自定义天光中心',()=>{
+        s.probe=[0,0,0];
+      },true),null,'自定义中心 · 当前为世界原点'));
+      for(const k of ['skySpan','farSpan','skySamples'])field(DAY_FIELDS[k],k,s);
+      for(const k of ['shadowSpan','shadowLead'])field(AIR_FIELDS[k],k,s);
+      hint('范围以米计。天光中心固定在场景中；主投影跟随镜头。缩小范围可保留细部阴影。采样数和范围松开后重算。');
+    });
+    if(sky||s.volumes?.length)surface.fold('sky-shadows','云雾投影',()=>{
+      if(sky)field(DAY_FIELDS.cloudCast,'cloudCast',s);
+      if(s.volumes?.length)field(DAY_FIELDS.mistCast,'mistCast',s);
+      hint('按太阳方向穿过实际云层和局部雾体计算遮光。受远影范围限制。与手动云影叠加时，注意保留亮部。');
+    });
+    surface.fold('surface-climate','接地与风化',()=>{
+      for(const k of ['groundDamp','dampRise','rainWear','lichen'])field(DAY_FIELDS[k],k,s);
+      hint('按实际地形、地台或水位估算返潮。檐下、迎雨面和接地处的痕迹不同。只作用于天光范围内的静态原生表面。');
+    });
+    surface.fold('sky-transfer','遮蔽、反弹与透光',()=>{
+      for(const k of ['skyVisibility','skyBend','bouncedSun'])field(DAY_FIELDS[k],k,s);
+      selectRow('反弹光采样',[[1,'混合 · 植被与快速预览用光网'],[2,'光网 · 全场插值'],[0,'逐点 · 优先细节']],s.bounceCache,
+        value=>host.edit('反弹光采样',()=>{s.bounceCache=Number(value);})).id='model-bounceCache';
+      for(const k of ['bounceOcclusion','bounceLength','leafLight'])field(DAY_FIELDS[k],k,s);
+      if(sky)field(LENS_FIELDS.reflectionGain,'reflectionGain',s);
+      hint('反弹光遮挡用静态天光重建的表面拦截穿墙漏光。窄缝不清晰时缩小天光范围。移动物体只投实时主阴影。');
+    });
+  }
   function environment() {
     const s=host.state();
     heading('成像');
-    selectRow('渲染方式',Object.entries(STUDIO_PIPELINES),s.pipeline,id=>host.edit('成像管线',()=>{s.pipeline=id;},true));
+    const day=s.pipeline==='physical'&&!!s.daylight;
+    selectRow('渲染方式',Object.entries(STUDIO_PIPELINES),s.pipeline,id=>host.edit('成像管线',()=>{
+      s.pipeline=id;
+      if(id==='classic')s.daylight=0;
+    },true));
+    selectRow('光照方式',[['stage','三点布光'],['sun','平行日光'],['daylight','日光传输 · 光影增强']],day?'daylight':s.environment?'sun':'stage',mode=>host.edit('切换光照方式',()=>{
+      if(mode==='daylight'){s.pipeline='physical';s.daylight=1;return;}
+      if(!s.world)editWorld(s);
+      s.environment=mode==='sun';s.daylight=0;
+    },true));
     const guide=line('div','mw-object-actions forge-actions');
-    guide.append(button('model-light-study','同一帧对比布光',host.compareLights,null,'同帧试光 · 点击选用'));body.append(guide);
-    const header=heading(s.environment?'山水与光照':'棚拍与布光');
-    const toggle=button('model-environment','切换场景环境',()=>host.edit('切换环境',()=>{s.environment=!s.environment},true),null,
-      s.environment?'切换棚拍':'启用湖岸');
-    header.append(toggle);
-    if (s.environment) {
-      const choices=line('div','mw-object-actions');
-      for(const [id,label] of Object.entries(SKIES)){
-        const item=button('look-'+id,'改为'+label+'，保留布景、机位和路线',()=>host.edit('天色 · '+label,()=>{
-          relight(s,id);
-        },true),null,label);
-        item.setAttribute('aria-pressed',String(s.atmosphere===id));
-        choices.append(item);
-      }
-      body.append(choices);
-      selectRow('远景',Object.entries(HORIZONS),s.horizon||'lake',id=>host.edit('切换远景',()=>{s.horizon=id;},true));
-      if(s.horizon==='lake'||!s.horizon)fields(ENV_FIELDS);
-      else {
-        for(const k of ['sunX','sunY','clouds','wind','glow','exposure','seed',...(s.horizon==='sea'?['waves']:[])])field(ENV_FIELDS[k],k,s);
-        field(STAGE_FIELDS.lightPower,'lightPower',s);field(STAGE_FIELDS.fillPower,'fillPower',s);
-      }
-      hint('地貌种子改变山体与灯光分布。水面实时反射可见部件。近景垂叶只出现在成片镜头。');
-    } else {
-      const presets=line('div','mw-object-actions');
+    guide.append(button('model-light-study','对比光向或试调单项',host.compareLights,null,'同帧试光'),
+      button('model-light-table','从 JSON 文件直接试光，点击选用',host.pickLightTable,null,'导入试光表'));body.append(guide);
+    const world=worldLayers(s);
+    function update(label,values){
+      host.edit(label,()=>editWorld(s,values),true);
+    }
+    const adapter=new Proxy({...world},{set(obj,key,value){
+      obj[key]=value;
+      if(!s.world)editWorld(s);
+      s.world[key]=value;return true;
+    }});
+    const dimension=k=>field(WORLD_FIELDS[k],k,adapter);
+    const tint=(key,text= WORLD_COLORS[key])=>{
+      const row=line('label','mw-name mw-layer-color',text);
+      const color=document.createElement('input');
+      Object.assign(color,{type:'color',value:key==='backdrop'?s[key]:world[key]});
+      color.setAttribute('aria-label',text);
+      color.oninput=()=>{host.begin(text);if(key==='backdrop')s[key]=color.value;else adapter[key]=color.value;host.redraw();};
+      color.onchange=()=>host.end();row.append(color);body.append(row);
+    };
+    const sky=['atmosphere','weather'].includes(world.sky);
+    if(day)dayControls(s,sky);
+    heading('环境图层','不含部件');
+    selectRow('天空',Object.entries(SKY_TYPES),world.sky,sky=>update('更换天空',{sky}));
+    selectRow('地表',Object.entries(WORLD_SURFACES),world.surface,surface=>update('更换地表',{surface}));
+    const layers=line('div','mw-object-actions mw-layers');
+    for(const [key,name] of Object.entries(WORLD_TOGGLES)){
+      if(key==='foliage'&&s.pipeline==='physical')continue;
+      const item=button('world-'+key,'开关'+name,()=>update('切换'+name,{[key]:!world[key]}),null,name);
+      item.setAttribute('aria-pressed',String(world[key]));layers.append(item);
+    }
+    body.append(layers);
+    if(world.sky==='solid'||world.surface==='floor')tint('backdrop',world.sky==='solid'?'背景与地台颜色':'地台颜色');
+    if(['gradient','weather'].includes(world.sky)||day&&sky){tint('zenith');tint('horizonColor');}
+    if(day&&world.sky!=='solid'&&world.surface!=='floor')tint('backdrop','空气底色');
+    if(world.sky==='weather'||day&&sky){tint('cloudTint');if(!day)tint('sunTint');}
+    if(world.surface!=='none')dimension('level');
+    if(world.surface==='water'){
+      tint('waterTint','水面着色');field(ENV_FIELDS.waves,'waves',s);
+      dimension('waterBody');dimension('waterMirror');
+    }
+    if(day&&sky)surface.fold('solar-sky','天空散射与体积云',()=>{
+      for(const k of ['turbidity','skyRadiance','cloudBase','cloudDepth','cloudMass','cloudDetail'])field(DAY_FIELDS[k],k,s);
+      dimension('solarRadius');dimension('cloudScale');dimension('cloudLight');
+    });
+    else if(sky){dimension('solarRadius');dimension('cloudScale');dimension('cloudLight');}
+    else if(day)hint('需要可见天空和天空反射时，将天空改为「'+SKY_TYPES.weather+'」。');
+    if(world.ridges||world.skyline)dimension('heading');
+    if(world.ridges){
+      tint('ridgeTint');field(ENV_FIELDS.mountains,'mountains',s);dimension('ridgeDistance');dimension('valleyOffset');
+    }
+    if(world.skyline){
+      tint('cityTint');dimension('cityDistance');dimension('cityHeight');
+      field(['窗口灯光',...ENV_FIELDS.lights.slice(1)],'lights',s);
+    }
+    if(world.foliage&&s.pipeline!=='physical')field(ENV_FIELDS.branch,'branch',s);
+    for(const [k,show] of [['clouds',sky],['glow',sky],['haze',world.ridges||world.skyline],
+      ['wind',sky||world.ridges||world.surface==='water'||world.foliage||s.objects.some(o=>o.terrain?.layers.length)],['seed',sky||world.ridges||world.skyline]]){
+      if(show)field(ENV_FIELDS[k],k,s);
+    }
+    if(!day)heading(s.environment?'平行日光':'三点布光');
+    if(s.environment||sky||world.ridges||world.skyline||world.surface==='water'){
+      if(!day&&(world.sky!=='weather'||world.ridges||world.skyline||world.surface==='water'))selectRow('大气色调',Object.entries(SKIES),s.atmosphere,id=>host.edit('更改大气色调',()=>{s.atmosphere=id;},true));
+      if(!day&&(s.environment||sky)){field(ENV_FIELDS.sunX,'sunX',s);field(ENV_FIELDS.sunY,'sunY',s);}
+    }
+    if(!day&&s.environment){
+      field(STAGE_FIELDS.lightPower,'lightPower',s);field(STAGE_FIELDS.fillPower,'fillPower',s);
+    }else if(!day){
+      const lights=line('div','mw-object-actions');
       for(const [id,{label}] of Object.entries(STAGE_LOOKS)) {
-        presets.append(button('stage-'+id,label+'布光',()=>host.edit(label+'布光',()=>{
-          relight(s,id);
+        lights.append(button('stage-'+id,label+'布光',()=>host.edit(label+'布光',()=>{
+          const keep=s.backdrop;relight(s,id);s.backdrop=keep;
         },true),null,label));
       }
-      body.append(presets);
-      const bg=line('label','mw-name','背景与地台');
-      const color=document.createElement('input');
-      Object.assign(color,{type:'color',value:s.backdrop});
-      color.setAttribute('aria-label','棚拍背景色');
-      color.addEventListener('input',()=>{host.begin('棚拍背景色');s.backdrop=color.value;host.redraw();});
-      color.addEventListener('change',()=>host.end());
-      bg.append(color);body.append(bg);
-      selectRow('地台',[['on','显示'],['off','隐藏']],s.floor===false?'off':'on',v=>host.edit('地台',()=>{s.floor=v==='on';}));
+      body.append(lights);
       fields(STAGE_FIELDS);
-      field(ENV_FIELDS.exposure,'exposure',s);
-      hint('三点布光与反射环境用于成片。独显、单件检查使用固定中性光，方便对比材质。');
     }
+    if(!day)field(ENV_FIELDS.exposure,'exposure',s);
     if(s.pipeline==='physical'){
       heading('镜头与光影');
-      for(const [k,spec] of Object.entries(LENS_FIELDS))if(s.environment||k!=='shafts')field(spec,k,s);
-      if(s.environment){
+      const finish=()=>{
+        for(const [k,spec] of Object.entries(LENS_FIELDS)){
+          if(Object.hasOwn(DAY_FIELDS,k)||Object.hasOwn(SENSOR_FIELDS,k)||day&&['softness','reflectionGain','shafts'].includes(k))continue;
+          if(s.environment||k!=='shafts')field(spec,k,s);
+        }
+      };
+      if(day)surface.fold('day-film','接触阴影、景深与调色',finish);
+      else finish();
+      if(s.environment&&!day){
         if(s.probe)vector('探针','probe',-500,500,.1,s);
         body.append(button('model-light-probe','实景反射采样点',()=>host.edit('反射采样',()=>{
           if(s.probe)delete s.probe;else s.probe=[0,1.72,0];
@@ -386,6 +587,7 @@ export function createModelInspector(aside,host) {
   }
   function shot() {
     heading('成片镜头','运动与构图');
+    body.append(button('model-monitor','成片校样 · 参考图对照与画面定位',host.monitor,Scan,'成片校样 · 对照与定位'));
     surface.film(host.state());
     const s=host.state(),cam=s.camera||{keys:[],follow:'',ease:'smooth'};
     const subjects=s.objects.filter(o=>o.visible);
@@ -402,7 +604,7 @@ export function createModelInspector(aside,host) {
       body.append(auto);
       if(cam.keys.length)hint('自动取景会重建机位，可用 Ctrl+Z 撤销。');
     }
-    if(!cam.keys.length)fields(SHOT_FIELDS);
+    if(!cam.keys.length){fields(SHOT_FIELDS);if(s.aimHeight!==undefined)field(AIM_FIELD,'aimHeight',s,5);}
     else { field(SHOT_FIELDS.pace,'pace',s);hint('已由机位关键帧接管构图。清空机位可回到横移控制。'); }
     selectRow('跟随位移',[['','固定机位'],...s.objects.map(o=>[o.id,o.name])],cam.follow,id=>{
       host.edit('跟随位移',()=>{s.camera={...cam,follow:id};},true);
@@ -478,17 +680,45 @@ export function createModelInspector(aside,host) {
     const label=line('label','mw-select','画幅');
     const size=document.createElement('select');size.id='model-size';
     for(const [w,h] of MODEL_SIZES)size.add(new Option(w+' × '+h+'　'+(w===h*2?'2:1':w===h?'1:1':w>h?'16:9':'9:16'),w+'x'+h));
+    if(!MODEL_SIZES.some(([w,h])=>s.width===w&&s.height===h))size.add(new Option(s.width+' × '+s.height+'　自定义',s.width+'x'+s.height));
     size.value=s.width+'x'+s.height;
     size.onchange=()=>host.edit('画幅',()=>{[s.width,s.height]=size.value.split('x').map(Number)},true);
     label.append(size);body.append(label);
+    const dims=line('div','mw-free-size');
+    const w=num(128,3840,2,s.width,'画幅宽度'),h=num(128,2160,2,s.height,'画幅高度');
+    const applySize=()=>{
+      if(!host.patch({set:{width:w.valueAsNumber,height:h.valueAsNumber}},'自定义画幅')){w.value=s.width;h.value=s.height;}
+    };
+    for(const f of [w,h])f.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();applySize();}};
+    dims.append(line('span','','自定义'),w,line('span','','×'),h,button('model-apply-size','以偶数像素设置宽高',applySize,null,'应用'));
+    body.append(dims);
     timeSettings();
     const quality=line('label','mw-select','质量');
     const select=document.createElement('select');select.id='model-quality';
     select.add(new Option('标准 · 2× MSAA','standard'));select.add(new Option('精细 · 4× MSAA','fine'));
-    select.add(new Option('电影 · 每帧 4 次时空采样','cinema'));
+    select.add(new Option('电影 · 时空采样与快门','cinema'));
     select.value=s.quality;
-    select.onchange=()=>host.edit('输出质量',()=>{s.quality=select.value});
+    select.onchange=()=>host.edit('输出质量',()=>{s.quality=select.value;},true);
     quality.append(select);body.append(quality);
+    if(s.pipeline==='physical'&&s.daylight){
+      selectRow('播放预览',[['auto','自动 · 大场景提速'],['fast','流畅优先'],['full','完整光照']],host.playbackPolicy(),host.playbackPolicy);
+      hint('仅播放时调节预览尺寸、阴影与散射采样。暂停恢复完整光照，导出始终使用上方质量。');
+    }
+    if(s.quality==='cinema'){
+      field(SENSOR_FIELDS.filmSamples,'filmSamples',s);
+      field(SENSOR_FIELDS.shutterAngle,'shutterAngle',s);
+      field(SENSOR_FIELDS.sensorAA,'sensorAA',s);
+      hint('细枝、瓦缝或远景闪动时，提高采样数和亚像素抗闪。采样成本随数量增加。');
+      if(s.pipeline==='physical'){
+        if((s.daylight||s.pupilMM>0)&&!s.wash&&!s.lightCache&&!s.objects.some(o=>o.touch?.enabled)){
+          selectRow('暂停精修',[['auto','自动 · 至多 8 次'],['full','按成片采样数'],['off','关闭']],host.settlePolicy(),host.settlePolicy);
+          hint('停在成片镜头时逐次细化焦外和暗部。暂停精修冻结快门；看运动模糊请用「成片校样」。');
+        }
+        field(SENSOR_FIELDS.pupilMM,'pupilMM',s);
+        field(LENS_FIELDS.focusDistance,'focusDistance',s,Math.max(2,s.focusDistance*.85));
+        hint('入瞳大于 0 时输出按镜头光线计算景深，替代屏幕模糊。静帧可设快门角 0°，移动镜头可从 180° 开始。');
+      }else hint('光影增强还可设置物理入瞳与对焦距离。');
+    }
     if (host.desktop) {
       const label=line('label','mw-hardware');
       const hardware=document.createElement('input');
@@ -496,20 +726,47 @@ export function createModelInspector(aside,host) {
       hardware.onchange=()=>host.edit('编码器',()=>{s.hardware=hardware.checked});
       label.append(hardware,'优先 NVIDIA 硬件编码，未通过检测时用 CPU');
       body.append(label);
+      const compact=line('label','mw-hardware');
+      const detail=document.createElement('input');
+      detail.type='checkbox';detail.checked=s.videoDetail;
+      detail.onchange=()=>host.edit('视频压缩',()=>{s.videoDetail=detail.checked;});
+      compact.append(detail,'MP4 减少压缩 · 固定量化，文件更大');body.append(compact);
     }
     hint(Math.max(1,Math.round(s.fps*s.duration))+' 帧 · 从第一帧导出。自由视图、线框和辅助网格不会进入成片。');
     const delivery=line('div','mw-button-stack');
     const video=button('model-video','导出完整建模镜头',host.exportVideo,Download,host.desktop?'导出 MP4 · 无音频':'视频导出需桌面版');
     video.disabled=!host.desktop;
-    delivery.append(video,button('model-png','导出当前帧',host.exportPng,Download,'当前帧 PNG'));
+    delivery.append(button('model-monitor','成片校样 · 参考图对照与画面定位',host.monitor,Scan,'成片校样 · 对照与定位'),video,button('model-png','导出当前帧',host.exportPng,Download,'当前帧 PNG'));
     body.append(delivery);
+    const audit=host.continuity?.();
+    if(audit){
+      const jump=frame=>{host.view('shot');host.seek(frame);};
+      heading('上次输出 · 逐帧检查',audit.frames+' 帧');
+      const hold=audit.longestHold;
+      const marks=[
+        [audit.firstBlack,'近黑'],[audit.firstWhite,'近白'],[audit.flashFrame,'明暗反转'],
+        [hold?.seconds>.19?hold.start:0,'近静止'],[audit.residual.frame,'变化峰值']
+      ];
+      const list=line('div','mw-key-list');
+      const count=sceneTimeline(s.duration,s.fps).frames;
+      for(const [frame,text] of marks)if(frame&&frame<=count)list.append(button('monitor-jump','跳至'+text+' F'+frame,()=>jump(frame),null,text+' F'+frame));
+      if(list.children.length)body.append(list);
+      hint('编码前每帧抽查 '+audit.patches+' 处：近黑 '+audit.nearBlack+' 帧，近白 '+audit.nearWhite+' 帧，明暗反转 '+audit.brightnessReversals+' 次。变化峰值用于复查，移动、遮挡和剪切都可能引起变化。');
+    }
+    if(host.openReel){
+      const reel=line('div','mw-button-stack');
+      reel.append(button('model-reel','编排镜头、添加配乐并渲染全片',host.openReel,Plus,'组片 · 多镜头与配乐'));
+      body.append(reel);
+    }
     const count=s.objects.filter(o=>o.visible).length;
     heading('模型 · 静态 GLB',count+' / '+s.objects.length+' 件可见');
     const mesh=line('div','mw-button-stack');
     const single=button('model-glb','导出选中 GLB',()=>host.exportGlb(true),null,host.current()?.visible ? '选中部件 · '+host.current().name : '没有可导出的选中部件');
     const all=button('model-all','导出可见部件 GLB',()=>host.exportGlb(false),null,'全部可见部件 · '+count+' 件');
     single.disabled=!host.current()?.visible;all.disabled=!s.objects.some(o=>o.visible);
-    mesh.append(single,all);
+    const subset=button('model-group','保留相对位置，导出指定部件或复制为粒子',host.chooseMeshes,null,'选择多件 · GLB 或粒子…');
+    subset.disabled=all.disabled;
+    mesh.append(single,subset,all);
     body.append(mesh);
     hint('GLB 保存当前帧几何、颜色和可烘焙的表面贴图。水面为静态网格，不含实时折射、灯光和动作。Ctrl+S 保存可编辑的 .pms。');
   }
@@ -546,13 +803,28 @@ export function createModelInspector(aside,host) {
     const items=[{id:'model-touch',label:'感应 · 局部粒子消散',alias:'hover 互动 时空 交互 散开 感应粒子',group:'建模',run:()=>switchTo('touch')},
       {id:'model-mist',label:'局部体积雾与光照',alias:'云 雾 烟雾 光照 volume',group:'建模',run:()=>{switchTo('light');body.querySelector('[data-studio-action=add-mist]')?.scrollIntoView({block:'center'});}},
       {id:'model-motion',label:'部件运动路线',alias:'route animation walk',group:'建模',run:()=>switchTo('motion')}];
-    const light=host.state().environment?ENV_FIELDS:{...STAGE_FIELDS,exposure:ENV_FIELDS.exposure};
+    const scene=host.state(),layers=worldLayers(scene);
+    const sky=['atmosphere','weather'].includes(layers.sky);
+    const solar=!!scene.daylight&&scene.pipeline==='physical';
+    items.push({id:'model-monitor',label:'成片校样 · 对照与定位',alias:'参考图 对比 画面 测量 校样 split compare',group:'建模 / 镜头',run:host.monitor});
+    items.push({id:'model-daylight',label:solar?'日光传输 · 检查范围':'启用日光传输',alias:'日光 色温 反弹 天光 daylight GI',group:'建模 / 环境',run(){
+      if(!solar)host.patch({set:{daylight:1,pipeline:'physical'}},'日光传输');
+      switchTo('light');
+    }});
+    const enabled={sunX:!solar&&(sky||scene.environment),sunY:!solar&&(sky||scene.environment),clouds:sky,haze:layers.ridges||layers.skyline,
+      mountains:layers.ridges,wind:sky||layers.ridges||layers.surface==='water'||layers.foliage||scene.objects.some(o=>o.terrain?.layers.length),waves:layers.surface==='water',
+      lights:layers.skyline,branch:layers.foliage&&scene.pipeline!=='physical',seed:sky||layers.ridges||layers.skyline,glow:sky,exposure:true};
+    const light={...Object.fromEntries(Object.entries(ENV_FIELDS).filter(([id])=>enabled[id])),
+      ...(solar?{lightAngle:STAGE_FIELDS.lightAngle,sunTilt:AIR_FIELDS.sunTilt,lightPower:STAGE_FIELDS.lightPower,fillPower:STAGE_FIELDS.fillPower,
+        ...Object.fromEntries(Object.entries(DAY_FIELDS).filter(([k])=>k!=='daylight'&&(k!=='mistCast'||scene.volumes?.length)&&(sky||!['turbidity','skyRadiance','cloudBase','cloudDepth','cloudMass','cloudDetail','cloudCast'].includes(k))))}:
+        scene.environment?{lightPower:STAGE_FIELDS.lightPower,fillPower:STAGE_FIELDS.fillPower}:STAGE_FIELDS)};
     for(const [group,fields] of [['light',light],['shot',SHOT_FIELDS]]) {
       for(const [key,[label]] of Object.entries(fields)) {
         if(group==='shot'&&host.state().camera?.keys.length&&key!=='pace')continue;
         items.push({id:'model-'+key,group:'建模 / '+tabs[group],label,alias:key,run(){
           switchTo(group);
           const control=body.querySelector('#model-'+key);
+          for(let fold=control?.closest('details');fold;fold=fold.parentElement?.closest('details'))fold.open=true;
           control?.focus();
           control?.scrollIntoView({block:'nearest'});
         }});
@@ -560,6 +832,6 @@ export function createModelInspector(aside,host) {
     }
     return items;
   }
-  return { findPart:outliner.search,resetSearch:outliner.reset,switchTo,render,updateTransform,report,commands,tab:()=>active,updatePhysics:forge.update,
+  return { refreshDay,refreshLand:forge.refreshLand,findPart:outliner.search,resetSearch:outliner.reset,switchTo,render,updateTransform,report,commands,tab:()=>active,updatePhysics:forge.update,
     revealLibrary:()=>{body.scrollTop=body.scrollHeight;},showTime:time=>{route?.clock(time);envelopes.clock(time);},lock(value) { nav.inert = body.inert = value; } };
 }

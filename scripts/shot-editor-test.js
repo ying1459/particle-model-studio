@@ -47,7 +47,7 @@ try {
   await page.keyboard.press('Control+n');
   await el('[data-result=new-shot]').click();
   await verify();
-  assert.deepEqual(JSON.parse(await plan.inputValue()),{template:'sunset'});
+  assert.deepEqual(JSON.parse(await plan.inputValue()),{blank:true});
   await el('.shot-director select').selectOption('2');
   assert.equal(JSON.parse(await plan.inputValue()).objects[0].id,'cycle');
   await snap('01-plan');
@@ -60,7 +60,7 @@ try {
   assert.equal((await doc()).preset,'blue');assert.equal((await doc()).camera.follow,'walk-a');
   await snap('02-tracking');
   const beforeLook=await doc();
-  await btn('model-tab-light');await btn('look-mist');
+  await btn('model-tab-light');await el('select[aria-label="大气色调"]').selectOption('mist');
   const afterLook=await doc();
   assert.equal(afterLook.atmosphere,'mist');
   assert.deepEqual(afterLook.objects,beforeLook.objects);
@@ -73,7 +73,7 @@ try {
   const rect=await proof.locator('img').boundingBox();
   await page.mouse.click(rect.x+rect.width*.81,rect.y+rect.height*.77);
   assert.equal(await el('#modelFrame').inputValue(),'180');
-  await page.keyboard.press('Control+z');assert.equal((await doc()).preset,'sunset');
+  await page.keyboard.press('Control+z');assert.deepEqual(await doc(),first);
   await page.keyboard.press('Control+y');assert.equal((await doc()).preset,'blue');
   result.checks.push('scene recipe reads, rejects errors, validates a file, applies once; contact sheet jump, undo and redo');
   await btn('model-tab-motion');
@@ -117,8 +117,10 @@ try {
   await el('select[aria-label="自动运镜方式"]').selectOption('orbit');await btn('model-compose');
   await page.waitForFunction(()=>particleStudio.getModelingDocument().camera.keys.length>5);
   await snap('08-orbit');
+  const background=(await doc()).backdrop;
   await btn('model-tab-light');await btn('stage-warm');
-  assert.equal((await doc()).backdrop,'#bcaa91');
+  assert.equal((await doc()).backdrop,background);
+  assert.equal((await doc()).lightPower,2.52);
   await change('#model-lightAngle + input',-52);
   assert.equal((await doc()).lightAngle,-52);
   await snap('09-light');
@@ -132,7 +134,7 @@ try {
   assert.deepEqual(JSON.parse(await readFile(await downloaded.path(),'utf8')),JSON.parse(await plan.inputValue()));
   await page.keyboard.press('Escape');
   result.checks.push('automatic camera placement, portrait-independent composition, light presets, numeric controls, surface finish');
-  await el('#modelPreset').selectOption('sunset');await el('#modelPreset').selectOption('studio');
+  await page.evaluate(()=>particleStudio.automation('scene_apply',{blank:true}));
   await el('#modelGlbInput').setInputFiles({name:'Bend.glb',mimeType:'model/gltf-binary',buffer:await animatedFixture()});
   await page.waitForFunction(()=>particleStudio.getModelingDocument().assets?.length===1);
   await btn('model-tab-motion');

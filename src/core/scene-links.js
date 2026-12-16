@@ -6,6 +6,7 @@ export function sceneLinks(model){
   for(const object of model.objects){
     const {id,motion,along,sim,buoy,asset,source}=object;
     if(motion?.track)links.push(edge('track',id,motion.track));
+    if(object.scatter?.tile)links.push(edge('ground',id,object.scatter.tile));
     if(along)links.push(edge('along',id,along.track));
     if(buoy)links.push(edge('buoy',id,buoy.water));
     const seen=new Set();

@@ -16,7 +16,7 @@ export class SceneJobs {
     }
     const file=absoluteArtifactPath(params.path,['.mp4','.glb']);
     const kind=path.extname(file).slice(1).toLowerCase();
-    if (kind!=='glb' && params.selectedOnly) throw new AutomationError('INVALID_PARAMS','selectedOnly applies to GLB.');
+    if(kind!=='glb'&&(params.selectedOnly||params.objects||params.origin))throw new AutomationError('INVALID_PARAMS','Mesh options apply only to GLB.');
     if (!params.overwrite&&existsSync(file))throw new AutomationError('FILE_EXISTS','Choose a new file or explicitly pass overwrite=true.');
     const id=randomUUID();
     const entry={id,owner,kind,file,status:'running',created:Date.now(),started:false};
@@ -28,7 +28,8 @@ export class SceneJobs {
     entry.done=writeAutomationArtifact(file,params.overwrite,async temporary=>{
       if (entry.cancelled) throw Error('Cancelled');
       entry.temporary=temporary;
-      const result=await run('scene_export',{ticket:id,kind,revision:params.revision,selectedOnly:!!params.selectedOnly});
+      const result=await run('scene_export',{ticket:id,kind,revision:params.revision,selectedOnly:!!params.selectedOnly,
+        ...(params.objects&&{objects:params.objects}),...(params.origin&&{origin:params.origin})});
       if (result?.cancelled || entry.cancelled) {entry.cancelled=true;throw Error('Cancelled');}
       if (!result?.ok||!entry.started)throw Error(result?.error||'Modeling export did not complete.');
       entry.timing=result.timing;

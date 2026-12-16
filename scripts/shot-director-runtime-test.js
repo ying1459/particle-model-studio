@@ -90,6 +90,8 @@ try {
   pass('Shared evidence lookup distinguishes native shadow filtering from unsupported neural upscaling');
   const initial=await read();
   assert(!initial.active);
+  assert.equal(initial.objects?.length??initial.recipe.objects.length,0);
+  assert(!initial.recipe.preset&&catalog.draw&&catalog.world&&catalog.place&&catalog.unpack);
   const plan=JSON.parse(await readFile(inputs('product-turntable'),'utf8'));
   const dry=await rpc('scene_apply',{...plan,dryRun:true,revision:initial.revision});
   assert(dry.dryRun&&dry.frames===96&&dry.samples.length===3);
@@ -241,6 +243,27 @@ try {
   assert.deepEqual(await read(),newFan);
   await image('kit-view',{frames:[1,41,81],width:960,audit:true});
   pass('MCP: parametric kit, local overrides, invalid reference leaves active recipe unchanged');
+  const sketch={blank:true,world:{sky:'gradient',surface:'floor'},draw:[
+    {id:'slab',kind:'box',height:.24,points:[[-2,-1],[2,1]]},
+    {id:'post',kind:'cylinder',height:2,points:[[0,0],[.17,0]]}
+  ],place:[{id:'post',reference:'slab',side:'above',gap:.12}],revision:newFan.revision};
+  assert.equal((await rpc('scene_apply',{...sketch,dryRun:true})).actors,2);
+  assert.deepEqual(await read(),newFan);
+  const study=await rpc('scene_apply',sketch);
+  assert(!study.recipe.preset);
+  assert(Math.abs(study.recipe.objects[1].position[1]-.36)<.0001);
+  const repeated=await rpc('scene_apply',{objects:[{id:'post',position:[-1,.36,0],repeat:[{count:3,space:'assembly',step:[1,0,0]}]}]});
+  const split=await rpc('scene_apply',{unpack:{id:'post',copy:2},revision:repeated.revision});
+  assert.equal(split.actors,4);
+  assert.equal(split.recipe.world.sky,'gradient');assert(!split.recipe.preset);
+  await image('partial-unpack',{frames:[1],width:960,audit:true});
+  const groupIds=split.recipe.objects.slice(0,2).map(o=>o.id);
+  const selection=await wait(await rpc('scene_export',{path:file('group.glb'),objects:groupIds,origin:'base'}));
+  assert.deepEqual(selection.timing.objects,groupIds);
+  assert.equal(selection.timing.origin,'base');
+  assert.equal((await read()).revision,split.revision);
+  pass('MCP: export only named parts at a shared base without editing the shot');
+  pass('MCP: draw and place from no template, dry-run, world-only controls and single copy extraction');
   pass('MP4 via native renderer + independent ffmpeg decode of all frames, playhead restored');
   assert.deepEqual(report.errors,[]);
   report.ok=true;

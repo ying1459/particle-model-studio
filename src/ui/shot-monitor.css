@@ -1,0 +1,56 @@
+.shot-monitor {
+  width:min(96vw,2240px);height:min(94dvh,1440px);
+  max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);
+  box-sizing:border-box;padding:0;overflow:hidden;
+  color:#e2edf4;background:#121a23;border:1px solid #354653;
+  border-radius:10px;box-shadow:0 18px 64px #0205088c;font-size:13px;
+}
+.shot-monitor[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto}
+.shot-monitor::backdrop{background:rgba(2,6,12,.74)}
+.shot-monitor [hidden]{display:none!important}
+.shot-monitor :where(header,footer,.sm-tools,.sm-actions,.sm-controls,label){display:flex;align-items:center;gap:8px;min-width:0}
+.shot-monitor :where(header,footer,.sm-tools){padding:9px 14px;flex-wrap:wrap;gap:12px}
+.shot-monitor label{white-space:nowrap;flex-shrink:0}
+.shot-monitor .sm-tools select{max-width:145px}
+.shot-monitor footer select{max-width:min(174px,22vw)}
+.shot-monitor header{border-bottom:1px solid #253746}
+.shot-monitor h2{font-size:15px;margin:0;font-weight:600;color:#91e1d0}
+.shot-monitor :where(.sm-controls,.sm-actions){margin-left:auto}
+.shot-monitor .studio-button{padding-inline:9px;white-space:nowrap;flex-shrink:0}
+.shot-monitor .studio-button[aria-pressed=true]{color:#95ecd6;background:#203e39}
+.shot-monitor .sm-screen{position:relative;display:flex;overflow:auto;min-width:0;min-height:0;background:#060a0e}
+.shot-monitor :where(.sm-window,.sm-notice){margin:auto}
+.shot-monitor .sm-notice{color:#afc9d8}
+.shot-monitor .sm-window{position:relative;overflow:hidden;cursor:crosshair;flex-shrink:0;isolation:isolate;user-select:none}
+.shot-monitor img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.shot-monitor .sm-ref{object-fit:cover;background:#040609}
+.shot-monitor :is(.sm-a,.sm-b){position:absolute;top:12px;padding:4px 8px;background:#05090ed9;color:#ecf5fb;font-size:12px;pointer-events:none;
+  text-overflow:ellipsis;overflow:hidden;white-space:nowrap;max-width:34%;border-radius:4px}
+.shot-monitor .sm-a{left:12px}.shot-monitor .sm-b{right:12px}
+.shot-monitor .sm-line{position:absolute;top:0;bottom:0;display:grid;place-items:center;width:26px;transform:translateX(-50%);
+  touch-action:none;cursor:ew-resize}
+.shot-monitor .sm-line::before{content:"";position:absolute;height:100%;width:1px;background:#dcece8;box-shadow:0 0 3px #030c14}
+.shot-monitor .sm-line span{position:relative;display:block;white-space:pre;border-radius:5px;padding:0 6px 2px;font-size:18px;color:white;
+  border:1px solid #9cead4;line-height:1.38;background:#1b3836}
+.shot-monitor .sm-grid{position:absolute;inset:0;pointer-events:none;
+  background-image:linear-gradient(90deg,transparent calc(100% - 1px),#ffffff70 0),linear-gradient(transparent calc(100% - 1px),#ffffff70 0);
+  background-size:calc(100% / 3) calc(100% / 3)}
+.shot-monitor .sm-marker{position:absolute;width:10px;height:10px;border-radius:50%;border:1px solid #c9fbed;
+  transform:translate(-50%,-50%);box-shadow:0 0 0 1px #0e1e2b;pointer-events:none}
+.shot-monitor .sm-marker::after{content:"";position:absolute;inset:4px;background:white;box-shadow:0 0 2px #203a3b}
+.shot-monitor :is(.sm-meta,.sm-tone,.sm-percent,.sm-value){font-size:12px;color:#a7bccb;font-variant-numeric:tabular-nums}
+.shot-monitor .sm-meta{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.shot-monitor :is(select,input[type=number]){box-sizing:border-box;color:#e1ebf4;background:#10161d;border:1px solid #374655;border-radius:4px;padding:5px;
+  font:inherit;max-width:min(215px,21vw)}
+.shot-monitor input[type=number]{width:88px}
+.shot-monitor input[type=range]{accent-color:#85ddc2;max-width:420px;flex:1;min-width:65px}
+.shot-monitor .sm-tools{background:#0f161e;border-block:1px solid #243341}
+.shot-monitor .sm-percent{min-width:48px}
+.shot-monitor .sm-tone{margin-left:auto}
+.shot-monitor .sm-value{color:#c2dfda;flex:1;overflow-wrap:anywhere;min-width:180px;user-select:text}
+.shot-monitor :disabled{opacity:.46}
+@media(max-width:900px){
+  .shot-monitor .sm-tone{display:none}
+  .shot-monitor :where(header,footer,.sm-tools){padding:6px 9px;gap:7px}
+  .shot-monitor .studio-button{padding-inline:6px}
+}

@@ -1,14 +1,19 @@
+import { editLand, landInfo } from './land-editor.js';
+import { guideSamples } from '../core/scene-motion.js';
+import { coverFeedback,bindGroundScatter } from '../core/elevation.js';
+import { GROWTH } from '../core/landform.js';
+import { Eye, EyeOff, Mountain } from 'lucide';
 import { editGraphic } from './graphic-editor.js';
 import { button } from './studio-controls.js';
 import { MODEL_TYPES, SHAPE_FIELDS, makeModelObject } from '../core/modeling-recipe.js';
 import { MATERIAL_FIELDS, PATTERNS, supportsSurface } from '../core/scene-look.js';
-import { ANCHORS,SCATTER_FIELDS, STATIC_TYPES, FORM_TYPES, FABRICS, SIM_FIELDS, SURFACE_FIELDS, clothRows, copiesOf } from '../core/form-tools.js';
+import { COURSE_FIELDS,courseStart,courseLayout } from '../core/cladding.js';
+import { regionData,ANCHORS,SCATTER_FIELDS, STATIC_TYPES, FORM_TYPES, FABRICS, SIM_FIELDS, SURFACE_FIELDS, clothRows, copiesOf } from '../core/form-tools.js';
 import { kitText } from '../core/assembly-kit.js';
 import { openProfileEditor, saveData } from './profile-editor.js';
 import { editDefinition, collectParts } from './assembly-editor.js';
 import './forge.css';
 
-const newId=()=> 'part-'+crypto.randomUUID();
 const fmt=n=>Number(n.toFixed(4));
 
 export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo,report}){
@@ -114,8 +119,8 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
       for(const entry of defs)select.add(new Option(entry.name,entry.id));
       select.value=def?.id||defs[0].id;
       function insert(){
-        const choice=defs.find(d=>d.id===select.value),id=newId();
-        host.patch({objects:[{id,type:'assembly',name:choice.name,source:choice.id}],select:id},'实例化组件',{focus:true});
+        const choice=defs.find(d=>d.id===select.value);
+        host.createForm('assembly',{name:choice.name,source:choice.id});
       }
       lineEl.append(select,button('forge-place','插入新实例',insert,null,'插入'));
       body.append(lineEl);
@@ -123,6 +128,25 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
     actions(['collect','收为组件',()=>collectParts(host)],['import-kit','导入包',host.pickKit],
       ...(defs.length?[['export-kit','导出库',()=>saveData(kitText(defs),'components.pmskit')]]:[]));
     if(!defs.length)hint('选取多个造型组成零件，保存成 .pmskit。换项目后可直接拖入，并调整参数。');
+  }
+  function cladding(o){
+    const c=o.courses;
+    const set=values=>patch(o,{courses:values},'调整实体铺砌');
+    toggle('实体铺砌',!!c,on=>set(on?courseStart(regionData(o)):{enabled:false}));
+    if(!c)return;
+    const plan=courseLayout(o,regionData(o));
+    heading('铺砌 · 正面 +Z',plan.cells.length.toLocaleString('zh-CN')+' 块');
+    hint('按缩放前的局部尺寸铺设，镂空处自动裁切。厚度控制背板，凸起控制表层。');
+    for(const [key,label] of [['jointColor','底板与灰缝'],['accent','砌块次色']]){
+      const row=line('label','mw-name',label),chip=document.createElement('input');
+      chip.type='color';chip.setAttribute('aria-label',label);chip.value=c[key];
+      chip.onchange=()=>set({[key]:chip.value});row.append(chip);body.append(row);
+    }
+    choice('排布方式',{running:'平行错缝',radial:'放射拱券'},c.bond,bond=>set({bond}));
+    for(const [k,spec] of Object.entries(COURSE_FIELDS)){
+      if(c.bond!=='radial'&&k.startsWith('center'))continue;
+      param(spec,c[k],value=>set({[k]:value}));
+    }
   }
   function pattern(o){
     if(!supportsSurface(o))return;
@@ -136,9 +160,13 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
     const label=line('label','mw-name','辅色'),accent=document.createElement('input');
     accent.type='color';accent.setAttribute('aria-label','材质辅色');accent.value=p.accent;
     accent.onchange=()=>change({accent:accent.value});label.append(accent);body.append(label);
-    if(['timber','stripe'].includes(p.pattern))choice('纹理方向',{x:'横向',y:'纵向'},p.axis,axis=>change({axis}));
+    if(['timber','stripe','ashlar','shingle','limestone','slate','heartwood'].includes(p.pattern))choice('纹理方向',{x:'横向',y:'纵向'},p.axis,axis=>change({axis}));
     const keys=['roughness','metalness','wet','relief','wear','variation'];
-    if(['segments','rubber'].includes(p.pattern))keys.unshift('divisions');
+    if(p.pattern==='bark'){
+      choice('树干轴',{x:'X',y:'Y',z:'Z'},p.axis,axis=>change({axis}));
+      keys.unshift('divisions','size');
+    }else if(['segments','rubber'].includes(p.pattern))keys.unshift('divisions');
+    else if(['limestone','slate','heartwood'].includes(p.pattern))keys.unshift('size');
     else if(p.pattern!=='solid')keys.unshift('size','seam');
     for(const k of keys)param(MATERIAL_FIELDS[k],p[k],v=>change({[k]:v}));
     if(p.wet)hint('水平湿面反射使用共享镜面。尺寸按米，不随物体缩放而拉伸。');
@@ -146,28 +174,56 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
   function distribution(o){
     if(!STATIC_TYPES.includes(o.type)&&o.type!=='assembly')return;
     const guides=host.state().objects.filter(p=>p!==o&&p.type==='sweep'&&!p.motion&&!p.along&&!p.repeat&&!p.buoy&&!p.scatter);
+    const tiles=host.state().objects.filter(p=>p.type==='terrain'&&!p.motion&&!p.rotation[0]&&!p.rotation[2]);
+    const strokes=tiles.flatMap(p=>p.terrain.paths.map(path=>[p.id+':'+path.id,p.name+' / '+path.name]));
     const along=props=>patch(o,{along:props},'沿线阵列');
-    if(!o.motion&&!o.scatter&&guides.length){
+    if(!o.motion&&!o.scatter&&(guides.length||strokes.length)){
       heading('沿线阵列');
-      selectRow('引导路径',[['','未绑定'],...guides.map(g=>[g.id,g.name])],o.along?.track||'',track=>along({track}));
+      const selected=o.along?.path?o.along.track+':'+o.along.path:o.along?.track||'';
+      selectRow('引导路径',[['','未绑定'],...guides.map(g=>[g.id,g.name]),...strokes],selected,key=>{
+        const [track,path='']=key.split(':');
+        if(path&&!o.along?.path)return patch(o,{position:[0,0,0],along:{track,path,offset:0}},'按地表路径定位');
+        if(!track&&o.along?.path){
+          const tile=tiles.find(p=>p.id===o.along.track);
+          const first=guideSamples(tile,o.along)[0].position;
+          return patch(o,{position:o.position.map((v,i)=>v+first[i]),along:{track:''}},'解除路径，保留首件落点');
+        }
+        return along({track,path,offset:0});
+      });
       if(o.along){
         const a=o.along;
+        if(a.path)numeric('路径侧移 / 米',a.offset,offset=>along({offset}),-500,500,.01);
         numeric('沿线数量',a.count,count=>along({count}),1,256,1);
         numeric('起点比例',a.start,start=>along({start}),0,1,.01);
         numeric('终点比例',a.end,end=>along({end}),0,1,.01);
-        choice('朝向',{none:'保持',yaw:'随水平转向',tangent:'跟随切线',span:'连接固定标高'},a.align,align=>along({align}));
+        choice('朝向',{none:'保持',yaw:'随水平转向',tangent:'跟随切线',span:'连接固定标高'},a.align,align=>along(align==='span'?{align,spin:0,size:0}:{align}));
         if(a.align==='span'){
           numeric('支撑标高',a.level,level=>along({level}),-500,500,.01);
           hint('沿高度自动拉伸。标高在下方做立柱，在上方做吊杆。「位置 Y」调整路径端的接缝。');
-        }else hint('源路径可以隐藏。「位置」是相对路径的世界坐标偏移。');
+        }else{
+          numeric('随机朝向 / °',a.spin||0,spin=>along({spin}),0,180,.5);
+          numeric('尺寸浮动',a.size||0,size=>along({size}),0,.8,.01);
+          if(a.spin||a.size)numeric('阵列种子',a.seed,seed=>along({seed}),1,99999,1);
+          hint(a.path?'沿地面布置。侧移沿路径的法线，位置为额外世界偏移。':'源路径可以隐藏。「位置」是相对路径的世界坐标偏移。');
+        }
         colors(a,along);
         return;
       }
     }
     heading('散布',o.scatter?'按种子复现':'');
     const data=o.scatter,change=values=>patch(o,{scatter:values},'调整散布');
-    toggle('多实例',!!data,v=>change(v?{count:o.type==='grove'?4:6}:{enabled:false}));
+    toggle('多实例',!!data,v=>{
+      if(!v&&data?.tile){
+        const {position}=bindGroundScatter(o,tiles,'');
+        return patch(o,{position,scatter:{enabled:false}},'解除贴地散布');
+      }
+      return change(v?{count:o.type==='grove'?4:6}:{enabled:false});
+    });
     if(!data)return;
+    if(tiles.length&&!o.motion&&!o.buoy){
+      selectRow('贴地散布',[['','自由空间'],...tiles.map(t=>[t.id,t.name])],data.tile||'',tile=>patch(o,bindGroundScatter(o,tiles,tile),tile?'散布范围贴合地形':'转为自由空间'));
+      if(data.tile)hint('XZ 为世界中心，Y 为离地高度。散布范围需落在地形内。');
+    }
     vec('半径 XYZ',data.spread,spread=>change({spread}),200);
     for(const [k,spec] of Object.entries(SCATTER_FIELDS))param(spec,data[k],v=>change({[k]:v}));
     colors(data,change);
@@ -190,7 +246,9 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
     const kinds={panel:'面光源',point:'点光源',spot:'投影灯'};
     actions(...Object.keys(kinds).map(kind=>['add-'+kind,'＋ '+kinds[kind],()=>{
       const id='light-'+crypto.randomUUID().slice(0,7);
-      host.patch({fixtures:[{id,kind,name:kinds[kind]+' '+(fixtures.length+1)}]},'新增局部灯');
+      expanded.add(id);
+      if(!host.patch({fixtures:[{id,kind,name:kinds[kind]+' '+(fixtures.length+1)}]},'新增局部灯'))expanded.delete(id);
+      else body.querySelector('[data-lamp="'+id+'"]')?.scrollIntoView({block:'nearest'});
     }]));
     for(const lamp of fixtures){
       const details=document.createElement('details');details.className='forge-fixture';
@@ -201,7 +259,10 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
       name.type='text';name.value=lamp.name;name.maxLength=40;name.setAttribute('aria-label','灯名');
       color.type='color';color.value=lamp.color;color.setAttribute('aria-label','光色');
       name.onchange=()=>change({name:name.value||lamp.name});color.onchange=()=>change({color:color.value});
-      top.append(name,color);body.append(top);
+      top.append(name);if(!lamp.kelvin)top.append(color);
+      body.append(top);
+      choice('光色来源',{color:'自定颜色',temperature:'开尔文色温'},lamp.kelvin?'temperature':'color',id=>change({kelvin:id==='temperature'?4500:0}));
+      if(lamp.kelvin)numeric('灯具色温 / K',lamp.kelvin,kelvin=>change({kelvin}),1500,12000,1);
       vec('位置',lamp.position,position=>change({position}));
       numeric('亮度',lamp.power,power=>change({power}),0,50000,.05);
       if(lamp.kind!=='point')vec('照向',lamp.target,target=>change({target}));
@@ -218,6 +279,7 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
       actions(['toggle-'+lamp.id,lamp.visible?'关闭':'启用',()=>change({visible:!lamp.visible})],
         ['delete-'+lamp.id,'删除',()=>host.patch({removeFixtures:[lamp.id]},'删除局部灯')]);
       while(body.children.length>original)details.append(body.children[original]);
+      details.dataset.lamp=lamp.id;
       details.open=expanded.has(lamp.id);
       details.ontoggle=()=>{if(details.isConnected){if(details.open)expanded.add(lamp.id);else expanded.delete(lamp.id);}};
       body.append(details);
@@ -225,15 +287,71 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
     if(fixtures.length)hint('面光源与点光源用来补光。主光和聚光投影灯负责阴影。');
   }
   const expanded=new Set();
+  // The form is mounted before the new meshes have been rendered. Refresh
+  // only these readouts when the terrain replaces its metric array, without
+  // recreating inputs, scrolling the list, or deriving a second scatter.
+  let lastLayers=null;
+  function refreshLand(){
+    const o=host.current();
+    if(!o?.terrain)return;
+    const latest=host.landscape(o.id);
+    if(!latest||lastLayers===latest.layers)return;
+    const list=body.querySelector('.mw-land-layers');
+    if(!list)return;
+    const layers=o.terrain.layers;
+    const enabled=layers.filter(l=>l.enabled);
+    if(enabled.length!==latest.layers.length||enabled.some((l,i)=>
+        latest.layers[i].attempts!==l.count||latest.layers[i].name!==l.name))return;
+    lastLayers=latest.layers;
+    body.querySelector('.mw-land-count').textContent=layers.length+' 层 · 已生成 '+latest.placed.toLocaleString('zh-CN')+' 件';
+    let active=0;
+    for(const [index,layer] of layers.entries()){
+      if(!layer.enabled)continue;
+      const metric=latest.layers[active++],row=list.children[index];
+      row.classList.toggle('le-empty',!metric.placed);
+      row.title=metric.rejected?coverFeedback(metric):'';
+      row.querySelector('small').textContent=metric.placed?metric.placed.toLocaleString('zh-CN'):'0 件 · 检查';
+    }
+  }
   function form(){
+    lastLayers=null;
     heading('从轮廓建模');
     actions(['extrude','拉伸',()=>host.createForm('extrude')],['revolve','旋转',()=>host.createForm('revolve')],
       ['sweep','扫掠',()=>host.createForm('sweep')],['svg','导入 SVG',host.pickSvg]);
     const o=selected();
+    if(o?.terrain){
+      const t=o.terrain;
+      const intro=line('div','mw-terrain');
+      intro.append(line('small','',landInfo(o)),button('forge-edit-terrain','打开地形编辑器',()=>editLand(host,o),Mountain,'编辑高程与分区'));
+      body.append(intro);
+      actions(['land-soil','岩土与雪',()=>editLand(host,o,'material')],['land-pads','整地',()=>editLand(host,o,'pads')],
+        ['land-paths','路径',()=>editLand(host,o,'paths')],['land-cover','覆盖',()=>editLand(host,o,'layers')]);
+      heading('覆盖层',t.layers.length+' 层').querySelector('span').className='mw-land-count';
+      if(t.layers.length){
+        const list=line('div','mw-land-layers');
+        for(const [index,layer] of t.layers.entries()){
+          const row=line('div','');
+          const toggle=()=>{
+            const layers=t.layers.map((p,i)=>i===index?{...p,enabled:!p.enabled}:p);
+            patch(o,{terrain:{layers}},'切换覆盖层');
+          };
+          row.append(button('land-layer-'+index,'编辑 '+layer.name,()=>editLand(host,o,'layers',index),null,layer.name),
+            line('small','',layer.enabled?GROWTH[layer.kind]:'已隐藏'),button('land-layer-show-'+index,'显示或隐藏 '+layer.name,toggle,layer.enabled?Eye:EyeOff));
+          list.append(row);
+        }
+        body.append(list);refreshLand();
+      }else hint('点「覆盖」后选择几何类型，直接在地形上圈定范围。');
+      hint('路径能引导任意造型与自制组件。选中其他部件，在「沿线阵列」里选择此地形的路径，或用「贴地散布」。');
+      return;
+    }
+    actions(['terrain','添加地形',()=>host.add('terrain'),'从高程点创建地形']);
     if(o&&FORM_TYPES.includes(o.type)){
       actions(['profile','绘制截面',()=>open(o)],...(o.type==='sweep'?[['rail','空间路径',()=>open(o,true)]]:[]));
       param(SHAPE_FIELDS[o.type],o.shape,shape=>patch(o,{shape}));
-      if(o.type==='extrude')numeric('倒角 / 米',o.bevel,bevel=>patch(o,{bevel}),0,.5,.001);
+      if(o.type==='extrude'){
+        numeric('倒角 / 米',o.bevel,bevel=>patch(o,{bevel}),0,.5,.001);
+        numeric('纵倾 ΔZ / Y',o.rake??0,rake=>patch(o,{rake}),-8,8,.001);
+      }
       if(o.type==='sweep'){
         choice('截面朝向',{transport:'最小扭转',level:'保持水平'},o.frame,frame=>patch(o,{frame}));
         toggle('平滑路径',o.smooth,smooth=>patch(o,{smooth}));
@@ -247,6 +365,7 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
     if(o&&STATIC_TYPES.includes(o.type)&&o.type!=='sweep'){
       choice('轴心',{native:'原始',base:'底部中心',center:'几何中心'},o.anchor||'native',anchor=>patch(o,{anchor},'修改轴心'));
     }
+    if(o?.type==='extrude')cladding(o);
     assembly(o);
     if(o){distribution(o);pattern(o);}
   }
@@ -380,5 +499,5 @@ export function createForgePanel({host,body,heading,hint,line,selectRow,switchTo
       w?(w.impacts+' 次入水 · 峰值 '+(w.peak*100).toFixed(1)+' cm'):'';
     el.hidden=!el.textContent;
   }
-  return {form,physics,open,update,lighting};
+  return {form,physics,open,update,lighting,refreshLand};
 }

@@ -3,6 +3,9 @@
 import path from 'node:path';
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { meshSelection } from '../src/core/scene-parts.js';
+import { readLightTable,LIGHT_TABLE_BYTES } from '../src/core/light-study.js';
+import { coverWarnings } from '../src/core/elevation.js';
 import { graphicFromSvg } from '../src/core/graphic.js';
 import { readSvg } from '../src/core/vector-import.js';
 import { makeModelObject } from '../src/core/modeling-recipe.js';
@@ -24,6 +27,9 @@ const assetArg=value=>{
   validateAutomationRequest('scene_import',asset);
   return asset;
 };
+function meshOptions(opts){
+  return {selectedOnly:!!opts.selected,...(opts.objects&&{objects:opts.objects}),...(opts.origin&&{origin:opts.origin})};
+}
 export function readShotOptions(args) {
   const opts={assets:[],kits:[],svgs:[]};
   const seen=new Set();
@@ -33,8 +39,8 @@ export function readShotOptions(args) {
     const name=flag.slice(9);
     if(seen.has(name)&&!['asset','kit','svg','graphic'].includes(name))throw Error('重复的镜头参数：'+flag);
     seen.add(name);
-    if(['video','glb','selected'].includes(name))opts[name]=true;
-    else if(['shot','out','subject','project','asset','kit','svg','graphic','looks','frame','frames'].includes(name)){
+    if(['video','glb','selected','moments'].includes(name))opts[name]=true;
+    else if(['shot','out','subject','project','asset','kit','svg','graphic','looks','frame','frames','objects','origin'].includes(name)){
       let value=args[++i];
       if(!value||value.startsWith('--'))throw Error('缺少参数：'+flag);
       // The Node CLI sends the ID and the absolute file as separate argv
@@ -51,6 +57,7 @@ export function readShotOptions(args) {
         if(new Set(frames).size!==frames.length)throw Error('检查帧号请勿重复。');
         opts[name]=name==='frame'?frames[0]:frames;
       }
+      else if(name==='objects')opts.objects=value.split(',').map(s=>s.trim());
       else if(name==='asset')opts.assets.push(assetArg(value));
       else if(name==='kit')opts.kits.push(findPath(value,'.pmskit','组件包'));
       else if(name==='svg'||name==='graphic'){
@@ -70,7 +77,9 @@ export function readShotOptions(args) {
   if(opts.project)opts.project=findPath(opts.project,'.pms','建模底稿');
   if(opts.looks)opts.looks=findPath(opts.looks,'.json','光照比较');
   if(opts.subject)validateAutomationRequest('scene_preview',{subject:opts.subject});
-  if(opts.selected&&!opts.glb)throw Error('--studio-selected 与 --studio-glb 一起使用。');
+  if(opts.moments&&opts.frames)throw Error('请在 --moments 与 --frames 中选择一种检查方式。');
+  if((opts.selected||opts.objects||opts.origin)&&!opts.glb)throw Error('--selected、--objects 和 --origin 仅用于 --glb。');
+  if(opts.glb)validateAutomationRequest('scene_export',{path:'model.glb',...meshOptions(opts)});
   if(opts.assets.length>16||new Set(opts.assets.map(a=>a.id)).size!==opts.assets.length)throw Error('每个 GLB 应对应不同的编号，最多 16 项。');
   if(opts.kits.length>32||opts.svgs.length>32||new Set(opts.svgs.map(s=>s.id)).size!==opts.svgs.length)throw Error('组件包和 SVG 请各提供最多 32 项，SVG 目标 ID 不重复。');
   return opts;
@@ -115,6 +124,10 @@ async function readText(file,max=262144) {
   return (await readFile(file,'utf8')).replace(/^\uFEFF/,'');
 }
 
+export async function loadShotLights(file){
+  return readLightTable(await readText(file,LIGHT_TABLE_BYTES));
+}
+
 // Imported dependencies are explicitly supplied by the caller, never read
 // from an untrusted plan. Merge into a self-contained, reusable data recipe.
 export async function loadShotInputs({shot,kits=[],svgs=[],project,frame}){
@@ -141,7 +154,9 @@ export async function loadShotInputs({shot,kits=[],svgs=[],project,frame}){
 
 export async function runShot(opts,dispatch) {
   const {shot,out,project,assets=[],subject}=opts;
-  const started=Date.now();
+  const started=Date.now(),stagesMs={};
+  let last=started;
+  const mark=key=>{const next=Date.now();stagesMs[key]=next-last;last=next;};
   const call=async(method,params={})=>{
     validateAutomationRequest(method,params);
     return dispatch(method,params);
@@ -155,8 +170,7 @@ export async function runShot(opts,dispatch) {
   }
   try {
     const plan=await loadShotInputs(opts);
-    const looks=opts.looks?JSON.parse(await readText(opts.looks,32768)):null;
-    if(looks)validateAutomationRequest('scene_preview',{looks});
+    const looks=opts.looks?await loadShotLights(opts.looks):null;
     await waitReady(call);
     if(project) {
       const base=await call('open_project',{path:project,confirm:true});
@@ -178,25 +192,32 @@ export async function runShot(opts,dispatch) {
       // source file. Save a minimal, replayable delta next to the result.
       changes.frame=plan.frame=base.samples[0].frame;
     }
+    mark('load');
     const draft={...changes,revision:base.revision};
     const check=await call('scene_apply',{...draft,dryRun:true});
     if(opts.frames?.some(n=>n>check.frames))throw Error('检查帧应在 1 到 '+check.frames+' 之间。');
+    mark('validate');
     const live=await call('scene_apply',draft);
+    mark('apply');
     const {revision,recipe,frames}=live;
+    if(opts.glb)meshSelection(recipe,opts.selected?recipe.selected:opts.objects,opts.origin);
     const warnings=new Set(check.warnings);
     const artifacts={plan:'plan.json'};
     const save=(key,name)=>{artifacts[key]=name;return file(name);};
     await write('plan.json',plan);
     if(recipe.components?.length)await writeFile(save('kit','components.pmskit'),kitText(recipe.components),{encoding:'utf8',flag:'wx'});
     await call('save_project',{path:save('project','scene.pms')});
+    mark('save');
     const sample=live.samples[0].frame;
     const tall=recipe.height>recipe.width;
     const sheet=await call('scene_preview',{revision,outputPath:save('proof','proof.png'),
-      frames:opts.frames||proofFrames(frames),audit:true,width:tall?1620:1920});
+      ...(opts.moments?{moments:true}:{frames:opts.frames||proofFrames(frames)}),audit:true,width:tall?1620:1920});
+    mark('proof');
     sheet.warnings.forEach(w=>warnings.add(w));
     if(looks){
       const study=await call('scene_preview',{revision,frames:[sample],looks,width:tall?1920:looks.length===4?3840:2880,
         outputPath:save('looks','looks.png')});
+      study.warnings.forEach(w=>warnings.add(w));
       artifacts.comparison='looks.json';
       await write('looks.json',looks.map((set,i)=>({index:i+1,set,tone:study.bounds[i].tone})));
     }
@@ -205,14 +226,22 @@ export async function runShot(opts,dispatch) {
       await write(artifacts.dynamics,sheet.bounds.map(({frame,physics})=>({frame,...physics})));
     }
     await call('scene_preview',{revision,frames:[sample],width:recipe.width,height:recipe.height,outputPath:save('still','frame.png')});
+    mark('still');
     const actor=subject||recipe.objects.find(o=>o.visible&&(o.type==='walker'||o.type==='asset'&&o.motion))?.id;
     if(actor)await call('scene_preview',{revision,subject:actor,frames:detailFrames(frames,recipe.fps,sample),
       width:1440,outputPath:save('detail','detail.png')});
-    if(opts.glb)await finishSceneJob(call,{path:save('model','model.glb'),selectedOnly:!!opts.selected,revision});
+    const geometry=opts.glb?await finishSceneJob(call,{path:save('model','model.glb'),...meshOptions(opts),revision}):null;
+    if(opts.glb||actor)mark('modelAndDetail');
     const video=opts.video?await finishSceneJob(call,{path:save('video','shot.mp4'),revision}):null;
+    if(video)mark('video');
+    const current=recipe.daylight||recipe.objects.some(o=>o.terrain)?await call('scene_read'):null;
+    const terrain=current?.lastRenderTerrain;
+    const transport=current?.lastRenderDaylight;
+    if(terrain)for(const warning of coverWarnings(terrain))warnings.add(warning);
     const result={ok:true,artifacts,template:recipe.preset,frames,fps:recipe.fps,duration:recipe.duration,
-      size:[recipe.width,recipe.height],objects:live.actors,visibility:sheet.bounds?.filter(b=>b.visibility).map(({frame,visibility})=>({frame,...visibility})),tone:sheet.bounds?.map(({frame,tone})=>({frame,...tone})),build:live.build,components:recipe.components?.map(d=>d.id),stillFrame:sample,proofFrames:sheet.frames,subject:actor,
-      warnings:[...warnings],timing:video?.timing,elapsedMs:Date.now()-started};
+      size:[recipe.width,recipe.height],objects:live.actors,visibility:sheet.bounds?.filter(b=>b.visibility).map(({frame,visibility})=>({frame,...visibility})),tone:sheet.bounds?.map(({frame,tone})=>({frame,...tone})),build:live.build,...(terrain?.length&&{terrain}),components:recipe.components?.map(d=>d.id),stillFrame:sample,proofFrames:sheet.frames,...(sheet.moments&&{moments:sheet.moments}),subject:actor,
+      ...(live.daylight&&{daylight:{...live.daylight,transport}}),...(geometry?.timing&&{mesh:geometry.timing}),
+      warnings:[...warnings],timing:video?.timing,stagesMs,elapsedMs:Date.now()-started};
     await write('result.json',result);
     return result;
   }catch(e) {

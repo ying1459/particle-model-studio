@@ -254,7 +254,7 @@ export function createSurfaceResponse(scene,canvas,request,getWind){
   const abort=new AbortController();
   let lastTime=0,point=null,lastHit=null,moving=false,inFlight=false,playhead=0;
   let needed=false,force=false,recording=false,prime=false;
-  let pinId='',pinned=null,snapPoint=null,previousHit=null;
+  let pinId='',pinned=null,snapPoint=null,previousHit=null,audition=null;
   // Session-only audition. Never becomes a track or an export input.
   function pin(id=''){
     pinId=id;snapPoint=null;
@@ -356,7 +356,13 @@ export function createSurfaceResponse(scene,canvas,request,getWind){
         active||=s.live.active;
       }
       if(visible&&liveEnabled&&s.live.active)s.set(camera,height,opt,s.live,playhead,plate,model);
-      else if(visible&&opt.track?.length&&!recording&&(output||model.view==='shot'&&!point)){
+      else if(visible&&output&&audition?.id===o.id){
+        // A temporary contact uses the actual picked surface but is never
+        // recorded on the component or applied to another object's clock.
+        const sample={...opt,track:[{time:0,point:audition.point}]};
+        s.tape.replay(audition.seconds,sample);
+        s.set(camera,height,sample,s.tape,audition.seconds,plate,model);
+      }else if(visible&&opt.track?.length&&!recording&&(output||model.view==='shot'&&!point)){
         s.tape.replay(time,opt);
         const basis=opt.motion==='dust'&&!plate?transportBasis(model,camera):camera;
         s.set(basis,height,opt,s.tape,time,plate,model);
@@ -429,7 +435,8 @@ export function createSurfaceResponse(scene,canvas,request,getWind){
     }
   }
   return {update,render,detach,reset,release,pin,pinning:()=>pinId,
-    beginFrame(samples){printed=false;exposureWeight=1/samples;},
+    pickForProof(parts,camera,x,y){return picker.hit(parts,camera,xy.set(x,y));},
+    beginFrame(samples,trial=null){audition=trial;printed=false;exposureWeight=1/samples;},
     pigment:()=>printed?deposit.texture:null,
     record(on){recording=on;pin();for(const s of surfaces.values())s.live.clear();request();},
     preview(on){if(on&&needed){force=true;point=[0,0];request();}else release();},

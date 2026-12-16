@@ -85,6 +85,8 @@
 .kit-parts label span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .forge-kit input[type=checkbox] {accent-color:#8de3c5;min-height:16px}
 .kit-inputs {margin-bottom:12px}
+.kit-courses summary {cursor:pointer;color:#99dacd;margin:4px 0 12px}
+.kit-courses input {min-width:0}
 .kit-inputs select {flex:1.55}
 .kit-inputs input[type=color] {padding:2px}
 .kit-nav {margin:10px 0}

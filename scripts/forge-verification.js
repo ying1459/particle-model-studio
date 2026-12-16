@@ -81,7 +81,7 @@ export async function checkCollection(release) {
     const here=name=>path.join(release,'示范工程',item.dir,name);
     const read=async name=>JSON.parse(await readFile(here(name),'utf8'));
     const result=await read('result.json');
-    assert(result.ok&&result.template==='studio');
+    assert(result.ok&&(result.template==null||result.template==='studio'),'sample must be free of a scenic template');
     assert.deepEqual(result.warnings,[]);
     assert.equal(result.proofFrames.length,6);
     assert(result.tone.every(v=>v.contrast>.045&&v.mean>.06&&v.mean<.94));

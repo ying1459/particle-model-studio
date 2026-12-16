@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -17,12 +18,14 @@ import { compositeTimeline } from '../src/core/live-composite-timeline.js';
 import { exportResolution, normalizeExportFormat } from '../src/core/export-resolution.js';
 import { startAutomationServer } from '../automation/server.js';
 import { absoluteArtifactPath, writeAutomationArtifact } from '../automation/files.js';
-import { CompositeVideoExport, decodeCompositePng, modelingNvencArgs } from './live-composite-export.js';
+import { CompositeVideoExport, decodeCompositePng, modelingNvencArgs,detailNvencArgs } from './live-composite-export.js';
 import { CompositeBundle } from './composite-bundle.js';
 import { CompositeSampler, inspectMovie } from './composite-sampler.js';
 import { SceneJobs } from './scene-jobs.js';
 import { readShotOptions, runShot } from '../automation/shot-runner.js';
 import { runPlanarTrack } from './live-composite-tracking.js';
+import { createReelBatch } from './reel-session.js';
+import { REEL_FORMAT, REEL_LIMITS } from '../src/core/reel.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -37,12 +40,19 @@ const projectPaths = new Map();
 const sceneJobs = new SceneJobs();
 // Batch authoring uses isolated batch storage. Never
 // announce a second control pipe over the user's running interactive editor.
-const batchMode=process.argv.includes('--studio-shot');
+const reelMode=process.argv.includes('--studio-reel');
+const batchMode=reelMode||process.argv.includes('--studio-shot');
+let reelBatch;
 const batchPartition='studio-shot-batch';
 const presentArg=process.argv.indexOf('--present');
 const requestedProject=process.argv[presentArg+1];
 const launchFile=!batchMode&&presentArg>=0&&/\.pms$/i.test(requestedProject||'')
   ?path.resolve(process.env.PORTABLE_EXECUTABLE_DIR||process.cwd(),requestedProject):null;
+// Explorer passes a positional filename. Keep it out of the page URL and
+// separate from --present (unlinked exhibition) and --studio-shot (batch).
+const editProject = !batchMode && presentArg < 0
+  ? process.argv.slice(1).find(arg => !arg.startsWith('-') && /\.pms(?:reel)?$/i.test(arg))
+  : null;
 const LARGE_PROJECT_STREAM_THRESHOLD_BYTES = 480 * 1024 * 1024;
 const PROJECT_DATA_URL_PATTERN = Buffer.from('"dataUrl":"data:', 'utf8');
 const MIN_SHARP_CHECKPOINT_BYTES = 1024 * 1024 * 1024;
@@ -75,6 +85,13 @@ app.whenReady().then(async () => {
   const ready=createMainWindow();
   if (batchMode) {
     try {
+      if(reelMode){
+        if(process.argv.includes('--studio-shot'))throw Error('请选择单镜头或组片模式。');
+        reelBatch=await createReelBatch(process.argv);
+        await ready;
+        await reelBatch.run(mainWindow.webContents);
+        app.quit();return;
+      }
       const options=readShotOptions(process.argv);
       await ready;
       const report=await runShot(options,dispatchAutomation);
@@ -142,13 +159,25 @@ function createMainWindow() {
     }
   });
   mainWindow = window;
+  window.on('close',event=>{
+    if(batchMode||!window.reelState?.dirty&&!window.reelState?.busy)return;
+    const result=dialog.showMessageBoxSync(window,{
+      type:'warning',buttons:['返回工作室','退出'],defaultId:0,cancelId:0,
+      message:window.reelState.busy?'组片任务正在运行，退出会停止任务。':'组片还有未保存的修改。',
+      detail:'返回工作室，在「组片」中保存编排，或确认放弃本次修改后退出。'
+    });
+    if(result!==1)event.preventDefault();
+  });
   const ownerId = window.webContents.id;
   window.webContents.once('destroyed', () => { void compositeExporter?.cancelOwner(ownerId);void bundleExporter?.cancelOwner(ownerId); });
   // The editor supplies its own localized, state-aware menu bar.
   window.setMenu(null);
 
   const particleStart = process.argv.find(arg => /^--particles=(point|orb|mist|smoke)$/.test(arg));
-  const query = launchFile ? '?particles=point&exhibit=1' : batchMode ? '?particles=point' : particleStart ? '?' + particleStart.slice(2) : '';
+  const query = launchFile ? '?particles=point&exhibit=1'
+    : editProject ? '?particles=point&openProject=1'
+    : reelMode ? '?particles=point&reelBatch=1'
+    : batchMode ? '?particles=point' : particleStart ? '?' + particleStart.slice(2) : '';
   return window.loadURL('particle://app/index.html' + query);
 }
 
@@ -327,19 +356,20 @@ function createRangedFileResponse(request, filePath) {
 }
 
 const encoderChecks = new Map();
-async function canEncodeModel(width, height) {
+async function canEncodeModel(width, height,detail=false) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width<16 || height<16 ||
       width>4096 || height>4096 || width*height>3840*2160 || width%2 || height%2) return false;
   const size = width + 'x' + height;
-  if (!encoderChecks.has(size)) {
+  const key=detail?size+'-detail':size;
+  if (!encoderChecks.has(key)) {
     // The binary can list an encoder even when the hardware/driver is absent.
     const probe = runProcess(getFfmpegPath(), ['-nostdin','-hide_banner','-v','error','-f','lavfi',
-      '-i','color=c=black:s='+size+':r=30','-frames:v','2','-an',...modelingNvencArgs,'-f','null','-'],
+      '-i','color=c=black:s='+size+':r=30','-frames:v','2','-an',...(detail?detailNvencArgs:modelingNvencArgs),'-f','null','-'],
       {timeoutMs:6500}).then(()=>true,()=>false);
     if (encoderChecks.size>12) encoderChecks.clear();
-    encoderChecks.set(size, probe);
+    encoderChecks.set(key, probe);
   }
-  return encoderChecks.get(size);
+  return encoderChecks.get(key);
 }
 
 function registerIpc() {
@@ -474,8 +504,54 @@ function registerIpc() {
     checkCompositeDestination(result.filePath);
     await writeFile(result.filePath,png);return {path:result.filePath};
   });
+  ipcMain.on('reel-state',(event,state)=>{
+    if(!batchMode&&event.sender===mainWindow?.webContents)
+      mainWindow.reelState={busy:state?.busy===true,dirty:state?.dirty===true};
+  });
+  ipcMain.handle('save-reel',async(event,payload)=>{
+    compositeOwner(event);
+    const data=payload?.bytes;
+    if(batchMode||!(data instanceof Uint8Array)||data.byteLength>REEL_LIMITS.file||data.byteLength<64)
+      throw Error('请在主编辑器中保存有效组片。');
+    const sample=Buffer.from(data.buffer,data.byteOffset,Math.min(160,data.byteLength)).toString('utf8');
+    if(!sample.startsWith('{"format":"'+REEL_FORMAT+'"'))throw Error('组片内容无效。');
+    const name=sanitizeFilename(path.basename(String(payload.name||'组片')).replace(/\.pmsreel$/i,''))||'组片';
+    const picked=await dialog.showSaveDialog(mainWindow,{title:'保存组片副本',defaultPath:name+'.pmsreel',
+      filters:[{name:'Particle Studio 组片',extensions:['pmsreel']}]});
+    if(picked.canceled||!picked.filePath)return {cancelled:true};
+    const file=/\.pmsreel$/i.test(picked.filePath)?picked.filePath:picked.filePath+'.pmsreel';
+    if(existsSync(file)&&file!==picked.filePath)throw Error('请另选新的组片文件名。');
+    const temp=file+'.'+randomUUID()+'.partial';
+    try{await writeFile(temp,data,{flag:'wx'});await rename(temp,file);}
+    finally{await rm(temp,{force:true}).catch(()=>{});}
+    return {name:path.basename(file),path:file};
+  });
+  ipcMain.handle('reel-batch-input',async event=>{
+    compositeOwner(event);
+    if(!reelMode||!reelBatch)throw Error('未启动离线组片。');
+    return reelBatch.load();
+  });
   ipcMain.handle('composite-export-begin', async (event, payload = {}) => {
     const owner = compositeOwner(event), format = payload.format === 'mov' ? 'mov' : 'mp4';
+    if(payload.source==='reel'){
+      if(batchMode&&!reelBatch?.destination)throw Error('未指定组片输出。');
+      const result=batchMode?{filePath:reelBatch.destination}:await dialog.showSaveDialog(mainWindow,{
+        title:'输出组片 · 请选择新文件名',defaultPath:'组片.mp4',filters:[{name:'MP4',extensions:['mp4']}]
+      });
+      if(result.canceled)return {cancelled:true};
+      const file=result.filePath;
+      if(!file||path.extname(file).toLowerCase()!=='.mp4'||existsSync(file))throw Error('请另选未使用的 MP4 文件名，不覆盖已有作品。');
+      checkCompositeDestination(file);
+      const {width,height,fps,frames,fadeIn,fadeOut}=payload;
+      const nvenc=payload.hardware!==false&&await canEncodeModel(width,height);
+      if(event.sender.isDestroyed())return {cancelled:true};
+      const job=await compositeExporter.beginReel(owner,{path:file,width,height,fps,frames,nvenc,fadeIn,fadeOut},payload.soundtrack);
+      if(event.sender.isDestroyed()){
+        await compositeExporter.cancel(owner,job);
+        return {cancelled:true};
+      }
+      return job;
+    }
     const result = payload.ticket && payload.source==='modeling' && format==='mp4'
       ? { filePath:sceneJobs.claim(owner,payload.ticket,'mp4') }
       : await dialog.showSaveDialog(mainWindow, { title: payload.source === 'modeling' ? '渲染建模镜头' : '渲染实景合成视频', defaultPath: `${payload.source === 'modeling' ? '建模镜头' : '实景合成'}.${format}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
@@ -485,7 +561,8 @@ function registerIpc() {
     const options={width,height,fps,frames,format,path:result.filePath,raw:payload.raw===true};
     if (payload.source === 'modeling' && options.raw && format==='mp4' && !payload.plateAudio) {
       options.opaque = true;
-      options.nvenc = payload.hardware !== false && await canEncodeModel(width,height);
+      options.videoDetail=payload.videoDetail===true;
+      options.nvenc = payload.hardware !== false && await canEncodeModel(width,height,options.videoDetail);
       if(event.sender.isDestroyed())return {cancelled:true};
     }
     if (!payload.plateAudio) return compositeExporter.begin(owner,options);
@@ -571,6 +648,10 @@ function registerIpc() {
     }catch(e){return {ok:false,error:e.message||'读取 Blender 场景失败。'};}
   });
   ipcMain.handle('open-project', async (event, payload) => {
+    if (payload?.startup) {
+      if (!editProject || event.sender !== mainWindow?.webContents) throw Error('未指定启动工程。');
+      return openProjectFile(event, { path: path.resolve(process.env.PORTABLE_EXECUTABLE_DIR || process.cwd(), editProject) });
+    }
     return openProjectFile(event, payload);
   });
 
@@ -657,7 +738,7 @@ async function openProjectFile(event, payload) {
   const owner = BrowserWindow.fromWebContents(event.sender);
   let inputPath;
   if (payload?.path !== undefined) {
-    if (typeof payload.path !== 'string' || !path.isAbsolute(payload.path) || !['.pms','.json'].includes(path.extname(payload.path).toLowerCase())) throw new Error('请拖入有效的 PMS 工程文件。');
+    if (typeof payload.path !== 'string' || !path.isAbsolute(payload.path) || !['.pms','.pmsreel','.json'].includes(path.extname(payload.path).toLowerCase())) throw new Error('请拖入有效的 PMS 工程文件。');
     inputPath = path.resolve(payload.path);
     if (!statSync(inputPath).isFile()) throw new Error('请拖入工程文件，而不是目录。');
   } else {
@@ -665,7 +746,7 @@ async function openProjectFile(event, payload) {
     title: '打开 Particle Model Studio 工程',
     properties: ['openFile'],
     filters: [
-      { name: 'Particle Model Studio Project', extensions: ['pms'] },
+      { name: '工作室工程与组片', extensions: ['pms','pmsreel'] },
       { name: 'JSON', extensions: ['json'] }
     ]
   });
@@ -674,6 +755,12 @@ async function openProjectFile(event, payload) {
   }
 
   inputPath = result.filePaths[0];
+  }
+  if(path.extname(inputPath).toLowerCase()==='.pmsreel'){
+    if(statSync(inputPath).size>REEL_LIMITS.file)throw Error('组片文件过大。');
+    const reel=JSON.parse((await readFile(inputPath,'utf8')).replace(/^\uFEFF/,''));
+    if(reel?.format!==REEL_FORMAT)throw Error('组片文件格式错误。');
+    return {ok:true,name:path.basename(inputPath),reel};
   }
   const { document, largeProject } = await readProjectDocument(inputPath);
   validateProjectDocument(document);

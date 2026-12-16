@@ -5,7 +5,7 @@ import {createGrainHistory, EMISSION_HZ, MAX_FLIGHT} from './grain-history.js';
 export const AIR_FIELDS={
   filmShiftX:['镜头水平移轴',-2,2,.001,0],filmShiftY:['镜头垂直移轴',-2,2,.001,0],
   filmRoll:['镜头滚转 / °',-180,180,.05,0],
-  sunTilt:['主光仰角 / °',-89,90,.1,50.52754],
+  sunTilt:['主光仰角 / °',-89,90,.01,50.52754],
   rayLight:['原镜头光照',0,1,.01,1],
   agx:['AgX 显示混合',0,1,.01,0],
   wash:['水墨混合',0,1,.01,0],
@@ -31,9 +31,15 @@ export const AIR_FIELDS={
   washSilk:['云丝浓淡',0,2,.01,1],
   bounceLight:['屏幕漫反射反弹',0,2,.01,0],
   bounceReach:['反弹半径 / 米',.05,10,.01,1.35],
-  airDensity:['高度雾密度',0,.8,.001,0],
+  airDensity:['高度雾密度',0,.8,.0001,0],
+  airCurve:['距离渐变',.55,2.5,.01,1],airBanks:['远雾斑驳',0,1,.01,0],
+  airSky:['天空混雾',0,1,.01,1],
+  airStart:['近处留清 / 米',0,1200,.1,0],airReach:['雾程 / 米',.1,1450,.1,250],
+  shadowSpan:['投影宽度 / 米',0,800,.1,0],shadowLead:['向镜头平移 / 米',-500,500,.1,0],
+  cloudShade:['云影强度',0,1,.01,0],shadeSize:['云影尺度 / 米',.2,500,.1,55],
+  shadeBias:['云影覆盖',0,1,.01,.5],shadeShift:['云影偏移',-500,500,.1,0],
   airLevel:['雾底高度 / 米',-80,120,.05,0],
-  airHeight:['密度衰减高度',.1,50,.01,1.4],
+  airHeight:['密度衰减高度',.1,500,.01,1.4],
   airRipple:['云层起伏',0,2,.01,.4],
   airScale:['云团跨度 / 米',.25,240,.25,9],
   airSpeed:['云层漂移 / 米每秒',-5,5,.01,.07],
@@ -47,7 +53,7 @@ export const AIR_FIELDS={
 export const VOLUME_FIELDS={
   density:['消光密度',0,20,.01,1.6],billow:['噪声尺度',.02,12,.01,1.45],
   cover:['覆盖',0,1,.01,.54],turbulence:['翻卷',0,2,.01,.57],
-  speed:['风速 / 米每秒',-4,4,.01,.12],phase:['散射方向',-.85,.85,.01,.18],
+  wisps:['云丝细节',0,1,.01,0],speed:['风速 / 米每秒',-4,4,.01,.12],phase:['散射方向',-.85,.85,.01,.18],
   scatter:['散射强度',0,4,.01,.64],seed:['噪声种子',1,999,1,37]
 };
 export const VOLUME_LIMIT=12;
@@ -96,6 +102,16 @@ export function contactRadius(span,viewHeight){
   const radius=Math.min(.123*size,.207*view,.098*view+.018*size);
   return Math.max(.005,Math.min(80,Math.round(radius*200)/200));
 }
+// Initial contact size belongs to the target's geometry, not to the item
+// from which a look was collected. Shared by the inspector and the look shelf.
+export function suggestContact(object,objects,dimensions,viewHeight){
+  if(object.touch)return {...object.touch,enabled:true};
+  const span=dimensions?Math.max(...dimensions.map((v,i)=>v/object.scale[i])):1;
+  const available=TOUCH_BUDGET-objects.reduce((n,item)=>n+(item.touch?.enabled?item.touch.count:0),0);
+  return touchSettings({enabled:true,motion:'dust',radius:contactRadius(span,viewHeight),
+    count:Math.min(320000,Math.max(1000,available)),depth:1.84,scatter:1.98,twist:.26,size:1.07,glow:1.48,
+    bearing:147,lift:.08,breadth:1.09,eddy:1.17,cohesion:.91,ink:1.17,imprint:.46,softness:.08,unfold:1.78,lifetime:3.95});
+}
 // Absolute world-space Y, not the object's pivot: imported architecture
 // frequently has its origin several metres outside the actual geometry.
 export function fitCloudBank({min,max}){
@@ -117,7 +133,7 @@ export const airDefaults=defaults(AIR_FIELDS);
 export const TRACK_LIMIT=720;
 export const TOUCH_BUDGET=1200000;
 export const CONTACTS=10;
-export const canRespond=o=>!!o&&!['cloth','cushion','walker','water','grove'].includes(o.type);
+export const canRespond=o=>!!o&&!['cloth','cushion','walker','water','grove','terrain'].includes(o.type);
 function settings(input,fields,colors,keys){
   if(typeof input!=='object'||Array.isArray(input)||!input)throw Error('表面参数格式无效。');
   const result={...defaults(fields),...colors};

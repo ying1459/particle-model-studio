@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { collection } from './forge-collection.js';
 
-export async function packCapabilities(folder){
+export async function packCapabilities(folder,{examples=true}={}){
   const source=p=>fileURLToPath(new URL('../'+p,import.meta.url));
   const browser=await rolldown({input:source('src/ui/capability-browser.js'),platform:'browser'});
   let script;
@@ -16,7 +16,7 @@ export async function packCapabilities(folder){
     script=output[0].code;
   }finally{await browser.close();}
   const css=await readFile(source('src/ui/capability-browser.css'),'utf8');
-  const options={offline:true,examples:collection.map(v=>'示范工程/'+v.dir+'/proof.png'),
+  const options={offline:true,examples:examples?collection.map(v=>'示范工程/'+v.dir+'/proof.png'):[],
     source:'https://x.com/ziwenxu_/status/2132028116604178724'};
   const html=`<!doctype html>
 <html lang="zh-CN">
@@ -39,4 +39,4 @@ StudioReference.mountCapabilities(document.querySelector('main'),${JSON.stringif
   await writeFile(path.join(folder,'03_能力核对.html'),html,{flag:'wx'});
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  await packCapabilities(path.resolve(process.argv[2]));
+  await packCapabilities(path.resolve(process.argv[2]),{examples:!process.argv.includes('--no-examples')});

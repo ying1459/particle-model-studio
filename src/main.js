@@ -13,6 +13,7 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
+import { instanceDistribution, instancePose, weightedMesh, preserveCutout } from './modeling/instance-sampling.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkeletonRoot } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
@@ -74,7 +75,7 @@ import { createWorkspaceTaskPanel, showWorkspaceHelp } from './ui/workspace-task
 import { createModelingWorkspace } from './ui/modeling-workspace.js';
 import { sceneBloom, prepareSnapshotBloom } from './core/scene-bloom.js';
 import { sceneCatalog } from './core/shot-director.js';
-import { MODEL_PRESETS, normalizeModelingRecipe } from './core/modeling-recipe.js';
+import { normalizeModelingRecipe } from './core/modeling-recipe.js';
 import { createTimelineNavigator } from './ui/studio-timeline.js';
 import { createStudioChrome } from './ui/studio-chrome.js';
 import {
@@ -174,6 +175,8 @@ let timelineNavigator = null;
 let feedbackEpoch = 0;
 let liveCompositeWorkspace = null;
 let modelingWorkspace = null;
+let reelWorkspace = null;
+let openReel = null;
 let fileDropBusy = false;
 let lastFileDropResult = null;
 let studioOperatorRuntime = null;
@@ -1131,9 +1134,17 @@ function setupWorkspaceLayout() {
   });
   modelingWorkspace = createModelingWorkspace({
     activate:()=>setWorkspaceMode('modeling'),
+    openReel:()=>openReel?.().catch(error=>showStatusToast(error.message,'error')),
     blocked:()=>Boolean(projectOperation||undoHistory.restoring||liveCompositeWorkspace?.getStats().exporting||!initialModelReady),
     getRevision: () => studioSession.revision('modeling'),
     onEdit: revision => studioSession.edit('modeling', revision),
+    hasProject:()=>!!studioSession.names.modeling||studioSession.dirty('modeling'),
+    onNew:()=>{
+      const link=studioSession.linked;
+      studioSession.openModel('',false);
+      if(link!=='modeling')studioSession.linked=link;
+      syncProjectName();
+    },
     onImported: filename => {
       studioSession.openModel(filename.replace(/\.blend$/i,'')+'_场景.pms',false);
       studioSession.edit('modeling');syncProjectName();
@@ -1383,12 +1394,80 @@ function setupWorkspaceLayout() {
       run: () => activeEditor() ? activeEditor()[id]() : isGraph() ? click(graphControl) : undoLastAction(redo)
     };
   };
+  openReel=async input=>{
+    if(document.querySelector('dialog[open]')||reelWorkspace?.busy)return;
+    if(!ready()&&!input)throw Error('请先结束当前操作。');
+    cameraAnimation.playing=false;updatePlayButton();
+    activeEditor()?.transport?.({type:'pause'});
+    const {createReelPanel}=await import('./ui/reel-panel.js');
+    reelWorkspace??=createReelPanel({
+      onStatus(status){
+        window.electronAPI?.reelState?.(status);
+        const tab=document.querySelector('.studio-quick-action[data-studio-action=reel-panel]');
+        if(tab){
+          tab.classList.toggle('has-changes',status.dirty);
+          tab.title=status.dirty?'组片有未保存的编辑 · 打开后按 Ctrl+S 保存':'组片 · 镜头编排与配乐';
+        }
+      },
+      currentAvailable:()=>isModeling()&&!modelingWorkspace.busy(),
+      current:()=>({document:captureActiveProject(),name:studioSession.names.modeling||'当前建模镜头'}),
+      async edit(doc,name){
+        if(!ready())throw Error('请先结束当前编辑。');
+        if(studioSession.dirty('modeling')&&!confirm('当前建模镜头有未保存内容，仍要打开组片中的镜头副本吗？'))return false;
+        await applyProjectDocument(doc,{name:name+'.pms',linked:false});
+        showStatusToast('已打开镜头副本 · 修改后回到组片，点「用当前更新」');
+        return true;
+      },
+      onClose:()=>studioShell?.refresh()
+    });
+    return reelWorkspace.open(input);
+  };
+  async function openEffects(){
+    if(!ready())return;
+    const {showEffectShelf}=await import('./ui/effect-shelf.js');
+    if(!ready()||document.querySelector('dialog[open]'))return;
+    if(activeEditor())return showEffectShelf(activeEditor().effectContext(),showStatusToast);
+    if(!particleSource)throw Error('请在纯粒子、建模或带水流笔刷的实景合成中复用效果。');
+    cameraAnimation.playing=false;updatePlayButton();
+    const grid=getSceneGrid(),graph=captureOperatorGraphDocument();
+    const bound=operatorGraphDocument,generation=studioSession.generation;
+    const check=()=>{
+      if(!ready()||activeEditor()||operatorGraphDocument!==bound||studioSession.generation!==generation)
+        throw Error('粒子图谱已改变，请重新打开效果库。');
+    };
+    showEffectShelf({
+      target:{kind:'free',graph},title:FREE_PARTICLE_PRESETS[particleSource.preset].name,
+      frame:grid.frameAt(cameraAnimation.time),frames:grid.frames,fps:grid.fps,
+      preview(diff,frame){
+        check();
+        const time=grid.timeAt(frame);
+        const opts={variantGraph:diff?.graph||graph,evaluateTimeline:false};
+        // The export scope runs the exact number of simulation ticks for
+        // both candidates. Never replace the viewport's feedback history.
+        particleFeedbackManager.prune(renderer,'export-frame',[]);
+        try{
+          if(time>0)renderStudioSample(0,undefined,0,opts,true);
+          return renderStudioSample(time,undefined,time,opts);
+        }finally{particleFeedbackManager.prune(renderer,'export-frame',[]);}
+      },
+      apply(diff){
+        check();
+        if(isGraph())setWorkspaceMode('layout');
+        const snapshot=stageUndo('应用粒子效果');
+        setStudioOperatorGraph(diff.graph);
+        recordUndoStep('应用粒子效果',snapshot);
+        setCameraPreviewDirty();syncProjectName();
+      }
+    },showStatusToast);
+  }
   const menuGroups = [
     { id: 'file', label: '文件', items: [
       { id: 'open', label: '打开工程…', shortcut: 'Ctrl+O', enabled: ready, run: openProjectFromUi },
+      { id: 'effect-shelf', label: '效果库 · 同帧对比与复用…', enabled: ready, run: openEffects },
+      { id: 'reel-panel', label: '组片 · 编排镜头与配乐…', enabled: ready, run: ()=>openReel() },
       { id: 'new-particles', label: '新建纯粒子场景…', enabled: ready, run: () => sourceWorkspace.open() },
       { id: 'new-gesture', label: '新建手势合成…', enabled: ready, run: () => { setWorkspaceMode('composite'); liveCompositeWorkspace.openGesture(); } },
-      { id: 'start-modeling', label: '参数化建模 · 场景样板', enabled: ready, run: () => setWorkspaceMode('modeling') },
+      { id: 'start-modeling', label: '新建空白建模工程', enabled: ready, run: () => modelingWorkspace.newScene() },
       { id: 'new-shot', label: '从镜头配方创建…', enabled: ready, run: () => {
         setWorkspaceMode('modeling');
         if(isModeling())modelingWorkspace.openDirector();
@@ -5946,8 +6025,25 @@ async function initializeStartupModel() {
         showStatusToast('沉浸预览未启动：'+error.message,'error');
       }finally{cover.remove();}
     }
-    await newParticleScene(initialSourcePreset, { startup: true });
-    initialModelReady = true;
+    const openOnLaunch = urlParams.get('openProject') === '1' && window.electronAPI?.openProject;
+    const cover = openOnLaunch ? document.createElement('div') : null;
+    if (cover) {
+      cover.className = 'mw-boot';
+      cover.textContent = '正在打开工程…';
+      document.body.append(cover);
+    }
+    try {
+      await newParticleScene(initialSourcePreset, { startup: true });
+      initialModelReady = true;
+      if (openOnLaunch) {
+        // Use the normal editor open path so Ctrl+S, scope and asset mapping
+        // behave exactly as they do for a file chosen with Ctrl+O.
+        const result = await openProjectFromUi(null, { startup: true });
+        if (!result.ok) showStatusToast('工程打开失败：' + result.error, 'error');
+      }
+    } finally {
+      cover?.remove();
+    }
     setStatus('Ready');
     return;
   }
@@ -6699,6 +6795,7 @@ function disposeSceneModelSnapshot(record) {
   }
 
   record.snapshotRoot.traverse((node) => {
+    if (node.isInstancedMesh) node.dispose();
     if ((node.isPoints || node.userData.disposeGeometry) && !node.userData.sharedDissolveGeometry && node.geometry?.dispose) {
       node.geometry.dispose();
     }
@@ -6838,14 +6935,15 @@ function cloneSceneModelDisplayMaterial(material, options = {}, opacity = 1) {
   const particleizeMode = options.effectMode === 'particles';
   const baseColor = source.userData?.baseColor?.clone?.() || (source.color ? source.color.clone() : new THREE.Color(1, 1, 1));
   const baseMap = source.userData?.baseMap || source.map || null;
-  const safeMap = options.useTexture && baseMap ? acquireSafeDisplayTexture(baseMap) : null;
+  const cutout = Number(source.userData?.baseAlphaTest ?? source.alphaTest) > 0;
+  const safeMap = (options.useTexture || cutout) && baseMap ? acquireSafeDisplayTexture(baseMap) : null;
   const baseMetalness = source.userData?.baseMetalness ?? source.metalness ?? 0;
   const whiteAmount = options.effectMode === 'emission'
     ? THREE.MathUtils.clamp(Number(options.modelWhite) || 0, 0, 1)
     : 0;
   const displayMaterial = new THREE.MeshStandardMaterial({
     color: baseColor.clone().lerp(whiteColor, whiteAmount),
-    map: safeMap && whiteAmount <= 0.42 ? safeMap : null,
+    map: safeMap && (whiteAmount <= 0.42 || cutout) ? safeMap : null,
     normalMap: null,
     roughnessMap: null,
     metalnessMap: null,
@@ -6868,6 +6966,7 @@ function cloneSceneModelDisplayMaterial(material, options = {}, opacity = 1) {
   displayMaterial.userData.safeDisplayTextureSource = safeMap ? baseMap : null;
   displayMaterial.userData.safeDisplayMap = safeMap;
   displayMaterial.userData.baseMetalness = baseMetalness;
+  if (cutout) preserveCutout(displayMaterial, source, options.useTexture && whiteAmount <= 0.42);
   return displayMaterial;
 }
 
@@ -9569,7 +9668,8 @@ function createParticleGeometryUnseeded(root, count) {
   const candidateFilaments = new Float32Array(candidateCount);
   const candidateCutoutWeights = new Float32Array(candidateCount);
   const candidateMeshIndices = captureAnimationBindings ? new Int32Array(candidateCount) : null;
-  const candidateFaceIndices = captureAnimationBindings ? new Uint32Array(candidateCount) : null;
+  const FaceIndex = captureAnimationBindings && meshes.some(m=>m.instances) ? Float64Array : Uint32Array;
+  const candidateFaceIndices = captureAnimationBindings ? new FaceIndex(candidateCount) : null;
   const candidateBarycentrics = captureAnimationBindings ? new Float32Array(candidateCount * 3) : null;
   const candidateFlowOffsets = captureAnimationBindings ? new Float32Array(candidateCount * 3) : null;
   const samplePosition = new THREE.Vector3();
@@ -9692,7 +9792,7 @@ function createParticleGeometryUnseeded(root, count) {
   const growthOrders = new Float32Array(finalCount);
   const filaments = new Float32Array(finalCount);
   const meshIndices = captureAnimationBindings ? new Int32Array(finalCount) : null;
-  const faceIndices = captureAnimationBindings ? new Uint32Array(finalCount) : null;
+  const faceIndices = captureAnimationBindings ? new FaceIndex(finalCount) : null;
   const barycentrics = captureAnimationBindings ? new Float32Array(finalCount * 3) : null;
   const flowOffsets = captureAnimationBindings ? new Float32Array(finalCount * 3) : null;
 
@@ -9893,7 +9993,8 @@ function createEmissionGeometryUnseeded(root, count) {
   const indexRatios = new Float32Array(safeCount);
   const textureWeights = new Float32Array(safeCount);
   const meshIndices = captureAnimationBindings ? new Int32Array(safeCount) : null;
-  const faceIndices = captureAnimationBindings ? new Uint32Array(safeCount) : null;
+  const FaceIndex = captureAnimationBindings && meshes.some(m=>m.instances) ? Float64Array : Uint32Array;
+  const faceIndices = captureAnimationBindings ? new FaceIndex(safeCount) : null;
   const barycentrics = captureAnimationBindings ? new Float32Array(safeCount * 3) : null;
   const samplePosition = new THREE.Vector3();
   const sampleNormal = new THREE.Vector3();
@@ -9995,7 +10096,8 @@ function createAnimationBindings({ meshes, center, scale, meshIndices, faceIndic
       return {
         sourceMesh,
         sourceVertexIndices: mesh.sourceVertexIndices,
-        vertexPositions: new Float32Array(sourcePositionCount * 3),
+        poseAt: mesh.instances ? instancePose(sourceMesh, mesh.sourceVertexIndices) : null,
+        vertexPositions: mesh.instances ? null : new Float32Array(sourcePositionCount * 3),
         cacheVersion: -1
       };
     })
@@ -10042,19 +10144,17 @@ function updateAnimatedPointGeometry(geometry, options = {}) {
     if (!record) {
       continue;
     }
-    const faceOffset = bindings.faceIndices[index] * 3;
     const sourceVertexIndices = record.sourceVertexIndices;
-    const aIndex = sourceVertexIndices[faceOffset];
-    const bIndex = sourceVertexIndices[faceOffset + 1];
-    const cIndex = sourceVertexIndices[faceOffset + 2];
-    const aOffset = aIndex * 3;
-    const bOffset = bIndex * 3;
-    const cOffset = cIndex * 3;
+    const faceKey = bindings.faceIndices[index];
+    const faceOffset = faceKey * 3;
+    const aOffset = record.poseAt ? 0 : sourceVertexIndices[faceOffset] * 3;
+    const bOffset = record.poseAt ? 3 : sourceVertexIndices[faceOffset + 1] * 3;
+    const cOffset = record.poseAt ? 6 : sourceVertexIndices[faceOffset + 2] * 3;
     const outputOffset = index * 3;
     const baryA = bindings.barycentrics[outputOffset];
     const baryB = bindings.barycentrics[outputOffset + 1];
     const baryC = bindings.barycentrics[outputOffset + 2];
-    const vertices = record.vertexPositions;
+    const vertices = record.poseAt ? record.poseAt(faceKey, bindings.center, bindings.scale) : record.vertexPositions;
     const x = vertices[aOffset] * baryA + vertices[bOffset] * baryB + vertices[cOffset] * baryC;
     const y = vertices[aOffset + 1] * baryA + vertices[bOffset + 1] * baryB + vertices[cOffset + 1] * baryC;
     const z = vertices[aOffset + 2] * baryA + vertices[bOffset + 2] * baryB + vertices[cOffset + 2] * baryC;
@@ -10103,6 +10203,11 @@ function refreshAnimationMeshRecord(record, center, scale) {
   }
 
   const mesh = record.sourceMesh;
+  if (record.poseAt) {
+    mesh.updateWorldMatrix(true, false);
+    record.cacheVersion = modelAnimation.poseVersion;
+    return;
+  }
   const positionCount = mesh.geometry?.attributes?.position?.count || 0;
   const vertex = new THREE.Vector3();
   mesh.updateWorldMatrix(true, false);
@@ -10163,7 +10268,8 @@ function rebuildVisibleModel(source) {
     node.material = cloneDisplayMaterial(sourceMaterial);
     node.frustumCulled = false;
     node.renderOrder = 8;
-    if (!node.isSkinnedMesh) {
+    if (!node.isSkinnedMesh && !node.isInstancedMesh &&
+        ![].concat(sourceMaterial).some(m=>m?.alphaTest>0)) {
       addSolidCapsToMesh(node, sourceMaterial);
     }
   });
@@ -10200,6 +10306,7 @@ function removeVisibleModel() {
     if (!node.isMesh) {
       return;
     }
+    if (node.isInstancedMesh) node.dispose();
     if (node.userData.generatedSolidCap && node.geometry?.dispose) {
       node.geometry.dispose();
     }
@@ -10309,12 +10416,12 @@ function cloneDisplayMaterial(material) {
     alphaTest: 0
   });
   displayMaterial.userData.baseColor = baseColor;
-  displayMaterial.userData.baseAlphaTest = Number(source.alphaTest) > 0.001 ? Number(source.alphaTest) : 0;
   displayMaterial.userData.baseMap = baseMap;
   displayMaterial.userData.safeDisplayTextureSource = safeMap ? baseMap : null;
   displayMaterial.userData.safeDisplayMap = safeMap;
   displayMaterial.userData.baseMetalness = source.metalness ?? 0;
   applyBreakShader(displayMaterial);
+  preserveCutout(displayMaterial,source,state.useTexture);
   return displayMaterial;
 }
 
@@ -10628,7 +10735,11 @@ varying vec3 vBreakModelPosition;`
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-vec4 breakWorldPosition = modelMatrix * vec4(transformed, 1.0);
+vec4 breakWorldPosition = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  breakWorldPosition = instanceMatrix * breakWorldPosition;
+#endif
+breakWorldPosition = modelMatrix * breakWorldPosition;
 vBreakModelPosition = (uBreakRootInverse * breakWorldPosition).xyz;`
       );
     shader.fragmentShader = shader.fragmentShader
@@ -10654,11 +10765,6 @@ float particleizeModelOrder(vec3 p) {
   float band = breakHash(floor(p * 7.0));
   return clamp(verticalOrder * 0.7 + radial * 0.12 + band * 0.18 - 0.04, 0.0, 1.0);
 }`
-      )
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-diffuseColor.a = opacity;`
       )
       .replace(
         '#include <clipping_planes_fragment>',
@@ -10733,7 +10839,9 @@ function updateVisibleModelMaterials() {
       material.metalness = Math.min(material.userData.baseMetalness ?? 0, 0.25) * (1 - whiteAmount * 0.85);
       material.emissive.copy(particleizeMode ? new THREE.Color(0x000000) : whiteColor);
       material.emissiveIntensity = particleizeMode ? 0 : 0.025 + whiteAmount * 0.08;
-      const nextMap = state.useTexture && whiteAmount <= 0.42
+      const showColor = state.useTexture && whiteAmount <= 0.42;
+      if (material.userData.mapTint) material.userData.mapTint.value = showColor ? 1 : 0;
+      const nextMap = showColor || material.userData.baseAlphaTest > 0
         ? material.userData.safeDisplayMap || null
         : null;
       if (material.map !== nextMap) {
@@ -10789,11 +10897,12 @@ function createSamplingGeometryForMesh(mesh, useCurrentPose = false) {
     const vertex = new THREE.Vector3();
     mesh.skeleton?.update?.();
     for (let index = 0; index < position.count; index += 1) {
-      getSourceVertexWorldPosition(mesh, sourceVertexIndices[index], vertex);
+      if (mesh.isInstancedMesh) mesh.getVertexPosition(sourceVertexIndices[index], vertex);
+      else getSourceVertexWorldPosition(mesh, sourceVertexIndices[index], vertex);
       position.setXYZ(index, vertex.x, vertex.y, vertex.z);
     }
     position.needsUpdate = true;
-  } else {
+  } else if (!mesh.isInstancedMesh) {
     geometry.applyMatrix4(mesh.matrixWorld);
   }
 
@@ -10818,7 +10927,7 @@ function collectSampleMeshes(root, options = {}) {
   const box = new THREE.Box3();
 
   root.traverse((node) => {
-    if (!node.isMesh || !node.geometry?.attributes?.position) {
+    if (!node.isMesh || !node.geometry?.attributes?.position || (node.isInstancedMesh && !node.count)) {
       return;
     }
 
@@ -10835,26 +10944,28 @@ function collectSampleMeshes(root, options = {}) {
     geometry.computeVertexNormals();
     geometry.computeBoundingBox();
 
-    const area = triangleArea(geometry);
+    const instances = node.isInstancedMesh ? instanceDistribution(node,geometry) : null;
+    const area = instances ? instances.area : triangleArea(geometry);
     if (area <= 0 || !Number.isFinite(area)) {
       geometry.dispose();
       return;
     }
 
-    const meshBox = geometry.boundingBox.clone();
+    const meshBox = instances ? instances.box : geometry.boundingBox.clone();
     box.union(meshBox);
-    const samplingMesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
-    const sampler = new MeshSurfaceSampler(samplingMesh).build();
+    const sampler = new MeshSurfaceSampler({geometry});
+    if (!instances) sampler.build();
     meshes.push({
       geometry,
       sampler,
+      instances,
       area,
       box: meshBox,
       center: meshBox.getCenter(new THREE.Vector3()),
       sourceMesh: node,
       sourceVertexIndices,
       faceMaterialIndices: createFaceMaterialIndices(geometry),
-      hasVertexColors: Boolean(geometry.attributes.color),
+      hasVertexColors: Boolean(geometry.attributes.color || node.instanceColor),
       materialSources: createMaterialSources(node.material)
     });
   });
@@ -10950,7 +11061,7 @@ function computeRobustSampleBox(meshes, rawBox, cleanupStrength = 0) {
 }
 
 function computeVertexPercentileBox(meshes, rawBox, cleanupStrength = 0) {
-  const totalVertices = meshes.reduce((sum, mesh) => sum + mesh.geometry.attributes.position.count, 0);
+  const totalVertices = meshes.reduce((sum, mesh) => sum + (mesh.instances?.vertexCount ?? mesh.geometry.attributes.position.count), 0);
   if (totalVertices < 128) {
     return null;
   }
@@ -10959,8 +11070,16 @@ function computeVertexPercentileBox(meshes, rawBox, cleanupStrength = 0) {
   const xs = [];
   const ys = [];
   const zs = [];
+  const worldVertex = new THREE.Vector3();
 
   meshes.forEach((mesh) => {
+    if (mesh.instances) {
+      for (let i = 0; i < mesh.instances.vertexCount; i += stride) {
+        mesh.instances.vertexAt(i,worldVertex);
+        xs.push(worldVertex.x);ys.push(worldVertex.y);zs.push(worldVertex.z);
+      }
+      return;
+    }
     const position = mesh.geometry.attributes.position;
     for (let index = 0; index < position.count; index += stride) {
       xs.push(position.getX(index));
@@ -11015,14 +11134,16 @@ function sampleRenderableSurface(
   let fallback = null;
 
   for (let attempt = 0; attempt < 72; attempt += 1) {
-    selected = pickWeightedMesh(weightedMeshes, Math.random());
-    faceIndex = selected.sampler.sampleFaceIndex();
+    selected = weightedMesh(weightedMeshes, Math.random());
+    faceIndex = selected.instances ? selected.instances.select() : selected.sampler.sampleFaceIndex();
+    if (faceIndex < 0) continue;
     sampleColor.set(1, 1, 1);
     sampleUV.set(0, 0);
     selected.sampler.sampleFace(faceIndex, samplePosition, sampleNormal, sampleColor, sampleUV);
     if (sampleBinding) {
       writeSurfaceSampleBinding(selected, faceIndex, samplePosition, sampleBinding);
     }
+    selected.instances?.place(samplePosition,sampleNormal,sampleColor);
 
     if (sampleBox && !sampleBox.containsPoint(samplePosition)) {
       continue;
@@ -11075,12 +11196,15 @@ function sampleRenderableSurface(
       sampleBinding.barycentric.copy(fallback.binding.barycentric);
     }
   } else {
-    selected = pickWeightedMesh(weightedMeshes, Math.random());
-    faceIndex = selected.sampler.sampleFaceIndex();
+    selected = weightedMesh(weightedMeshes, Math.random());
+    faceIndex = selected.instances ? selected.instances.select(Math.random,true) : selected.sampler.sampleFaceIndex();
+    sampleColor.set(1,1,1);
+    sampleUV.set(0,0);
     selected.sampler.sampleFace(faceIndex, samplePosition, sampleNormal, sampleColor, sampleUV);
     if (sampleBinding) {
       writeSurfaceSampleBinding(selected, faceIndex, samplePosition, sampleBinding);
     }
+    selected.instances?.place(samplePosition,sampleNormal,sampleColor);
     const materialSource = getFaceMaterialSource(selected, faceIndex);
     const materialSample = sampleOriginalColor(
       materialSource,
@@ -11106,7 +11230,7 @@ function writeSurfaceSampleBinding(meshInfo, faceIndex, samplePosition, sampleBi
   const b = (sampleBinding._b ||= new THREE.Vector3()).fromBufferAttribute(position, faceOffset + 1);
   const c = (sampleBinding._c ||= new THREE.Vector3()).fromBufferAttribute(position, faceOffset + 2);
   sampleBinding.meshIndex = meshInfo.animationIndex ?? 0;
-  sampleBinding.faceIndex = faceIndex;
+  sampleBinding.faceIndex = meshInfo.instances ? meshInfo.instances.key(faceIndex) : faceIndex;
   sampleBinding.barycentric ||= new THREE.Vector3();
   THREE.Triangle.getBarycoord(samplePosition, a, b, c, sampleBinding.barycentric);
   if (
@@ -11490,15 +11614,6 @@ function triangleArea(geometry) {
   }
 
   return area;
-}
-
-function pickWeightedMesh(meshes, value) {
-  for (const mesh of meshes) {
-    if (value <= mesh.cumulative) {
-      return mesh;
-    }
-  }
-  return meshes[meshes.length - 1];
 }
 
 function createSamplerUvTarget() {
@@ -18580,7 +18695,7 @@ function ensureStudioOperatorRuntime() {
 
 function executeStudioOperatorGraphFrame(options = {}) {
   const runtime = ensureStudioOperatorRuntime();
-  const graph = captureOperatorGraphDocument();
+  const graph = options.variantGraph || captureOperatorGraphDocument();
   const scope = options.scope || 'viewport';
   const resourceTracker = new OperatorResourceTracker().beginFrame({
     scope,
@@ -18862,7 +18977,7 @@ async function saveProjectFromUi(saveAs = false) {
   }
 }
 
-async function openProjectFromUi(file = null) {
+async function openProjectFromUi(file = null, { startup = false } = {}) {
   file = file instanceof File ? file : null;
   if (projectOperation || undoHistory.restoring || modelingWorkspace?.busy()) return { ok: false, error: '正在处理工程，请稍后重试。' };
   if (fileDropBusy && !file) { const error='文件正在导入，请等待完成后打开其他工程。';setStatus(error);return {ok:false,error}; }
@@ -18879,7 +18994,7 @@ async function openProjectFromUi(file = null) {
   try {
     const filePath = file ? getLocalFilePath(file) : '';
     if (window.electronAPI?.openProject && (!file || filePath)) {
-      const result = await window.electronAPI.openProject(filePath ? {path:filePath} : undefined);
+      const result = await window.electronAPI.openProject(startup ? {startup:true} : filePath ? {path:filePath} : undefined);
       if (result?.canceled) {
         setStatus('Ready');
         return result;
@@ -18887,15 +19002,24 @@ async function openProjectFromUi(file = null) {
       if (!result?.ok) {
         throw new Error(result?.error || 'Project open failed');
       }
+      if(result.reel){
+        await openReel({document:result.reel,name:result.name});
+        setStatus('Ready');
+        return {ok:true,name:result.name};
+      }
       // If validation/restoration fails, never reuse the newly selected path.
       studioSession.linked = null;
-      await applyProjectDocument(result.document, { name: result.name || 'project.pms', linked: true });
+      await applyProjectDocument(result.document, { name: result.name || 'project.pms', linked: true, prepareView:true });
       return result;
     }
 
     if(file){
+      if(/\.pmsreel$/i.test(file.name)){
+        await openReel([file]);setStatus('Ready');
+        return {ok:true,name:file.name};
+      }
       const document=JSON.parse((await file.text()).replace(/^\uFEFF/,''));
-      await applyProjectDocument(document, { name: file.name });
+      await applyProjectDocument(document, { name: file.name, prepareView:true });
       return {ok:true,name:file.name};
     }
     projectUi.input?.click();
@@ -19054,7 +19178,7 @@ async function setParticleSource(value) {
   return { ...particleSource };
 }
 
-async function applyProjectDocument(document, { name = '', linked = false, fromModel = false } = {}) {
+async function applyProjectDocument(document, { name = '', linked = false, fromModel = false, prepareView = false } = {}) {
   if (!fromModel && modelingWorkspace?.busy()) throw Error('建模镜头正在输出，请先取消或等待完成。');
   if (liveCompositeWorkspace?.getStats().exporting) throw new Error('实景合成正在渲染，请先取消或等待完成后打开工程。');
   validateProjectDocument(document);
@@ -19064,6 +19188,7 @@ async function applyProjectDocument(document, { name = '', linked = false, fromM
     studioSession.openModel(name, linked);
     window.document.querySelector('[data-workspace-mode="modeling"]').click();
     syncProjectName();
+    if(prepareView)await modelingWorkspace.prepareView();
     return true;
   }
   const project = document.scene;
@@ -19215,7 +19340,7 @@ function validateProjectDocument(document) {
 
 function getProjectSuggestedName() {
   const scope = activeProjectScope();
-  if (scope === 'modeling' && !studioSession.names.modeling) return MODEL_PRESETS[modelingWorkspace.getDocument().preset] + '_建模';
+  if (scope === 'modeling' && !studioSession.names.modeling) return '未命名建模工程';
   const base = studioSession.names[scope] || currentLabel || 'particle-project';
   return String(base)
     .replace(/\.pms$/i, '')
@@ -20556,6 +20681,7 @@ function renderStudioSample(timeSeconds, dissolve, cameraTimeSeconds, frameOptio
     }
     const renderCamera = configureOutputCamera(outputFrameCamera, exportResolution.aspect, cameraFrameTime);
     executeStudioOperatorGraphFrame({
+      variantGraph: frameOptions.variantGraph,
       scope: frameOptions.useCurrentFlowPhase && independentFeedback(operatorGraphDocument)?.params.timeSource !== 'timeline'
         ? (cameraViewLocked ? 'camera-view' : 'viewport') : 'export-frame',
       elapsedSeconds: frameOptions.useCurrentFlowPhase ? undefined : timeSeconds,
@@ -20700,6 +20826,11 @@ function measureDeformedModelBox(root) {
     if (!node.isMesh || node.userData.generatedSolidCap || !position?.count) {
       return;
     }
+    if (node.isInstancedMesh) {
+      node.computeBoundingBox();
+      if (node.boundingBox) box.union(node.boundingBox.clone().applyMatrix4(node.matrixWorld));
+      return;
+    }
     node.skeleton?.update?.();
     const stride = Math.max(1, Math.floor(position.count / 12000));
     for (let index = 0; index < position.count; index += stride) {
@@ -20778,7 +20909,7 @@ async function runStudioAutomation(method, params = {}) {
     }
     return sceneCatalog();
   }
-  if (method === 'scene_read') return modelingWorkspace.readScene();
+  if (method === 'scene_read') return modelingWorkspace.readScene(params);
   if (method === 'scene_progress')return modelingWorkspace.progress(params.ticket);
   if (method === 'scene_cancel')return modelingWorkspace.cancelJob(params.ticket);
   if (modelingWorkspace?.busy() || projectOperation || undoHistory.restoring || fileDropBusy || liveCompositeWorkspace?.getStats().exporting) {
@@ -20871,6 +21002,9 @@ async function runStudioAutomation(method, params = {}) {
 }
 
 window.particleStudio = {
+  ...(urlParams.get('reelBatch')==='1'&&window.electronAPI?.reelBatchInput?{
+    renderReelBatch:async()=> (await import('./ui/reel-render.js')).renderReelBatch()
+  }:{}),
   automation: runStudioAutomation,
   isReady: isStudioReady,
   renderFrame: renderStudioFrame,
@@ -22265,7 +22399,7 @@ const fileDropUi=installFileDrop({
     if(projectOperation||fileDropBusy||!initialModelReady||undoHistory.restoring||controlsUi.exportMov.disabled||modelingWorkspace?.busy()||liveCompositeWorkspace?.getStats().exporting)return '正在加载、导入或导出，请等待完成后再拖入。';
     if(dropZoneKind(target)==='world')return 'HDR / EXR → 环境灯光；PMS → 打开工程';
     if(dropZoneKind(target)==='morph')return '模型 → 变形目标；PMS → 打开工程';
-    if(document.body.dataset.workspaceView==='modeling')return 'SVG → 可编辑轮廓；PMSKIT → 组件库；GLB → 添加动画\nJSON → 检查配方；PMS → 打开工程';
+    if(document.body.dataset.workspaceView==='modeling')return 'PMS → 打开工程；多份建模 PMS → 组片\nSVG → 轮廓；PMSKIT → 组件；GLB → 动画；JSON → 配方或试光表';
     if(document.body.dataset.workspaceView==='composite'){
       const card=target?.closest?.('.lc-node');
       if(card?.querySelector('.lc-node-head small')?.textContent==='MEDIA')return `图片 / 视频将替换：${card.querySelector('.lc-node-head strong').textContent}\n拖到空白处则作为新素材导入。`;
@@ -22280,6 +22414,12 @@ const fileDropUi=installFileDrop({
       if(projectOperation||!initialModelReady||undoHistory.restoring||controlsUi.exportMov.disabled||modelingWorkspace?.busy()||liveCompositeWorkspace?.getStats().exporting)throw new Error('正在加载或导出，请等待完成后再拖入文件。');
       const directoryNames=new Set(directories),metadata=files.map(file=>({name:file.name,isDirectory:directoryNames.has(file.name)}));
       for(const name of directories)if(!metadata.some(file=>file.name===name))metadata.push({name,isDirectory:true});
+      const projects=files.filter(file=>/\.pms$/i.test(file.name)).length;
+      if(openReel&&!directories.length&&((files.length===1&&/\.pmsreel$/i.test(files[0].name))||
+          (projects&&files.length>1&&files.every(file=>/\.(?:pms|wav|mp3|m4a|json)$/i.test(file.name))))){
+        await openReel(files);
+        lastFileDropResult={ok:true,mode:'reel',count:files.length};return;
+      }
       const workspace=document.body.dataset.workspaceView,plan=planFileDrop(metadata,{workspace,zone:dropZoneKind(target)});
       if(!plan.accepted.length)throw new Error(`没有可导入的文件。请拖入 PMS、模型、图片或视频，目录需先展开。${plan.rejected.length?' 未导入：'+plan.rejected.map(f=>f.name).join('、'):''}`);
       fileDropBusy=true;
@@ -22289,8 +22429,8 @@ const fileDropUi=installFileDrop({
         lastFileDropResult={ok,mode:'form-design',count:1,name:files[0].name};return;
       }
       if(plan.mode==='shot-plan'){
-        const ok=await modelingWorkspace.inspectPlanFile(files[0]);
-        lastFileDropResult={ok,mode:'shot-plan',count:1,name:files[0].name};
+        const result=await modelingWorkspace.inspectPlanFile(files[0]);
+        lastFileDropResult={...result,count:1,name:files[0].name};
         return;
       }
       if(plan.mode==='project'){

@@ -29,7 +29,7 @@ const download=async(name,file)=>{
   const p=page.waitForEvent('download');await btn(name);await (await p).saveAs(path.join(out,file));
 };
 const untilModel=o=>page.waitForFunction(id=>particleStudio.getModelingDocument().objects.some(o=>o.type===id),o);
-const choose=value=>el('#modelPreset').selectOption(value);
+const choose=template=>page.evaluate(id=>particleStudio.automation('scene_apply',id==='studio'?{blank:true}:{template:id}),template);
 const focus=()=>el('.mw-stage canvas').focus();
 page.on('pageerror',e=>{console.error(e);errors.push(e.message);});
 page.on('console',m=>{
@@ -42,7 +42,6 @@ try{
   await page.waitForFunction(()=>window.particleStudio?.isReady(),null,{timeout:90000});
   await el('[data-workspace-mode=modeling]').click();
   await page.waitForFunction(()=>particleStudio.getModelingStats().ready);
-  await choose('studio');
   assert.equal((await doc()).objects.length,0);
   await snapshot('01-empty');
   await btn('model-draw');
@@ -140,6 +139,11 @@ try{
   const printed=(await doc()).objects.at(-1);
   assert.equal(printed.graphic.layers.length,4);assert.equal(printed.graphic.caption,'A1');
   await btn('model-tab-light');await btn('forge-add-spot');
+  // A just-added lamp is already open. Closing and reopening the actual
+  // details element must leave the fixture and its projector editable.
+  assert(await field('投影图案').isVisible());
+  await el('.forge-fixture summary').click();
+  assert(!await field('投影图案').isVisible());
   await el('.forge-fixture summary').click();
   await field('投影图案').selectOption(printed.id);
   assert.equal((await doc()).fixtures[0].gobo,printed.id);
@@ -170,7 +174,7 @@ try{
   await btn('model-shot');await btn('model-tab-light');
   await field('渲染方式').selectOption('physical');
   await btn('forge-add-panel');
-  await el('.forge-fixture summary').click();
+  assert(await field('亮度').isVisible());
   await update(field('亮度'),1.7);assert.equal((await doc()).fixtures[0].power,1.7);
   await btn('model-light-study');
   const proof=el('.shot-proof img');await proof.waitFor({state:'visible',timeout:40000});

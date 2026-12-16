@@ -4,7 +4,8 @@ export function installFileDrop({describe,onDrop}) {
   label.textContent='松开鼠标导入文件';overlay.append(label,hint);document.body.append(overlay);
   let depth=0,busy=false,wasInert=false,highlight=null;
   const app=document.querySelector('#app');
-  const hasFiles=event=>Array.from(event.dataTransfer?.types||[]).includes('Files');
+  const hasFiles=event=>!event.target.closest?.('.effect-shelf[open],.reel-panel[open],.light-study[open]')&&
+    Array.from(event.dataTransfer?.types||[]).includes('Files');
   const reset=()=>{depth=0;overlay.hidden=!busy;highlight?.classList.remove('file-drop-target');highlight=null;document.querySelectorAll('.drop-zone.dragging').forEach(element=>element.classList.remove('dragging'));};
   const highlightTarget=target=>{const candidate=target?.closest?.('.lc-node,#dropZone,#worldDropZone,#morphTargetDropZone');const next=candidate?.matches('.lc-node')&&candidate.querySelector('.lc-node-head small')?.textContent!=='MEDIA'?null:candidate;if(next===highlight)return;highlight?.classList.remove('file-drop-target');highlight=next;highlight?.classList.add('file-drop-target');};
   document.addEventListener('dragenter',event=>{if(!hasFiles(event))return;event.preventDefault();event.stopPropagation();depth++;overlay.hidden=false;hint.textContent=describe(event.target);},true);

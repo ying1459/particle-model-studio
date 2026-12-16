@@ -74,7 +74,7 @@ try{
   checks.push('Open a multi-kit production .pms through the file input and play twice');
   await btn('model-first');
   await nextFrame();
-  assert.equal(await el('#modelPreset option:checked').textContent(),'自建场景');
+  assert.equal(await el('#modelPreset').count(),0,'no implicit template selector');
   await el('.mw-stage canvas').focus();
   await page.keyboard.press('Control+f');
   await field('搜索部件').fill('瓷面滑道');

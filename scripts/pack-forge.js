@@ -27,6 +27,7 @@ const version=JSON.parse(await readFile(source('package.json'),'utf8')).version;
 const exe='Particle-Model-Studio-'+version+'-Windows-x64-Lite.exe';
 const zipName='Particle-Studio-'+version+'-Windows-x64-Toolkit.zip';
 const tool='AI镜头工具包';
+const directorName='Particle-Model-Studio-'+version+'-Director.zip';
 const sample='示范工程';
 const artifacts=new Set(['plan.json','scene.pms','frame.png','proof.png','result.json','model.glb',
   'components.pmskit','dynamics.json','looks.json','looks.png','shot.mp4']);
@@ -79,7 +80,8 @@ async function generate(){
     await mkdir(inRelease('复核'));
     for(const name of study)await copy(path.join(path.resolve(reference),name),'复核/'+name);
   }
-  await copy(source('docs/releases/v'+version+'-local.md'),'01_验证记录.md');
+  const notes=await readFile(source('docs/releases/v'+version+'-local.md'),'utf8');
+  await write('01_验证记录.md',notes.replaceAll('](../',']('+tool+'/docs/'));
   await write('02_质检.json',JSON.stringify(checked,null,2)+'\n');
   await packCapabilities(release);
   await write('00_开始.html',doc.replaceAll('__VERSION__',version).replace('__STUDIO__',()=>data));
@@ -87,7 +89,7 @@ async function generate(){
 }
 async function bundle(){
   await verifyApp();
-  for(const file of [zipName,'SHA256SUMS.txt','SHA256-下载校验.txt'])assert(!existsSync(inRelease(file)),file+' exists');
+  for(const file of [zipName,directorName,'SHA256SUMS-'+version+'.txt','SHA256SUMS.txt','SHA256-下载校验.txt'])assert(!existsSync(inRelease(file)),file+' exists');
   const files=[exe,'00_开始.html','01_验证记录.md','02_质检.json','03_能力核对.html'];
   for(const item of collection){
     const prefix=sample+'/'+item.dir+'/';
@@ -141,12 +143,18 @@ async function bundle(){
       {compress:!(/\.(exe|mp4|png)$/i.test(name))});
   }
   zip.end();await done;
-  const hashes=[sums.find(s=>s.endsWith(exe)),(await sha(zipName))+'  '+zipName];
+  // One audited input list for both distributions. Existing desktop users
+  // can fetch the offline CLI/MCP tools without any example video or EXE.
+  const director=new ZipFile();
+  const toolsDone=pipeline(director.outputStream,createWriteStream(inRelease(directorName),{flags:'wx'}));
+  for(const name of files)if(name.startsWith(tool+'/'))director.addFile(inRelease(name),name);
+  director.end();await toolsDone;
+  const hashes=[sums.find(s=>s.endsWith(exe)),(await sha(zipName))+'  '+zipName,(await sha(directorName))+'  '+directorName];
   await write('SHA256-下载校验.txt',hashes.join('\n')+'\n');
   const setup=exe.replace('-Lite.exe','-Setup.exe');
   if(existsSync(inRelease(setup))){
     assert((await lstat(inRelease(setup))).isFile());
-    const published=[hashes[0],(await sha(setup))+'  '+setup,hashes[1]];
+    const published=[hashes[0],(await sha(setup))+'  '+setup,...hashes.slice(1)];
     await write('SHA256SUMS-'+version+'.txt',published.join('\n')+'\n');
   }
   console.log(JSON.stringify({zipName,bytes:(await lstat(inRelease(zipName))).size,files:files.length+1,hashes}));

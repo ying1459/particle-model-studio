@@ -1,28 +1,21 @@
 import * as THREE from 'three';
+import { solarAir } from './day-atmosphere.js';
+import { updateShade } from './weather-shade.js';
+import { airUniforms,updateAir } from './height-atmosphere.js';
 import { VOLUME_LIMIT } from '../core/surface-response.js';
+
+import { createDensity, volumeDensity } from './volume-density.js';
 
 // Local media are integrated to the nearest opaque surface in camera space.
 // The same spot/sun shadow maps used for the walls attenuate in-scattering.
-function noiseTexture(){
-  const n=48,data=new Uint8Array(n*n*n*4);
-  let seed=7121;
-  for(let i=0;i<data.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;data[i]=seed>>>24;}
-  const t=new THREE.Data3DTexture(data,n,n,n);
-  t.minFilter=t.magFilter=THREE.LinearFilter;
-  t.wrapS=t.wrapT=t.wrapR=THREE.RepeatWrapping;t.needsUpdate=true;
-  return t;
-}
-const shader=`
+const media=volumeDensity+`
   #include <packing>
-  uniform highp sampler3D uTurbulence;
   uniform sampler2D uSpotDepth,uKeyDepth,uDepth;
   uniform mat4 uViewToScene,uInverse,uSpotClip,uKeyClip;
   uniform vec4 uBeam,uSource,uKey;
   uniform vec3 uLamp,uSkyFill,uBeamAxis;
-  uniform float uSoft,uClock;
-  uniform mat4 uVolumes[${VOLUME_LIMIT}];
-  uniform vec4 uParams[${VOLUME_LIMIT}],uMedia[${VOLUME_LIMIT}],uFogColor[${VOLUME_LIMIT}];
-  uniform int uCount,uSteps;
+  uniform float uSoft;
+  uniform int uSteps;
   varying vec2 v;
   float henyey(float mu,float g){
     float q=1.+g*g-2.*g*mu;
@@ -35,12 +28,17 @@ const shader=`
     float d=unpackRGBAToDepth(texture2D(image,uv.xy));
     return smoothstep(-.0008,.0001,d-uv.z);
   }
+  vec3 spotRadiance(vec3 p,vec3 direction,float anisotropy);
   vec3 illumination(vec3 p,vec3 direction,float anisotropy){
     vec3 total=uSkyFill;
     if(uKey.w>0.){
       float shadow=visibilityAt(uKeyDepth,uKeyClip,p);
       total+=vec3(.98,.98,1.)*shadow*uKey.w*henyey(dot(direction,uKey.xyz),anisotropy)*.105;
     }
+    return total+spotRadiance(p,direction,anisotropy);
+  }
+  vec3 spotRadiance(vec3 p,vec3 direction,float anisotropy){
+    vec3 total=vec3(0.);
     if(uBeam.w>0.){
       vec3 offset=uBeam.xyz-p;
       float dd=max(.02,dot(offset,offset));
@@ -54,20 +52,8 @@ const shader=`
     }
     return total;
   }
-  vec4 noise3(vec3 p){return texture(uTurbulence,(p+.5)/48.);}
-  float cloud(vec3 p,vec3 local,vec4 prm,vec4 media){
-    float shell=1.-dot(local,local);
-    if(shell<.0)return 0.;
-    float phase=uClock*media.x;
-    vec3 at=(p-vec3(phase,phase*.24,0.))*prm.y+vec3(media.w);
-    vec3 vortex=noise3(at*.81+phase*.23).rgb-.5;
-    at+=vortex*prm.w*1.45;
-    vec4 n=noise3(at);
-    float m=.54*n.r+.28*noise3(2.12*at+n.rgb*.83).g+
-        .13*noise3(4.32*at+vortex*1.3).b+.05*noise3(9.12*at).a;
-    float clump=m+.087*shell+.46*(prm.z-.5);
-    return prm.x*smoothstep(.024,.76,shell)*smoothstep(.433,.691,clump);
-  }
+`;
+const shader=media+`
   void main(){
     vec4 q=uInverse*vec4(v*2.-1.,texture2D(uDepth,v).x*2.-1.,1.);
     vec3 end=q.xyz/q.w;
@@ -96,11 +82,16 @@ const shader=`
         if(j>=uSteps||T<.007)break;
         vec3 p=eye+direction*t;
         vec3 local=ro+rd*t;
-        float rho=cloud(p,local,prm,media);
+        float rho=cloud(p,local,prm,media,uFogColor[i].w);
         if(rho>.0005){
           float ratio=exp(-stepT*rho);
           vec3 irradiance=illumination(p,direction,media.y);
           float inside=exp(-.14*rho*max(0.,1.-dot(local,local)));
+          float detail=uFogColor[i].w;
+          if(detail>.001){
+            float shade=noise3((p+uKey.xyz*2.3)*prm.y+media.w).r;
+            inside*=mix(1.,.69+.51*shade,detail);
+          }
           L+=T*(1.-ratio)*irradiance*inside*uFogColor[i].rgb*media.z;
           T*=ratio;
         }
@@ -110,34 +101,39 @@ const shader=`
     gl_FragColor=vec4(L,1.-T);
   }`;
 
-export function createLocalVolumes(){
+export function createLocalVolumes(daylight){
+  const daylightBuffer=new THREE.WebGLRenderTarget(2,2,{count:2,type:THREE.HalfFloatType,depthBuffer:false});
   const buffer=new THREE.WebGLRenderTarget(2,2,{type:THREE.HalfFloatType,depthBuffer:false});
   const quadScene=new THREE.Scene(),ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   const vec=()=>({value:new THREE.Vector3()}),four=()=>({value:new THREE.Vector4()});
   const mat=()=>({value:new THREE.Matrix4()});
-  const vectors=()=>({value:Array.from({length:VOLUME_LIMIT},()=>new THREE.Vector4())});
-  const U={uTurbulence:{value:noiseTexture()},uSpotDepth:{value:null},uKeyDepth:{value:null},uDepth:{value:null},
+  const density=createDensity();
+  const U={...daylight?.uniforms,...airUniforms(),uFar:{value:1},uWeatherShade:four(),...density.uniforms,uSpotDepth:{value:null},uKeyDepth:{value:null},uDepth:{value:null},
     uViewToScene:mat(),uInverse:mat(),uSpotClip:mat(),uKeyClip:mat(),
     uBeam:four(),uKey:four(),uSource:four(),uBeamAxis:vec(),uSkyFill:vec(),uLamp:vec(),
-    uSoft:{value:0},uClock:{value:0},uCount:{value:0},uSteps:{value:0},
-    uVolumes:{value:Array.from({length:VOLUME_LIMIT},()=>new THREE.Matrix4())},uParams:vectors(),uMedia:vectors(),uFogColor:vectors()};
+    uSoft:{value:0},uSteps:{value:0}};
   const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
     uniforms:U,depthTest:false,depthWrite:false,
     vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',fragmentShader:shader
   }));
+  const classic=quad.material;
+  const sunlit=new THREE.ShaderMaterial({uniforms:U,depthTest:false,depthWrite:false,
+    vertexShader:classic.vertexShader,fragmentShader:media+solarAir});
   quadScene.add(quad);
-  const pos=new THREE.Vector3(),size=pos.clone(),euler=new THREE.Euler(),quat=new THREE.Quaternion(),color=new THREE.Color();
-  function render(renderer,model,depth,camera,key,spot,time,width,height,output){
-    buffer.setSize(Math.ceil(width*.55),Math.ceil(height*.55));
-    const list=model.volumes.filter(e=>e.enabled&&e.density>0).sort((a,b)=>
-      pos.fromArray(a.position).distanceToSquared(camera.position)-pos.fromArray(b.position).distanceToSquared(camera.position));
-    U.uCount.value=list.length;U.uClock.value=time;U.uSteps.value=output?40:18;
-    for(const [i,o] of list.entries()){
-      euler.set(...o.rotation.map(THREE.MathUtils.degToRad));
-      U.uVolumes.value[i].compose(pos.fromArray(o.position),quat.setFromEuler(euler),size.fromArray(o.extent).multiplyScalar(.5)).invert();
-      U.uParams.value[i].set(o.density,o.billow,o.cover,o.turbulence);
-      U.uMedia.value[i].set(o.speed,o.phase,o.scatter,o.seed%47);
-      U.uFogColor.value[i].set(...color.set(o.color).toArray(),1);
+  const pos=new THREE.Vector3();
+  function render(renderer,model,depth,camera,key,spot,time,width,height,output,live=false){
+    const solar=!!model.daylight&&U.uSkyField?.value.w>0;
+    const dst=solar?daylightBuffer:buffer;
+    const scale=solar?(output?(width>2500?.74:.84):live?.42:.55):.55;
+    dst.setSize(Math.ceil(width*scale),Math.ceil(height*scale));
+    quad.material=solar?sunlit:classic;
+    density.update(model,time,solar?null:camera);
+    U.uSteps.value=output?40:18;
+    if(solar){
+      updateAir(U,camera,model,time);
+      updateShade(U.uWeatherShade,model,true,time);
+      U.uFar.value=camera.far;
+      U.uSteps.value=output?31:live?12:17;
     }
     U.uDepth.value=depth;
     U.uViewToScene.value.copy(camera.matrixWorld);U.uInverse.value.copy(camera.projectionMatrixInverse);
@@ -155,10 +151,14 @@ export function createLocalVolumes(){
       U.uSource.value.set(Math.cos(spot.angle),Math.cos(spot.angle*(1-spot.penumbra))+.00001,0,0);
       U.uSoft.value=spot.distance>0?spot.distance**-4:0;
     }
-    renderer.setRenderTarget(buffer);
+    renderer.setRenderTarget(dst);
     try{renderer.render(quadScene,ortho);}finally{renderer.setRenderTarget(null);}
-    return buffer.texture;
+    return solar?{scatter:dst.texture,transmission:dst.textures[1]}:dst.texture;
   }
-  function dispose(){quad.geometry.dispose();quad.material.dispose();U.uTurbulence.value.dispose();buffer.dispose();}
-  return {render,dispose};
+  function dispose(){quad.geometry.dispose();classic.dispose();sunlit.dispose();density.dispose();buffer.dispose();daylightBuffer.dispose();}
+  function queue(renderer){
+    quad.material=sunlit;
+    renderer.compile(quadScene,ortho);
+  }
+  return {render,queue,dispose};
 }

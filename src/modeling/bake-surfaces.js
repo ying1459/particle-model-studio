@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { weave,hasWeave } from './surfaces.js';
+import { pigmentLattice } from './pigment-lattice.js';
 import { patternProgram,getSurfacePattern } from './material-patterns.js';
 
 // r164 emits the internal Three.js UV selector 'channel' in this one
@@ -99,7 +100,9 @@ export function patternUV(raw,pattern,scale){
       }
     }
   }
-  g.deleteAttribute('color');
+  // Keep per-stone pigments; their range is normalized against the swatch
+  // in prepare(). A standard UV bake on its own would erase the mortar.
+  if(!raw.userData.courseCount)g.deleteAttribute('color');
   g.setAttribute('uv',new THREE.BufferAttribute(values,2));
   return g;
 }
@@ -129,7 +132,7 @@ export function createMaterialBake(renderer,selected=false){
   const geometries=new Map(),materials=new Map(),pigments=new WeakMap(),swatches=new Map();
   const camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   const uniforms={pig:{value:new THREE.Color()},span:{value:new THREE.Vector2()},
-    uPattern:{value:null},uSurface:{value:null},uStyle:{value:null},uTint:{value:null},uPivot:{value:null}};
+    uMineral:{value:pigmentLattice()},uPattern:{value:null},uSurface:{value:null},uStyle:{value:null},uTint:{value:null},uPivot:{value:null}};
   const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
     vertexShader:'varying vec2 pt;void main(){pt=uv;gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader,uniforms,depthTest:false,depthWrite:false
@@ -178,12 +181,20 @@ export function createMaterialBake(renderer,selected=false){
     const scale=new THREE.Vector3().setFromMatrixScale(world);
     const base=material.color.clone();
     if(pigment)base.multiply(pigment);
-    const maps=pattern&&pigment?swatch(pattern,base):null;
+    let peak=0;
+    if(!pigment&&pattern&&raw.userData.courseCount){
+      for(const value of raw.attributes.color.array)peak=Math.max(peak,value);
+    }
+    const maps=pattern&&(pigment||peak)?swatch(pattern,base.clone().multiplyScalar(peak||1)):null;
     const geoKey=raw.uuid+(maps?':'+scale.toArray().map(v=>v.toFixed(5)).join('/'):'');
     let g=geometries.get(geoKey);
     if(!g){
       g=maps&&pattern.p.pattern!=='fabric'?patternUV(raw,pattern,scale):raw.clone();
       if(pigment)g.deleteAttribute('color');
+      if(peak&&maps){
+        const colors=g.attributes.color.array;
+        for(let i=0;i<colors.length;i++)colors[i]/=peak;
+      }
       if(!g.index&&g.attributes.position.count>=60)g=mergeVertices(g,1e-6);
       geometries.set(geoKey,g);
     }

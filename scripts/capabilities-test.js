@@ -9,8 +9,8 @@ test('scope inventory covers all reference positions without collapsing duplicat
   assert.equal(JSON.parse(await readFile('package.json','utf8')).version,auditVersion);
   assert.deepEqual(capabilityGroups.map(g=>g.count),[42,23,13,15,44,27,20,12,16,27,13,24,15,14,12,17,11]);
   assert.equal(new Set(capabilities.map(t=>t.id)).size,345);
-  assert.deepEqual(capabilityTotals(),{V:65,C:16,P:84,A:6,N:158,D:16});
-  assert.deepEqual(selectChecks('cloud shadow').map(t=>[t.id,t.state]),[['SH12','N'],['SK12','N']]);
+  assert.deepEqual(capabilityTotals(),{V:84,C:13,P:88,A:6,N:138,D:16});
+  assert.deepEqual(selectChecks('cloud shadow').map(t=>[t.id,t.state]),[['SH12','V'],['SK12','V']]);
 });
 test('code anchors and review materials are real; gaps never return fake evidence',async()=>{
   const cache=new Map();
@@ -25,11 +25,17 @@ test('code anchors and review materials are real; gaps never return fake evidenc
   }
 });
 test('terminology search separates approximations, read-only GLB support and unavailable features',()=>{
-  for(const [search,level] of [['SSGI','P'],['RT03','P'],['RT04','P'],['GE14','V'],['SK06','V'],['SK07','V'],['CA05','V'],['ssao','V'],['Pcss','V'],['DLSS','N'],['Lumen','N'],['xess','N'],['nanite','N'],['ddgi','N'],
+  for(const [search,level] of [['SSGI','P'],['RT03','P'],['RT04','P'],['GE14','V'],['SK06','V'],['SK07','V'],['CA05','V'],['ssao','V'],['Pcss','V'],['DLSS','N'],['LT06','V'],['LT10','P'],['Lumen','N'],['xess','N'],['nanite','N'],['ddgi','N'],
     ['clearcoat','A'],['WA03','P'],['WA05','V'],['fresnel','V'],['Hardware Ray Tracing','N'],['PBR (physical shading)','V'],['AN16','V'],['SH06','V'],['HRTF','N'],['GI','']]){
     const r=supportReport(search);
     if(level)assert(r.matches&&r.results.every(row=>row.state===level),search);
   }
+  for(const [tag,level] of [['kelvin','V'],['bent normal','V'],['rayleigh','V'],['mie','P'],['moss','P'],['csm','P'],['sky occlusion','V'],['taa','N']]){
+    const found=selectChecks(tag);
+    assert(found.length&&found.every(v=>v.state===level),tag);
+  }
+  assert.equal(selectChecks('地形雕刻')[0].state,'V');
+  assert.equal(selectChecks('积雪').find(c=>c.label==='积雪').state,'P');
   assert.equal(supportReport('Lumen').matches,1);
   assert.equal(supportReport('全局光照').matches,supportReport('GI').matches);
   assert(!selectChecks('gi').some(t=>t.state==='V'));

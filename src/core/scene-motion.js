@@ -1,5 +1,7 @@
 // Deterministic motion in metres and seconds. Shared by the editor, agent
 // previews, GLB baking and every sub-frame of final rendering.
+import { terrainGuide } from './elevation.js';
+import { cameraAim } from './world-layers.js';
 export const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 export const mix=(a,b,t)=>a+(b-a)*t;
 const smooth=t=>t*t*(3-2*t);
@@ -92,14 +94,16 @@ function trackCurve(o,rail) {
   const built={signature,length,sample};
   routeCache.set(o,built);return built;
 }
-export function guideSamples(rail,{start=0,end=1,count}) {
-  const track=trackCurve({position:[0,0,0]},rail);
+export function guideSamples(rail,along) {
+  const {start=0,end=1,count}=along,land=rail.type==='terrain';
+  const track=land?terrainGuide(rail,along):trackCurve({position:[0,0,0]},rail);
+  const dt=land?Math.max(.0001,.46*(end-start)/Math.max(1,count-1)):.001;
   return Array.from({length:count},(_,index)=>{
     const f=count>1?start+(end-start)*index/(count-1):start;
     const p=track.sample(f);
-    const a=track.sample(Math.max(0,f-.001)).position,b=track.sample(Math.min(1,f+.001)).position;
+    const a=track.sample(Math.max(0,f-dt)).position,b=track.sample(Math.min(1,f+dt)).position;
     const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
-    return {position:p.position,yaw:p.yaw,tilt:Math.atan2(dy,Math.hypot(dx,dz))};
+    return {position:p.position,yaw:land?Math.atan2(-dz,dx):p.yaw,tilt:Math.atan2(dy,Math.hypot(dx,dz))};
   });
 }
 function curve(object) {
@@ -206,7 +210,7 @@ export function shotAt(scene,time,actualAnchor=null) {
   const {keys=[],follow,ease}=scene.camera||{};
   const drift=scene.travel*(time/scene.duration-.5);
   let position=[drift,scene.cameraHeight,scene.distance];
-  let target=[drift,scene.environment?scene.cameraHeight-scene.distance*.021:.72,0],fov=scene.fov;
+  let target=[drift,cameraAim(scene),0],fov=scene.fov;
   if(keys.length) {
     const i=Math.max(0,keys.findLastIndex(key=>key.time<=time));
     const a=keys[i],b=keys[i+1]||a;

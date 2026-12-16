@@ -9,6 +9,7 @@ import { walkPose, gaitWeight } from '../src/core/walk-cycle.js';
 import { MODEL_SIZES, modelingPreset, makeModelObject, normalizeModelingRecipe } from '../src/core/modeling-recipe.js';
 import { compactShotPlan, sceneCatalog, sceneSummary, applyShotPlan } from '../src/core/shot-director.js';
 import { validateAutomationRequest } from '../src/core/studio-automation.js';
+import { meshSelection } from '../src/core/scene-parts.js';
 import { inspectGlb, bakeActor, buildAsset } from '../src/modeling/glb-actor.js';
 import { buildObject, measureSubject, releasePart } from '../src/modeling/objects.js';
 import { readShotOptions, proofFrames, detailFrames } from '../automation/shot-runner.js';
@@ -44,11 +45,12 @@ test('typed catalog and distributed shot cards create ordinary reusable recipes'
   assert.deepEqual(apply(compactShotPlan(daylight)),daylight);
   assert.equal(blue.camera.keys.length,2);
   assert.equal(blue.duration,6);
-  assert.deepEqual(compactShotPlan(modelingPreset()),{template:'sunset'});
+  assert.deepEqual(compactShotPlan(modelingPreset()),{blank:true});
+  assert.deepEqual(compactShotPlan(modelingPreset('sunset')),{template:'sunset'});
 });
 
 test('sparse upserts and deletes preserve unrelated fields; one invalid part aborts the whole plan',()=>{
-  const old=modelingPreset(),json=JSON.stringify(old);
+  const old=modelingPreset('sunset'),json=JSON.stringify(old);
   const edited=apply({objects:[{id:'walk-a',bag:false,motion:{to:[1,1.19,.3]}},{id:'tree',type:'pine'}],
     remove:['bicycle'],select:'walk-a',set:{duration:8}},old);
   const newActor=edited.objects.find(o=>o.id==='walk-a');
@@ -214,6 +216,23 @@ test('glTF gate rejects unresolved resources; animation evaluation and baked mor
   part.asset=asset;part.setTransform(actor,0);part.update(actor,.5,{pace:1});
   releasePart(part);
   fixed.dispose();mesh.geometry.dispose();mesh.material.dispose();
+});
+
+test('explicit GLB groups have one pivot, reject partial/ambiguous bakes and preserve editor ordering',()=>{
+  const args=['--studio-shot',path.resolve('my.json'),'--studio-out',path.resolve('new'),'--studio-glb'];
+  const picked=readShotOptions([...args,'--studio-objects','b,a','--studio-origin','world']);
+  assert.deepEqual(picked.objects,['b','a']);assert.equal(picked.origin,'world');
+  const model={objects:['a','b','c','d'].map(id=>({id,visible:id!=='d'}))};
+  const group=meshSelection(model,picked.objects);
+  assert.equal(group.anchor,'base');assert.deepEqual(group.include.map(x=>x.id),['a','b']);
+  assert.equal(meshSelection(model,'c').anchor,'center');
+  assert.equal(meshSelection(model).anchor,'world');
+  for(const list of [['d'],['a','d'],['x'],['a','a'],[]])assert.throws(()=>meshSelection(model,list));
+  for(const flags of [['--studio-objects','a,b','--studio-selected'],['--studio-objects','a,a'],['--studio-origin','xyz'],['--studio-objects','a,,b']])
+    assert.throws(()=>readShotOptions([...args,...flags]));
+  for(const input of [{path:'file.mp4',objects:['x']},{path:'file.mp4',origin:'base'},{path:'file.glb',objects:['x','x']},{path:'file.glb',objects:['x'],selectedOnly:true}])
+    assert.throws(()=>validateAutomationRequest('scene_export',input));
+  validateAutomationRequest('scene_export',{path:'a.glb',objects:['ok','b'],origin:'base'});
 });
 
 test('offline flags keep imports explicit, in bounds and outputs separate',()=>{

@@ -9,6 +9,7 @@ export function heightOpticalDepth(y0,y1,length,base,height,density){
   return peak*length*(z<1e-5?1-.5*z:-Math.expm1(-z)/z);
 }
 export const airUniforms=()=>({
+  uAirProfile:{value:new THREE.Vector2()},uAirSpan:{value:new THREE.Vector3()},
   uEyeToWorld:{value:new THREE.Matrix4()},
   uMist:{value:new THREE.Vector4()},uAir:{value:new THREE.Vector4()},
   uSky:{value:new THREE.Color()},uSkyMode:{value:0},
@@ -17,6 +18,8 @@ export const airUniforms=()=>({
 export function updateAir(u,camera,model,time){
   const rad=Math.PI/180,yaw=model.moonYaw*rad,angle=model.moonElevation*rad;
   u.uEyeToWorld.value.copy(camera.matrixWorld);
+  u.uAirProfile.value.set(model.airCurve??1,model.airBanks||0);
+  u.uAirSpan.value.set(model.airStart??0,model.airReach??250,model.airSky??1);
   u.uMist.value.set(model.airDensity,model.airLevel,model.airHeight,model.airRipple);
   u.uAir.value.set(model.airScale,time*model.airSpeed,model.skyDepth,model.nightStars);
   u.uDisc.value.set(Math.sin(yaw)*Math.cos(angle),Math.sin(angle),-Math.cos(yaw)*Math.cos(angle),
@@ -28,6 +31,8 @@ export function updateAir(u,camera,model,time){
 
 export const aerialShader=`
   uniform mat4 uEyeToWorld;
+  uniform vec3 uAirSpan;
+  uniform vec2 uAirProfile;
   uniform vec4 uMist,uAir,uDisc;
   uniform vec3 uSky;
   uniform float uSkyMode,uMoonGain;
@@ -92,7 +97,8 @@ export const aerialShader=`
     vec3 origin=uEyeToWorld[3].xyz;
     float depth=eyeDepth(v);
     bool farSky=depth>=uClip.y*.97;
-    float endT=min(250.,depth*length(eye)/max(.0001,-eye.z));
+    float endT=clamp(depth*length(eye)/max(.0001,-eye.z)-uAirSpan.x,0.,uAirSpan.y);
+    origin+=d*uAirSpan.x;
     float moonFalloff=uDisc.w>.00001?exp(-distance(d,uDisc.xyz)*4.):0.;
     vec3 haze=mix(uSky*vec3(1.8,2.12,2.29)+vec3(.012,.029,.033),vec3(.37,.24,.156),.35*moonFalloff*uMoonGain);
     vec3 extra=vec3(0.);
@@ -114,7 +120,21 @@ export const aerialShader=`
     float z=abs(finish-origin.y)/h;
     float peak=uMist.x*exp(clamp((base-min(origin.y,finish))/h,-24.,12.));
     float optical=peak*endT*(z<.0001?1.-z*.5:(1.-exp(-z))/max(.00001,z));
-    float opacity=1.-exp(-min(16.,optical));
+    // A unit-power ramp is the physical integral. A higher power keeps
+    // shallow subjects clear. Vary the optical path in world space so that
+    // near ridges do not turn into a single unbroken wall of blue.
+    if(uAirProfile.x!=1.)optical*=pow(max(.00001,endT*.01),uAirProfile.x-1.);
+    if(uAirProfile.y>0.&&!farSky){
+      vec3 at=origin+d*endT;
+      vec2 uv=(at.xz+vec2(at.y*.33,at.y*.7)-vec2(uAir.y,0.))/uAir.x;
+      float banks=airFractal(uv*1.37+vec2(7.36,8.17));
+      float filaments=airFractal(uv*4.1+banks*1.14+vec2(2.7,3.4));
+      float patchiness=1.96*(banks-.49)+.9*(filaments-.52);
+      float amount=uAirProfile.y*smoothstep(0.,36.,endT);
+      optical*=exp(amount*2.25*patchiness);
+      haze*=max(.32,1.+amount*.68*patchiness);
+    }
+    float opacity=(1.-exp(-min(16.,optical)))*(farSky?uAirSpan.z:1.);
     float brightness=clamp(1.+fluff*uMist.w*.94,.36,1.75);
     haze*=brightness*(.58+.45*smoothstep(-.34,.02,d.y));
     return mix(raw,haze,opacity)+extra*(1.-opacity*.75);

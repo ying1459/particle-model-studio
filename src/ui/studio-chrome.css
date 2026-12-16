@@ -411,6 +411,15 @@ body.workspace-layout .studio-time-scroll .timeline-marker {cursor:ew-resize}
 .studio-project strong {font-size:11px;line-height:18px;flex:none;padding-inline:5px;border-radius:3px;background:#1c2e43;color:#a3ccff;font-weight:500}
 .studio-project[data-scope=gesture] strong {color:#ffcb91;background:#433121}
 .studio-project[data-scope=modeling] strong {color:#a4e7d2;background:#20403e}
+body.workspace-layout .studio-actions .studio-quick-action {padding-inline:8px;color:#c5d6e4;border-color:#344050}
+body.workspace-layout .studio-actions .studio-quick-action[hidden]{display:none}
+body.workspace-layout .studio-quick-action.has-changes{position:relative}
+body.workspace-layout .studio-quick-action.has-changes:after{content:'';position:absolute;background:#ffc179;border-radius:50%;width:6px;height:6px;right:-2px;top:-2px}
+body.workspace-layout .shot-proof nav button[aria-pressed=true]{color:#a7ecdb;background:#1c403b;border-color:#3a6861}
+@media(max-width:1410px){
+  body.workspace-layout .studio-actions .studio-quick-action {padding-inline:5px}
+  .studio-quick-action span{display:none}
+}
 body.workspace-layout .workspace-tool[aria-pressed=true] {color:var(--studio-blue);background:#1b3554}
 @media(max-width:1060px) {
   body.workspace-layout .workspace-topbar {gap:4px}

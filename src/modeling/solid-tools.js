@@ -1,3 +1,4 @@
+import { makeCourses } from './courses.js';
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { beveledSolid } from './bevel-solid.js';
@@ -109,7 +110,15 @@ function skin({outer,holes},frames,revolve,closeEnds) {
 
 export function buildSolid(o){
   const regions=regionData(o);
-  if(o.type==='extrude')return beveledSolid(o,regions);
+  if(o.type==='extrude'){
+    const base=beveledSolid(o,regions);
+    const result=o.courses?makeCourses(o,regions,base):base;
+    // Affine lean measured from local y=0. Scaling height later need not
+    // move the top in depth, so a component can change pitch about a sill.
+    if(o.rake)result.applyMatrix4(new THREE.Matrix4().set(
+      1,0,0,0, 0,1,0,0, 0,o.rake,1,0, 0,0,0,1));
+    return result;
+  }
   const turn=o.type==='revolve';
   const frames=turn?turnFrames(o.shape):railFrames(o);
   const chunks=regions.map(region=>skin(region,frames,turn,!turn||o.shape<360));

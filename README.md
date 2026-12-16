@@ -1,8 +1,18 @@
 # Particle Model Studio · 粒子模型工作室
 
-**Windows x64 · v1.5.1**　用同一份可编辑工程做三维建模、粒子动画和实景合成。可以手动调，也可以让 AI 通过 CLI / MCP 读工程、改参数、看渲染结果，再接着改。
+**Windows x64 · v1.9.0**　从空白工程搭建三维场景，调整日光、材质和云雾，再把选中的部件转成粒子。建模、动画和实景合成都可以在本机完成，也可通过 CLI / MCP 让 AI 读取工程、试调参数和检查渲染结果。
 
-[**下载完整工具包 ZIP**](https://github.com/ying1459/particle-model-studio/releases/download/v1.5.1/Particle-Studio-1.5.1-Windows-x64-Toolkit.zip) · [安装版 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.5.1/Particle-Model-Studio-1.5.1-Windows-x64-Setup.exe) · [便携 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.5.1/Particle-Model-Studio-1.5.1-Windows-x64-Lite.exe) · [SHA-256](https://github.com/ying1459/particle-model-studio/releases/download/v1.5.1/SHA256SUMS-1.5.1.txt) · [更新说明](docs/releases/v1.5.1.md)
+[**完整工具包 ZIP**](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Studio-1.9.0-Windows-x64-Toolkit.zip) · [安装版 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Model-Studio-1.9.0-Windows-x64-Setup.exe) · [便携版 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Model-Studio-1.9.0-Windows-x64-Lite.exe) · [AI 工具 ZIP](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Model-Studio-1.9.0-Director.zip) · [SHA-256](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/SHA256SUMS-1.9.0.txt) · [更新说明](docs/releases/v1.9.0.md)
+
+## 在同一帧挑选光照
+
+![1.9.0 同帧试光：同一面带拱洞的石墙，从四个光向检查真实投影和材质](docs/images/daylight-1.9.0.png)
+
+1. **Ctrl+N → 空白建模工程**。把工具包中 `AI镜头工具包/examples/forge/` 下的 [daylight-wall.json](examples/forge/daylight-wall.json) 拖进建模区，检查后点击「应用镜头」。这份配方从空白开始，请先保存当前作品。
+2. 拖入同目录的 [daylight-angles.json](examples/forge/daylight-angles.json)。四格使用同一个机位，观察窗口内侧和地面的阴影。点击画面采用，**Ctrl+Z** 撤销；**Esc** 退出不修改。
+3. 想自己调，打开「环境 → 同帧试光」，选择色温、仰角或雾密度，输入区间生成多档对照。保存的参数可以直接交给 CLI 的 `--looks`，结果报告 `looks.json` 也能拖回软件。[日光与校样操作](docs/DAYLIGHT.md)
+
+## 把表面变成粒子
 
 ![《风蚀白瓷》第 119 帧，软件中的镜头节点与时间曲线](docs/images/ink-vessel-1.5.1.png)
 
@@ -23,12 +33,15 @@
 3. 在建模工作区按 **Ctrl+F** 找到滑道，查看它的下游引用，调整路径或支柱数，再用 **Ctrl+Z** 比较。想从更小的例子开始，可对照「05_参数风扇」和「06_三叶变体」。
 4. 保留 `scene.pms`，其中有参数、物体关系、模拟和机位。`model.glb` 是供其他软件使用的静态模型，`shot.mp4` 是可直接播放的成片。部分 `plan.json` 只记录相对上一版的修改。
 
-> 工具包包含 8 个工程、8 份 GLB、7 段视频、离线导览、能力核对表和 AI 镜头工具。**GitHub 的 Source code ZIP 是源码，不含桌面程序。** 本版 Windows 程序未做代码签名，请从[正式发布页](https://github.com/ying1459/particle-model-studio/releases/tag/v1.5.1)下载并核对哈希。
+> 完整工具包包含便携程序、8 个工程、8 份 GLB、7 段视频、离线导览、能力核对表和 AI 镜头工具。已安装编辑器的用户可以单独下载 AI 工具 ZIP。**GitHub 的 Source code ZIP 不含桌面程序。** Windows 程序未做代码签名，请从[正式发布页](https://github.com/ying1459/particle-model-studio/releases/tag/v1.9.0)下载并核对哈希。
 
 ## 选择创作入口
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
+| [绘制和组装](docs/MODELING.md) | 按 B 选择工作面，绘制造型并按尺寸贴靠。取件、拆分实例、选择多件导出或复制为粒子。 |
+| [生成地形与植被](docs/LANDFORMS.md) | 编辑高程和整地区，绘制道路，按坡度、高度和避让区分配草木、碎石与阵列。 |
+| [复用效果与组片](docs/PRODUCTION.md) | 在效果库对照参数，组合多个镜头、裁剪并添加配乐，保存为 `.pmsreel`。 |
 | [自己建模](docs/FORM_FORGE.md) | 从空白轮廓或 SVG 做带孔拉伸、旋转、扫掠。用 `.pmskit` 保存可调的组件，沿路径排布、承托和运动。 |
 | [做无模型粒子](docs/PARTICLE_P1.md) | Ctrl+N → 新建纯粒子场景 → 一缕青烟。可换点、球面或手绘线发射；[图谱](docs/PARTICLE_P0.md)支持多流群集、属性、力场和光丝。 |
 | [做交互式表面消散](docs/TOUCH_AND_OPTICS.md) | 建模 → 感应 → 开启感应，录制触点或按 I 进入沉浸。可切换风蚀、涡旋、飞流，独立调节表面复原与离面颗粒寿命。 |
@@ -60,10 +73,11 @@
 
 ### 离线生成一个新工程
 
-在完整工具包的 `AI镜头工具包` 目录使用 Node.js 执行；源码用户先在仓库根目录执行 `npm ci` 和 `npm run build`。输出目录须为新路径。
+在完整工具包的 `AI镜头工具包` 目录使用 Node.js 22+ 执行。只下载 AI 工具 ZIP 的用户可将便携版 EXE 放在该文件夹旁边，或用 `--app "程序完整路径"` 指定桌面程序。源码用户先在仓库根目录执行 `npm ci` 和 `npm run build`。输出目录须为新路径。
 
 ```powershell
 node automation/director.js --support GI
+node automation/director.js "@examples/forge/daylight-wall.json" --looks examples/forge/daylight-angles.json --out "试光-01" --frames 1
 node automation/director.js "@examples/forge/fan.json" --kit examples/forge/rotor.pmskit --out "叶轮-01" --glb
 node automation/director.js --links "叶轮-01/scene.pms" wheel
 ```
@@ -111,6 +125,12 @@ node automation/director.js --links "叶轮-01/scene.pms" wheel
 - 建模面向参数化场景与镜头，不是通用拓扑编辑器。内置行人适合中远景；水面基于高度场，入水用球形代理，光纹为近似效果。NeDO 是可选的本地布料求解辅助，不等于完整 CUDA 模拟器。
 - 自定义粒子图谱尚无完整运动快照和任意跳帧重放。AI 接口也未开放所有工作区的任意写入。复杂场景、长时 4K 导出和跨显卡逐像素一致性请以实测为准。
 
+## 从 1.5.1 升级
+
+- **建模**：首次进入是空工作区。地形、石材铺砌、分区散布、接地风化和雾体可分别编辑。旧场景的读取入口仍保留。
+- **光影**：日光传输用静态遮挡、天光采样和一次间接光改善背光面。它是实时近似，不是完整路径追踪。播放时可降低预览负载，暂停后逐步精修，电影模式每帧 4–32 个样本。
+- **交付**：单镜头 MP4 无声，配乐请用组片。静态 GLB 只保留几何和可烘焙的表面，地表覆盖需要查看器支持 `EXT_mesh_gpu_instancing`。要继续改造型、雾、交互和动作，请保留 `.pms`。新字段请用 1.9 或更新的程序编辑。
+
 ## 本地开发
 
 本版在 Windows x64、Node.js 24、npm 11 下验证。源码安装会下载 Electron 和 FFmpeg 等依赖。浏览器开发用 `npm run dev`；桌面文件、编码与实时自动化请在 Electron 中验证。
@@ -122,6 +142,9 @@ npm run electron
 
 ```powershell
 # 退出应用后，按需要串行执行
+npm run test:daylight
+npm run test:workbench
+npm run test:production
 npm run test:contact
 npm run test:forge
 npm run test:composite
@@ -136,11 +159,12 @@ npm run dist:win:release
 | `automation`、`examples` | CLI、MCP、离线镜头与可复用配方 |
 | `scripts`、`docs` | 测试、打包、操作手册和版本记录 |
 
-[打包、同机位对照与回归](docs/FORM_FORGE_DEVELOPMENT.md) · [本机验证记录](docs/releases/v1.5.1-local.md) · [提交问题或建议](https://github.com/ying1459/particle-model-studio/issues)
+[打包、同机位对照与回归](docs/FORM_FORGE_DEVELOPMENT.md) · [本机验证记录](docs/releases/v1.9.0-local.md) · [提交问题或建议](https://github.com/ying1459/particle-model-studio/issues)
 
 <details>
 <summary>历史版本与展示素材</summary>
 
+- [1.5.1 更新说明](docs/releases/v1.5.1.md) · [本机验证](docs/releases/v1.5.1-local.md)
 - [1.3.0 更新说明](docs/releases/v1.3.0.md) · [本机验证](docs/releases/v1.3.0-local.md)
 - [1.0.24 更新说明](docs/releases/v1.0.24.md) · [消散效果](docs/images/dissolve-1.0.24.png) · [历史验收](docs/WORKSPACE_ACCEPTANCE_2026-10-24.md)
 - [1.0.23 更新记录](docs/releases/v1.0.23.md) · [1.0.22 更新记录](docs/releases/v1.0.22.md) · [1.0.21 更新记录](docs/releases/v1.0.21.md)

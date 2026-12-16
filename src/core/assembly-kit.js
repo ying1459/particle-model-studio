@@ -1,3 +1,5 @@
+import { guideSamples } from './scene-motion.js';
+import { worldElevation, terrainSampler, measuredLandBudget } from './elevation.js';
 import { STATIC_TYPES, FABRICS, FORM_LIMITS, COMPONENT_LIMIT, checkFormEdit, formKeys,
   list, fields, num, partId, copiesOf, estimatePart, clothRows } from './form-tools.js';
 
@@ -5,7 +7,7 @@ export const KIT_FORMAT='pms-kit/1';
 const keys=['id','type','name','color','finish','visible','shape','scale','rotation','position',
   ...formKeys.filter(k=>!['source','params','sim','surface','collider','scatter','buoy','along'].includes(k))];
 const xyz={x:0,y:1,z:2};
-export const LINK_FIELD=/^(?:shape|bevel|endScale|twist|(?:position|rotation|scale)\.[xyz]|rail\.\d{1,2}\.[xyz]|repeat\.[01]\.(?:count|angle|(?:step|pivot)\.[xyz]))$/;
+export const LINK_FIELD=/^(?:shape|bevel|rake|courses\.(?:centerX|centerY|width|height|gap|relief|chamfer|lap|staggering|irregular|chip|variation|loss|seed)|endScale|twist|(?:position|rotation|scale)\.[xyz]|rail\.\d{1,2}\.[xyz]|repeat\.[01]\.(?:count|angle|(?:step|pivot)\.[xyz]))$/;
 const label=(v,fallback)=>String(v||fallback).trim().slice(0,40)||fallback;
 function validatePart(raw,make) {
   fields(raw,keys,'组件内部零件');
@@ -22,6 +24,7 @@ function validatePart(raw,make) {
 function writeField(obj,path,value){
   // No evaluation or arbitrary property traversal. Only known numeric leaves.
   if(!LINK_FIELD.test(path))throw Error('未知的组件绑定：'+path);
+  if(obj.type==='extrude'&&path==='rake')obj.rake??=0;
   const chain=path.split('.');
   let node=obj;
   for(const [i,token] of chain.entries()) {
@@ -92,6 +95,7 @@ export function normalizeDefinitions(data,make){
 }
 
 export function verifyBudget(model,make){
+  const land=measuredLandBudget(model.objects);
   let triangles=0,rigids=0,instances=0,physicsPoints=0,neuralPoints=0,surfaces=0,colliders=0;
   let graphics=0;
   for(const l of model.fixtures||[])if(l.gobo&&!model.objects.some(o=>o.id===l.gobo&&o.graphic))
@@ -107,8 +111,17 @@ export function verifyBudget(model,make){
     if(o.motion&&(o.type==='cushion'||o.sim?.pin==='free'))throw Error('自由落下的部件没有挂点，先取消路线或设置固定点。');
     if(o.along) {
       const rail=model.objects.find(r=>r.id===o.along.track);
-      if(!rail||rail.type!=='sweep'||rail.motion||rail.along||rail.repeat||rail.scatter||rail.buoy||o.motion)
-        throw Error(o.name+' 需要独立、静止的扫掠路径。');
+      if(!rail||!['sweep','terrain'].includes(rail.type)||rail.motion||rail.along||rail.repeat||rail.scatter||rail.buoy||o.motion)
+        throw Error(o.name+' 需要独立、静止的扫掠路径或地表路径。');
+      if(rail.type==='terrain')guideSamples(rail,o.along);
+      else if(o.along.path)throw Error('只有地形支持指定地表路径。');
+    }
+    if(o.scatter?.tile){
+      const tile=model.objects.find(r=>r.id===o.scatter.tile);
+      if(tile?.type!=='terrain'||o.motion||o.buoy)throw Error('贴地散布需要有效地形与静止部件。');
+      const sampler=terrainSampler(tile);
+      for(const x of [-1,1])for(const z of [-1,1])
+        worldElevation(tile,o.position[0]+x*o.scatter.spread[0],o.position[2]+z*o.scatter.spread[2],sampler);
     }
     if(o.buoy?.release==='ballistic'&&(o.type!=='sphere'||o.collider!=='sphere'||o.anchor!=='center'||
       Math.abs(o.scale[0]-o.scale[1])>1e-6||Math.abs(o.scale[2]-o.scale[1])>1e-6))
@@ -138,14 +151,17 @@ export function verifyBudget(model,make){
       surfaces++;
     }
   }
-  if(triangles>FORM_LIMITS.triangles||rigids>FORM_LIMITS.rigidParts||instances>16000)
-    throw Error('造型预算超限，请减少分段、零件或阵列数量（预估 '+triangles+' 个三角形）。');
+  // The descriptor library and runtime draw list have different costs.
+  // Reusing an existing component must not spend the definition budget
+  // twice; keep counting every expanded triangle and every copy.
+  if(triangles>FORM_LIMITS.triangles||rigids>FORM_LIMITS.drawParts||instances>16000)
+    throw Error('造型预算超限：面 '+triangles+'/'+FORM_LIMITS.triangles+' · 展开部件 '+rigids+'/'+FORM_LIMITS.drawParts+' · 实例 '+instances+'/16000。');
   if(physicsPoints>FORM_LIMITS.physicsPoints||neuralPoints>FORM_LIMITS.neuralPoints||colliders>24)
     throw Error('模拟预算超限，请减少网格或碰撞体。');
   if(graphics>24)throw Error('单个场景最多 24 个独立贴花源。请使用阵列重复。');
   if(surfaces>FORM_LIMITS.activeSurfaces)throw Error('每个工程最多 4 片独立水面。');
   const followers=model.objects.filter(o=>o.buoy);
-  return {rigids,instances,estimatedSolidTriangles:triangles,physicsPoints,neuralPoints,surfaces,colliders,graphics,
+  return {...land,rigids,instances,estimatedSolidTriangles:triangles,physicsPoints,neuralPoints,surfaces,colliders,graphics,
     fixtures:model.fixtures?.length||0,floaters:followers.reduce((n,o)=>n+copiesOf(o),0),
     released:followers.filter(o=>o.buoy.release==='ballistic').length};
 }

@@ -1,0 +1,6 @@
+[
+  {},
+  {"lightAngle": -72, "sunTilt": 20, "sunTemperature": 3500, "lightPower": 5.4, "fillPower": 1.25, "clouds": 0.34},
+  {"lightAngle": 48, "sunTilt": 26, "sunTemperature": 6300, "lightPower": 4.8, "fillPower": 1.5, "clouds": 0.57},
+  {"lightAngle": 139, "sunTilt": 22, "sunTemperature": 4500, "lightPower": 5.8, "fillPower": 1.55, "clouds": 0.45}
+]

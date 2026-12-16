@@ -1,3 +1,4 @@
+import { courseSettings,courseLayout } from './cladding.js';
 import { graphicData } from './graphic.js';
 import { materialSettings, supportsSurface } from './scene-look.js';
 import { profileRegions } from './profile-path.js';
@@ -33,7 +34,7 @@ export const DEFAULT_PROFILE={
   sweep:'M1 0A1 1 0 1 1 -1 0A1 1 0 1 1 1 0Z'
 };
 export const DEFAULT_RAIL=[[-.85,.25,0],[-.5,1,.24],[.14,1.18,.36],[.72,.8,-.1],[.94,.05,-.25]];
-export const FORM_LIMITS={copies:512,triangles:2400000,rigidParts:320,physicsPoints:5100,activeSurfaces:4,neuralPoints:324};
+export const FORM_LIMITS={copies:512,triangles:2400000,rigidParts:320,drawParts:480,physicsPoints:5100,activeSurfaces:4,neuralPoints:324};
 export const COMPONENT_LIMIT=32;
 export const partId=v=>typeof v==='string'&&/^[\w-]{1,80}$/.test(v);
 
@@ -116,7 +117,11 @@ export const SCATTER_FIELDS={
   size:['尺寸浮动',0,.8,.01,.17],clearance:['最小间隔',0,50,.01,.4]
 };
 export function scatterOptions(data) {
-  const params=options(data,SCATTER_FIELDS,['spread','tints','enabled'],'散布参数');
+  const params=options(data,SCATTER_FIELDS,['spread','tints','enabled','tile'],'散布参数');
+  if(data.tile!==undefined&&data.tile!==''){
+    if(!partId(data.tile))throw Error('请提供有效的散布地形 ID。');
+    params.tile=data.tile;
+  }
   params.spread=vec(data.spread||[5,0,4],200,'散布半径');
   if(params.spread.some(n=>n<0))throw Error('随机半径应为非负。');
   params.tints=list(data.tints||[],0,16,'配色').map(c=>{
@@ -143,13 +148,21 @@ export function regionData({profile,detail}) {
 }
 export function formData(type,p={},shape) {
   const o={};
+  if(p.courses!==undefined){
+    if(type!=='extrude')throw Error('实体铺砌需要轮廓拉伸。');
+    const value=courseSettings(p.courses);
+    if(value)o.courses=value;
+  }
   if(FORM_TYPES.includes(type)){
     o.profile=p.profile??DEFAULT_PROFILE[type];
     o.detail=num(p.detail??10,2,48,'曲线分段',true);
     const regions=regionData(o);
     if(type==='revolve'&&regions.some(r=>[r.outer,...r.holes].some(l=>l.some(([x])=>x< -1e-8))))
       throw Error('旋转截面的 X 为半径，必须大于或等于 0。');
-    if(type==='extrude')o.bevel=num(p.bevel??0,0,.5,'倒角');
+    if(type==='extrude'){
+      o.bevel=num(p.bevel??0,0,.5,'倒角');
+      if(p.rake!==undefined)o.rake=num(p.rake,-8,8,'纵向倾斜');
+    }
     if(type==='sweep'){
       o.rail=list(p.rail??DEFAULT_RAIL,2,96,'空间路径').map(pt=>vec(pt,500,'路径点'));
       for(let i=1;i<o.rail.length;i++)if(Math.hypot(...o.rail[i].map((n,k)=>n-o.rail[i-1][k]))<.0001)
@@ -177,13 +190,24 @@ export function formData(type,p={},shape) {
   }
   if(p.along&&p.along.track!=='') {
     const a=p.along;
-    fields(a,['track','count','start','end','align','level','tints'],'沿线阵列');
+    fields(a,['track','count','start','end','align','level','tints','path','offset','size','spin','seed'],'沿线阵列');
     if(![...STATIC_TYPES,'assembly'].includes(type)||!partId(a.track))throw Error('沿线阵列需要造型和有效路径。');
     const start=num(a.start??0,0,1,'沿线起点');
     const align=a.align??'none';
     if(!['none','yaw','tangent','span'].includes(align))throw Error('沿线朝向无效。');
     const tints=scatterOptions({tints:a.tints}).tints;
     o.along={track:a.track,count:num(a.count??8,1,256,'沿线数量',true),start,end:num(a.end??1,start,1,'沿线终点'),align,tints};
+    if(a.path!==undefined&&a.path!==''){
+      if(!partId(a.path))throw Error('请提供地表路径 ID。');
+      o.along.path=a.path;
+      o.along.offset=num(a.offset??0,-500,500,'路径侧移');
+    }else if(a.offset)throw Error('路径侧移需绑定地表路径。');
+    if(a.seed!==undefined||a.spin!==undefined||a.size!==undefined){
+      if(align==='span'&&(a.spin||a.size))throw Error('固定标高时请先清零随机尺寸和角度。');
+      o.along.seed=num(a.seed??1,1,99999,'阵列种子',true);
+      o.along.size=num(a.size??0,0,.8,'阵列尺寸浮动');
+      o.along.spin=num(a.spin??0,0,180,'阵列随机朝向');
+    }
     if(align==='span'){
       if(p.buoy?.water)throw Error('支撑阵列需要固定标高，请先取消水面跟随。');
       o.along.level=num(a.level??0,-500,500,'支撑标高');
@@ -228,14 +252,14 @@ export function formData(type,p={},shape) {
   return o;
 }
 
-export const formKeys=['anchor','graphic','along','scatter','buoy','pbr','profile','detail','bevel','rail','frame','smooth','twist','endScale','repeat','collider','source','params','sim','surface'];
+export const formKeys=['courses','rake','anchor','graphic','along','scatter','buoy','pbr','profile','detail','bevel','rail','frame','smooth','twist','endScale','repeat','collider','source','params','sim','surface'];
 export function checkFormEdit(type,edit) {
   for(const field of formKeys){
     if(!Object.hasOwn(edit,field))continue;
     const ok=field==='anchor'?STATIC_TYPES.includes(type)&&type!=='sweep':field==='graphic'?['box','extrude'].includes(type):field==='pbr'?supportsSurface({type}):['profile','detail'].includes(field)?FORM_TYPES.includes(type):
       ['along','repeat','scatter','buoy'].includes(field)?[...STATIC_TYPES,'assembly'].includes(type):
       field==='collider'?STATIC_TYPES.includes(type):
-      field==='bevel'?type==='extrude':field==='sim'?FABRICS.includes(type):
+      ['bevel','courses','rake'].includes(field)?type==='extrude':field==='sim'?FABRICS.includes(type):
       field==='surface'?type==='water':['source','params'].includes(field)?type==='assembly':type==='sweep';
     if(!ok)throw Error(field+' 不适用于 '+type+'。');
   }
@@ -251,5 +275,6 @@ export function estimatePart(o){
     cost=n*(o.type==='extrude'?o.bevel?18:4:o.type==='revolve'?2*Math.max(6,Math.ceil(p/4))+2:
       2*(o.rail.length-1)*(o.smooth?o.detail:1)+2);
   }
+  if(o.courses)cost+=courseLayout(o,regionData(o)).faces;
   return cost*copiesOf(o);
 }

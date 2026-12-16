@@ -2,25 +2,35 @@ import * as THREE from 'three';
 import './neural-assets.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { isolateActorLight } from './glb-actor.js';
+import { shareStaticStreams,stableImageStreams } from './glb-streams.js';
+import { sampleEntrance } from './entrance-pupil.js';
 import { seedSequence, shutterSamples } from '../core/modeling-recipe.js';
 import { createIrradiance } from './irradiance.js';
+import { meshSelection } from '../core/scene-parts.js';
 import { createVisibilityCheck } from './visibility-check.js';
 import { createInkPress } from './ink-press.js';
 import { windVolume } from './wind-volume.js';
 import { createInteriorOptics } from './interior-optics.js';
 import { createWaterMirrors } from './water-patch.js';
-import { createShore } from './shore.js';
+import { createWorldLayers } from './shore.js';
+import { worldLayers, WORLD_DEFAULTS } from '../core/world-layers.js';
+import { WORKPLANES, snapCoordinate } from '../core/draft-tools.js';
+import { partBounds,frameBounds } from './part-bounds.js';
+import { createDrawingView } from './drawing-view.js';
+import { createWorkGrid } from './work-grid.js';
 import { sampleShot } from '../core/shot-curves.js';
 import { shotAt, linkTracks } from '../core/scene-motion.js';
 import { createMaterialBake, portablePBR } from './bake-surfaces.js';
 import { bakeActor } from './glb-actor.js';
-import { buildObject, disposeTree, releasePart } from './objects.js';
+import { buildObject, disposeTree, releasePart, measurePart } from './objects.js';
 import { createDynamics, dynamicKey } from './dynamics.js';
 import { createLocalVolumes } from './local-volumes.js';
 import { createSurfaceResponse } from './surface-response.js';
 import { cacheStatus } from '../core/light-cache.js';
 import { createLightCache } from './light-cache.js';
 import { partSignature } from './scene-instances.js';
+import { createDayField } from './day-field.js';
 import { createPenumbra } from './penumbra.js';
 import { createLightStage } from './light-stage.js';
 
@@ -61,21 +71,21 @@ function willow() {
 function filmPass() {
   const scene=new THREE.Scene();
   const camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
-  const leaves=willow();
-  const uniforms={ image:{value:null},foliage:{value:leaves},opacity:{value:0},
+  let leaves;
+  const uniforms={ image:{value:null},foliage:{value:null},opacity:{value:0},grade:{value:false},
     settings:{value:new THREE.Vector4()},resolution:{value:new THREE.Vector2()} };
   const material=new THREE.ShaderMaterial({
     uniforms,depthTest:false,depthWrite:false,
     vertexShader:`varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}`,
     fragmentShader:`varying vec2 v;uniform sampler2D image,foliage;
-      uniform float opacity;uniform vec4 settings;uniform vec2 resolution;
+      uniform float opacity;uniform bool grade;uniform vec4 settings;uniform vec2 resolution;
       float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711056,.00583715))));}
       void main(){
         vec2 footprint=vec2(.68 / resolution.x,.7 / resolution.y)*clamp(resolution.x/1280.,1.,2.8);
         vec3 raw=texture2D(image,v).rgb;
         // Soft optical diffusion is strongest in distant mountains and lights,
         // not on object handles or the sharp foreground.
-        if (opacity>=0.) {
+        if (grade) {
           vec3 blur=(texture2D(image,v+footprint).rgb+texture2D(image,v-footprint).rgb+
               texture2D(image,v+vec2(-footprint.x,footprint.y)).rgb+
               texture2D(image,v+vec2(footprint.x,-footprint.y)).rgb)*.25;
@@ -106,13 +116,16 @@ function filmPass() {
     draw(renderer, target, recipe, time, shot) {
       uniforms.image.value=target.texture;
       uniforms.resolution.value.set(target.width,target.height);
-      uniforms.opacity.value=shot && recipe.environment ? recipe.branch : -1;
+      const layers=worldLayers(recipe);
+      uniforms.grade.value=shot&&layers.sky==='atmosphere';
+      uniforms.opacity.value=shot&&layers.foliage?recipe.branch:0;
+      if(uniforms.opacity.value>0)uniforms.foliage.value=leaves??=willow();
       uniforms.settings.value.set(recipe.exposure,Math.floor(time*recipe.fps),time*recipe.wind,
         recipe.travel*(time/recipe.duration-.5)*.022);
       renderer.setRenderTarget(null);
       renderer.render(scene,camera);
     },
-    dispose(){leaves.dispose();disposeTree(plane);}
+    dispose(){leaves?.dispose();disposeTree(plane);}
   };
 }
 
@@ -120,16 +133,21 @@ function filmPass() {
 function createAccumulator() {
   const buffer=new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType,depthBuffer:false});
   const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
-    uniforms:{ source:{value:null} },
+    uniforms:{ source:{value:null}, weight:{value:.25}, blend:{value:1} },
     depthTest:false,depthWrite:false,transparent:true,blending:THREE.AdditiveBlending,
     vertexShader:'varying vec2 coord;void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}',
-    fragmentShader:'varying vec2 coord;uniform sampler2D source;void main(){gl_FragColor=vec4(texture2D(source,coord).rgb*.25,1.);}'
+    fragmentShader:'varying vec2 coord;uniform sampler2D source;uniform float weight,blend;void main(){gl_FragColor=vec4(texture2D(source,coord).rgb*weight,blend);}'
   }));
   const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   scene.add(quad);
   return {
     buffer,
-    accumulate(renderer,source,first) {
+    accumulate(renderer,source,first,weight,running) {
+      // A progressive view is always a correctly exposed running mean.
+      // Files retain the additive HDR resolve; never use preview history.
+      quad.material.blending=running?THREE.NormalBlending:THREE.AdditiveBlending;
+      quad.material.uniforms.blend.value=running?weight:1;
+      quad.material.uniforms.weight.value=running?1:weight;
       buffer.setSize(source.width,source.height);
       renderer.setRenderTarget(buffer);
       const clear=renderer.autoClear;
@@ -162,7 +180,7 @@ export function createModelViewport(canvas, hooks={}) {
   const shot=new THREE.PerspectiveCamera(22,2,.08,1450);
   const orbit=new THREE.PerspectiveCamera(42,2,.04,1450);
   const controls=new OrbitControls(orbit,canvas);
-  controls.minDistance=.45;controls.maxDistance=220;
+  controls.minDistance=.45;controls.maxDistance=4800;
   controls.maxPolarAngle=Math.PI*.497;
   controls.enableDamping=false;
   controls.enabled=false;
@@ -180,8 +198,8 @@ export function createModelViewport(canvas, hooks={}) {
   floor.position.y=-.003;
   floor.receiveShadow=true;
   const qa=createVisibilityCheck(renderer,scene,content,floor);
-  const grid=new THREE.GridHelper(48,48,0x9baec1,0x5e6f7d);
-  grid.position.y=.003;
+  const grid=createWorkGrid();
+  let guide=null;
   scene.add(grid,floor);
   const hemi=new THREE.HemisphereLight(0xf1d7cb,0x897797,.66);
   const key=new THREE.DirectionalLight(0xffd1a1,2.6);
@@ -192,35 +210,39 @@ export function createModelViewport(canvas, hooks={}) {
   key.shadow.camera.near=.5;key.shadow.camera.far=125;
   key.shadow.bias=-.00015;key.shadow.normalBias=.005;
   scene.add(hemi,key,key.target);
-  const penumbra=createPenumbra();
+  const daylight=createDayField(renderer);
+  const penumbra=createPenumbra(daylight);
   const stage=createLightStage({renderer,scene,key,hemi,floor});
   penumbra.attach(floor);
-  const world=createShore(scene);
+  const world=createWorldLayers(scene,daylight);
   const waterMirrors=createWaterMirrors(scene);
   const irradiance=createIrradiance(renderer,scene);
   const post=filmPass();
-  let accumulator,optics,medium,lightCache,projector,inkPress,status='none',printDistance=1;
+  let accumulator,opticalLayer,optics,medium,lightCache,projector,inkPress,status='none',printDistance=1;
   const target=new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType,depthBuffer:true,samples:2});
   const wire=new THREE.MeshBasicMaterial({wireframe:true,color:0x95bbb9});
   const ray=new THREE.Raycaster();
   const pointer=new THREE.Vector2();
   const parts=new Map();
-  let dynamics,simKey;
+  let dynamics,simKey,navigating=false,queuedSolar=false,liveFrame=false;
   let previous=null,lastCamera=shot,locked=false,manipulating=false,press=null;
   let showWire=false, showGrid=true,solo=false,initialized=false,selected='';
   const request=()=>hooks.redraw?.();
+  const drafting=createDrawingView(canvas,request);
   let wind;
   const air=()=>wind??=windVolume();
   const response=createSurfaceResponse(scene,canvas,request,air);
   controls.addEventListener('change',request);
+  controls.addEventListener('start',()=>{navigating=true;});
   controls.addEventListener('end',()=>{
+    if(navigating){navigating=false;request();}
     if (!locked && controls.enabled && !manipulating) hooks.orbit?.(pose());
   });
   gizmo.addEventListener('dragging-changed',e=>{
     manipulating=e.value;
     controls.enabled=!e.value&&!locked;
     if(e.value) { press=null;hooks.dragStart?.(); }
-    else hooks.dragEnd?.();
+    else {hooks.dragEnd?.();request();}
   });
   gizmo.addEventListener('objectChange',()=>{
     if (!gizmo.object || locked) return;
@@ -237,24 +259,47 @@ export function createModelViewport(canvas, hooks={}) {
     controls.update();initialized=true;
   }
   function defaultOrbit(model) {
-    return model.environment ? {position:[-5.9,5.1,10.6],target:[-3.45,2,-.4]} :
+    return !model.world&&model.environment ? {position:[-5.9,5.1,10.6],target:[-3.45,2,-.4]} :
       {position:[3.25,2.69,4.6],target:[0,.65,0]};
   }
-  function focus(id) {
-    const node=parts.get(id);
-    if(!node || !node.group.visible) return;
-    const bounds=new THREE.Box3().setFromObject(node.group,true);
-    const center=bounds.getCenter(new THREE.Vector3());
-    const size=bounds.getSize(new THREE.Vector3());
-    const offset=orbit.position.clone().sub(controls.target).normalize();
-    const distance=Math.max(1.2,Math.max(size.x/Math.min(orbit.aspect,1.95),size.y,size.z*.71)*1.94);
-    setOrbit({target:center.toArray(),position:center.clone().addScaledVector(offset,distance).toArray()});
+  function focus(id) {return frameParts([id]);}
+  function frameParts(ids,aspect=orbit.aspect){
+    const bounds=new THREE.Box3();
+    for(const id of ids){
+      const root=parts.get(id)?.group;
+      if(root?.visible)bounds.union(partBounds(root,{fast:ids.length>1||!!parts.get(id)?.landscape}));
+    }
+    const next=frameBounds(bounds,orbit.position,controls.target,orbit.fov,aspect);
+    if(!next)return null;
+    setOrbit(next);
     return pose();
+  }
+  function workPoint(x,y,plane,level,snap){
+    if(!guide||lastCamera===shot)return null;
+    const {u,v,n}=WORKPLANES[plane];
+    ray.setFromCamera(pointer.set(x,y),lastCamera);
+    const hit=ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3().setComponent(n,1),-level),new THREE.Vector3());
+    if(!hit||hit.toArray().some(value=>!Number.isFinite(value)||Math.abs(value)>500))return null;
+    return [snapCoordinate(hit.getComponent(u),snap),snapCoordinate(hit.getComponent(v),snap)];
+  }
+  function landHit(x,y){
+    ray.setFromCamera(pointer.set(x,y),lastCamera);
+    // Do not raycast every leaf in an instanced canopy when placing a
+    // building. It must land on the editable surface under that canopy.
+    const candidates=[];
+    for(const part of parts.values())if(part.group.visible&&part.landscape){
+      part.group.traverseVisible(node=>{if(node.userData.landMaterial)candidates.push(node);});
+    }
+    const hit=ray.intersectObjects(candidates,false)[0];
+    if(!hit)return null;
+    let root=hit.object;
+    while(root&&!root.userData.modelId)root=root.parent;
+    return root?{id:root.userData.modelId,at:[hit.point.x,hit.point.z].map(v=>+v.toFixed(6))}:null;
   }
   function worldBounds(id){
     const root=parts.get(id)?.group;
     if(!root)return null;
-    const box=new THREE.Box3().setFromObject(root,true);
+    const box=partBounds(root,{fast:!!parts.get(id)?.landscape});
     if(box.isEmpty())return null;
     return {min:box.min.toArray(),max:box.max.toArray()};
   }
@@ -262,7 +307,7 @@ export function createModelViewport(canvas, hooks={}) {
     const box=worldBounds(id);
     return box?box.max.map((v,i)=>v-box.min[i]):null;
   }
-  const down=e=>{if(!locked && !manipulating && e.button===0)press=[e.clientX,e.clientY];};
+  const down=e=>{if(!guide && !locked && !manipulating && e.button===0)press=[e.clientX,e.clientY];};
   const pick=e=>{
     if (response.pinning()){press=null;return;}
     if (!press || locked || manipulating || Math.hypot(e.clientX-press[0],e.clientY-press[1])>4) return;
@@ -270,8 +315,11 @@ export function createModelViewport(canvas, hooks={}) {
     const rect=canvas.getBoundingClientRect();
     pointer.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2);
     ray.setFromCamera(pointer,lastCamera);
-    const hit=ray.intersectObjects(content.children.filter(node=>node.visible),true)
-      .find(item=>item.object.isMesh && !item.object.userData.helper);
+    const targets=[];
+    content.traverseVisible(node=>{
+      if(node.isMesh&&!node.userData.helper&&!node.userData.groundCover)targets.push(node);
+    });
+    const hit=ray.intersectObjects(targets,false)[0];
     if(!hit)return;
     let owner=hit.object;
     while(owner&&!owner.userData.modelId)owner=owner.parent;
@@ -298,13 +346,15 @@ export function createModelViewport(canvas, hooks={}) {
         }
         part=buildObject(o,asset,model);
         part.asset=asset;
-        if(!asset||o.sculpt?.enabled)penumbra.attach(part.group);
+        if(asset)isolateActorLight(part);
+        penumbra.attach(part.group,o);
         content.add(part.group);
         parts.set(o.id,part);
         part.signature=signature;
       }
       if(!manipulating || gizmo.object!==part.group)part.setTransform(o,time,model.pace);
-      part.update(o,time,model);
+      const changed=part.update(o,time,model);
+      if(changed&&part.landscape)penumbra.attach(part.group,o);
       if(part.asset)part.group.updateMatrixWorld(true);
     }
     const nextKey=dynamicKey(model);
@@ -315,14 +365,13 @@ export function createModelViewport(canvas, hooks={}) {
     dynamics?.apply(parts,time);
     selected=model.selected;
     world.update(model,time);
-    floor.visible=!model.environment;
     const next=parts.get(selected)?.group;
     if (next?.visible && gizmo.object!==next) gizmo.attach(next);
     if (!next?.visible && gizmo.object)gizmo.detach();
     if (!initialized) setOrbit(model.orbit || defaultOrbit(model));
   }
 
-  function drawScene({model,ambient,contact},time,width,height,output,offset=null,subject='') {
+  function drawScene({model,ambient,contact},time,width,height,output,offset=null,subject='',reuseShadow=false,queueOnly=false) {
     const isShot=output || model.view==='shot';
     status=cacheStatus(model);
     // The source rays are on a fixed sensor grid. Keep temporal shutter
@@ -340,7 +389,10 @@ export function createModelViewport(canvas, hooks={}) {
     const inspectId=subject || selected;
     const isolation=(subject || (solo && !isShot)) && parts.get(inspectId)?.group.visible;
     if (subject && !isolation) throw Error('检查部件不存在或已隐藏。');
-    let groundY=0,subjectBox=null;
+    const layers=worldLayers(model);
+    let groundY=layers.level,subjectBox=null;
+    daylight.uniforms.uFilmPhase.value=offset?.phase||0;
+    world.size(width,height,offset?.phase??offset?.x??0);
     if (isolation) {
       for (const [id,part] of parts) part.group.visible=id===inspectId;
       const isolated=parts.get(inspectId).group;
@@ -349,9 +401,9 @@ export function createModelViewport(canvas, hooks={}) {
       groundY=['asset','walker'].includes(base?.type)?isolated.position.y:subjectBox.min.y;
       world.update({ environment:false },time);
     }
-    floor.visible=(!model.environment&&model.floor!==false)||!!isolation;
+    floor.visible=layers.surface==='floor'||!!isolation;
     floor.position.y=groundY-.004;
-    grid.position.y=groundY+.002;
+    grid.setGuide(guide?.plane||'xz',guide?.level??groundY,guide?.snap);
     const following=model.camera?.follow&&model.objects.find(o=>o.id===model.camera.follow);
     const transform=shotAt(model,time,following?.buoy?.release==='ballistic'?parts.get(following.id).group.position.toArray():null);
     shot.position.fromArray(transform.position);
@@ -365,19 +417,26 @@ export function createModelViewport(canvas, hooks={}) {
       shot.position.copy(center).add(new THREE.Vector3(.025,.035,radius*2.65+.48*size.z));
       shot.lookAt(center);
     }
-    const camera=isShot?shot:orbit;
+    const flat=!isShot&&drafting.active();
+    const camera=isShot?shot:flat?drafting.update(width,height):orbit;
     if (!output) lastCamera=camera;
     const physical=model.pipeline==='physical'&&!subject&&(!showWire||isShot);
     const size=width+'x'+height+'/'+samples+'/'+physical;
     if (previous!==size) {
       previous=size;
-      renderer.setSize(width,height,false);
+      if(canvas.width!==width||canvas.height!==height)renderer.setSize(width,height,false);
       if (target.samples!==samples||!!target.depthTexture!==physical) {
         target.dispose();
         target.depthTexture=physical?new THREE.DepthTexture(width,height,THREE.UnsignedIntType):null;
       }
       target.samples=samples;
       target.setSize(width,height);
+    }
+    if(camera===orbit){
+      // Navigating a full terrain must not change shot clipping or the
+      // authored camera; maintain precision on the longer orbit only.
+      const radius=orbit.position.distanceTo(controls.target);
+      orbit.near=Math.max(.04,radius/5000);orbit.far=Math.max(1450,radius*2.5);
     }
     camera.aspect=width/height;
     if (offset) camera.setViewOffset(width,height,offset.x,offset.y,width,height);
@@ -392,12 +451,38 @@ export function createModelViewport(canvas, hooks={}) {
     }
     camera.updateMatrixWorld();
     const attention=subject?subjectBox.getCenter(new THREE.Vector3()):
-      isShot?new THREE.Vector3().fromArray(transform.target):controls.target;
+      isShot?new THREE.Vector3().fromArray(transform.target):flat?drafting.target:controls.target;
     printDistance=camera.position.distanceTo(attention);
-    stage.light(model,!!isolation,camera,attention);
-    penumbra.update(model,key,physical&&!isolation);
-    controls.enabled=!locked&&!manipulating&&!isShot;
-    gizmo.enabled=!locked&&!isShot&&!!gizmo.object;
+    // The centre of the physical lens, not one sample on its pupil,
+    // anchors the directional shadow frustum.
+    stage.light(model,!!isolation,camera,attention,liveFrame);
+    if(isShot&&!subject&&offset){sampleEntrance(camera,offset,model.focusDistance);camera.updateMatrixWorld();}
+    // Queue the material variants together before a synchronous draw asks
+    // for their link results. The current HDR target and the final light rig
+    // determine the shader keys. Do not issue speculative full-scene draws.
+    if(!queuedSolar&&physical&&model.daylight&&!isolation&&content.children.length&&
+        renderer.extensions.has('KHR_parallel_shader_compile')){
+      const old=renderer.getRenderTarget();
+      try{
+        renderer.setRenderTarget(target);
+        irradiance.queueSolar(model,layers,content,camera);
+        world.queue(renderer,camera);
+        daylight.queue(model,layers);
+        if(model.volumes?.length||model.airDensity>0){
+          medium??=createLocalVolumes(daylight);
+          medium.queue(renderer);
+        }
+        optics??=createInteriorOptics(daylight);
+        optics.queue(renderer,model);
+        queuedSolar=true;
+      }finally{renderer.setRenderTarget(old);}
+    }
+    if(queueOnly)return;
+    daylight.update(model,parts,key,physical&&!isolation,!output&&(manipulating||navigating),liveFrame);
+    daylight.weather(model,layers,time,ambient,liveFrame);
+    penumbra.update(model,key,physical&&!isolation,ambient,liveFrame);
+    controls.enabled=!locked&&!manipulating&&!isShot&&!flat;
+    gizmo.enabled=!locked&&!isShot&&!guide&&!!gizmo.object;
     gizmo.visible=false;
     grid.visible=false;
     // Never use a fixed view's light on a changed set or an orbit camera.
@@ -416,19 +501,19 @@ export function createModelViewport(canvas, hooks={}) {
         renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
         irradiance.update(model,parts,world,time,false);
         waterMirrors.reflect(renderer,camera,width,height,parts,model,
-          model.environment?()=>world.reflect(renderer,camera,width,height):null);
+          layers.surface==='water'?()=>world.reflect(renderer,camera,width,height,parts):null);
         projector.calibrate(renderer,camera,target,scene,parts.get(projector.cache.target).group);
         cards(ambient);
       }
     }
-    response.update(parts,model,camera,height,contact,{output,projector,disabled:!!subject||!isShot&&(showWire||manipulating)});
+    response.update(parts,model,camera,height,contact,{output,projector,disabled:!!subject||!isShot&&(showWire||manipulating||!!guide)});
     // Refresh shadows only once; the reflection and direct views share them.
     renderer.shadowMap.autoUpdate=false;
-    renderer.shadowMap.needsUpdate=true;
+    renderer.shadowMap.needsUpdate=!reuseShadow;
     irradiance.update(model,parts,world,time,!!isolation);
-    waterMirrors.reflect(renderer,camera,width,height,parts,model,
-      model.environment&&!isolation?()=>world.reflect(renderer,camera,width,height):null);
-    grid.visible=!isShot&&showGrid;
+    if(!flat)waterMirrors.reflect(renderer,camera,width,height,parts,model,
+      layers.surface==='water'&&!isolation?()=>world.reflect(renderer,camera,width,height,parts,liveFrame):null);
+    grid.visible=!isShot&&(showGrid||!!guide);
     gizmo.visible=gizmo.enabled;
     if (showWire && !isShot) {
       content.traverse(node=>{
@@ -447,39 +532,116 @@ export function createModelViewport(canvas, hooks={}) {
     return triangles;
   }
 
-  function render(document,time,width,height,{output=false,subject='',ambient:clock=time}={}) {
+  // Only file opens ask for an asynchronous cold start. The export and
+  // automation paths keep their explicit synchronous frame boundaries.
+  async function prepareSun(recipe,width,height,progress){
+    if(queuedSolar||!renderer.extensions.has('KHR_parallel_shader_compile'))return;
+    const frame=sampleShot(recipe,recipe.seconds,recipe.seconds);
+    liveFrame=false;
+    drawScene(frame,recipe.seconds,width,height,false,null,'',false,true);
+    // Poll completion without reading locations or link logs. The first
+    // normal draw still validates each program and uses the real targets.
+    const list=(renderer.info.programs||[]).filter(p=>typeof p.isReady==='function');
+    const end=performance.now()+16000;
+    let last=-1;
+    while(list.length&&performance.now()<end&&!renderer.getContext().isContextLost()){
+      const count=list.filter(p=>p.isReady()).length;
+      if(count!==last)progress(count,list.length);
+      // Leave the tail linking while we build the first depth maps.
+      if(list.length-count<=Math.min(3,Math.floor(.15*list.length)))break;
+      last=count;
+      await new Promise(resolve=>setTimeout(resolve,40));
+    }
+  }
+
+  function mist(model,camera,ambient,width,height,output){
+    if((projector&&model.rayLight>=1)||!(model.volumes?.length||model.daylight&&model.airDensity>0)||
+        (solo&&model.view!=='shot'&&!output))return null;
+    medium??=createLocalVolumes(daylight);
+    return medium.render(renderer,model,target.depthTexture,camera,key,stage.brightestSpot(),ambient,width,height,output,liveFrame);
+  }
+
+  function render(document,time,width,height,options={}){
+    if(!options.refine||options.output)return renderFrame(document,time,width,height,{...options,refine:null});
+    const unshifted=shot.clone(),before=lastCamera;
+    try{return renderFrame(document,time,width,height,options);}
+    finally{
+      // Picking and camera-key authoring always see the actual optical axis.
+      shot.copy(unshifted);lastCamera=before;
+    }
+  }
+  function renderFrame(document,time,width,height,{output=false,subject='',ambient:clock=time,trial=null,live=false,refine=null}) {
+    liveFrame=!output&&!subject&&live&&!!document.daylight&&document.pipeline==='physical';
     const frame=sampleShot(document,time,clock);
+    if(!output&&frame.model.view==='orbit'&&drafting.active()){
+      // No perspective-only water, lens pass or environmental bake in a
+      // measuring elevation. The project and its output are unchanged.
+      frame.model={...frame.model,pipeline:'classic',environment:false,backdrop:'#333d49',exposure:1,
+        world:{...WORLD_DEFAULTS,surface:'none'},lightPower:2,fillPower:1,rimPower:.6,fixtures:[]};
+    }
     const {model,ambient}=frame;
-    const cinema=output&&model.quality==='cinema';
+    const cinema=(output||!!refine)&&model.quality==='cinema';
     let triangles=0;
-    response.beginFrame(cinema?4:1);
+    const samples=cinema?shutterSamples(refine?{...model,filmSamples:refine.count,shutterAngle:0}:model,time):null;
+    const integrate=cinema&&!subject&&model.pipeline==='physical'&&!model.wash&&
+      (model.daylight||model.pupilMM>0)&&cacheStatus(model)!=='ready';
+    response.beginFrame(samples?.length||1,output?trial:null);
     if (cinema) {
       accumulator ||= createAccumulator();
-      for (const [i,offset] of shutterSamples(model,time).entries()) {
-        triangles=drawScene(sampleShot(document,offset.time),offset.time,width,height,true,offset,subject);
-        accumulator.accumulate(renderer,target,i===0);
+      if(integrate){
+        opticalLayer??=new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType,depthBuffer:false});
+        opticalLayer.setSize(width,height);
+        optics??=createInteriorOptics(daylight);
+      }
+      const locked=integrate&&model.daylight&&(refine||model.shutterAngle===0)&&
+        !model.objects.some(o=>o.touch?.enabled);
+      for(let i=refine?.index??0;i<(refine?refine.index+1:samples.length);i++){
+        const offset=samples[i];
+        const at=refine?frame:sampleShot(document,offset.time);
+        triangles=drawScene(at,offset.time,width,height,true,offset,subject,locked&&i>0);
+        if(integrate){
+          const fog=mist(at.model,shot,at.ambient,width,height,true);
+          optics.draw(renderer,target,target.depthTexture,shot,key,at.model,at.ambient,fog,null,opticalLayer,1);
+        }
+        accumulator.accumulate(renderer,integrate?opticalLayer:target,i===0,1/(refine?i+1:samples.length),!!refine);
       }
     } else {
-      if (accumulator) {accumulator.dispose();accumulator=null;}
-      triangles=drawScene(frame,time,width,height,output,null,subject);
+      if(output||model.quality!=='cinema'||model.view!=='shot'||model.pipeline!=='physical'){
+        if(accumulator){accumulator.dispose();accumulator=null;}
+        if(opticalLayer){opticalLayer.dispose();opticalLayer=null;}
+      }
+      // Only while orbiting/dragging: draw a stable prefix of very large
+      // scatter buffers. Restore even on WebGL failure. Stills, exports and
+      // user playback always use the entire deterministic arrangement.
+      const reduced=[];
+      if(!output&&(navigating||manipulating))for(const part of parts.values()){
+        if(!part.landscape||part.landscape.faces<600000)continue;
+        part.group.traverseVisible(mesh=>{
+          if(!mesh.userData.groundCover||mesh.count<120)return;
+          reduced.push([mesh,mesh.count]);
+          mesh.count=Math.max(80,Math.ceil(mesh.count*(mesh.count>4000?.23:.45)));
+        });
+      }
+      try{triangles=drawScene(frame,time,width,height,output,null,subject);}
+      finally{for(const [mesh,count] of reduced)mesh.count=count;}
     }
+    // Do not replace an already antialiased viewport with the first
+    // isolated sample. Show the first resolved pass after the second draw.
+    if(refine&&refine.index===0)return {width,height,time,triangles,samples:1,refining:true};
     const source=cinema?accumulator.buffer:target;
     if(model.pipeline==='physical'&&target.depthTexture&&!subject){
-      optics??=createInteriorOptics();
+      optics??=createInteriorOptics(daylight);
       const camera=output||model.view==='shot'?shot:orbit;
-      let fog=null;
-      if((!projector||model.rayLight<1)&&model.volumes?.length&&!(solo&&model.view!=='shot'&&!output)){
-        medium??=createLocalVolumes();
-        fog=medium.render(renderer,model,target.depthTexture,camera,key,stage.brightestSpot(),ambient,width,height,output);
-      }
+      const fog=integrate?null:mist(model,camera,ambient,width,height,output);
       if(model.wash>0){
         inkPress??=createInkPress(air);
         inkPress.film.setSize(width,height);
       }
-      optics.draw(renderer,source,target.depthTexture,camera,key,model,ambient,fog,projector,model.wash>0?inkPress.film:null);
+      optics.draw(renderer,source,target.depthTexture,camera,key,model,ambient,fog,projector,model.wash>0?inkPress.film:null,integrate?2:0,liveFrame);
       if(model.wash>0)inkPress.draw(renderer,target.depthTexture,camera,model,projector,printDistance,response.pigment(),ambient,key,time);
     }else post.draw(renderer,source,model,time,!subject && (output || model.view==='shot'));
-    return {width,height,time,triangles,samples:cinema?4:1};
+    return {width,height,time,triangles,samples:refine?refine.index+1:samples?.length||1,
+      ...(refine&&{refining:refine.index+1<refine.count}),...(liveFrame&&{live:true})};
   }
 
   // Proof sheets can flag obvious framing errors without a second render.
@@ -509,33 +671,51 @@ export function createModelViewport(canvas, hooks={}) {
     return values;
   }
 
-  async function glb(model,only=null) {
+  async function glb(model,only=null,origin=null) {
+    const {include,anchor}=meshSelection(model,only,origin);
     sync(model,model.seconds);
     const group=new THREE.Group();
     group.name='Modeling';
-    const include=model.objects.filter(o=>o.visible&&(!only||o.id===only));
-    if (!include.length) throw Error('请先选择一个可见部件。');
     const count=include.length;
-    const bake=createMaterialBake(renderer,!!only);
+    const bake=createMaterialBake(renderer,!!only&&count===1);
     try {
       for(const obj of include){
-        const copy=bakeActor(parts.get(obj.id).group,obj.type==='asset'?undefined:bake.prepare);
+        const copy=bakeActor(parts.get(obj.id).group,obj.type==='asset'?undefined:bake.prepare,obj.type==='asset');
         group.add(copy);
       }
-      if (only) {
-        const center=new THREE.Box3().setFromObject(group).getCenter(new THREE.Vector3());
-        group.children[0].position.sub(center);
-      }
       group.updateMatrixWorld(true);
+      const pivot=new THREE.Vector3();
+      if(anchor!=='world'){
+        const bounds=new THREE.Box3().setFromObject(group,true);
+        if(bounds.isEmpty())throw Error('选件没有可保存的网格。');
+        bounds.getCenter(pivot);
+        if(anchor==='base')pivot.y=bounds.min.y;
+        // One shared offset preserves all relative transforms. Never
+        // recenter each child independently or edit the live parent.
+        for(const child of group.children)child.position.sub(pivot);
+        group.updateMatrixWorld(true);
+      }
       const {GLTFExporter}=await import('three/examples/jsm/exporters/GLTFExporter.js');
-      const exporter=new GLTFExporter().register(portablePBR);
+      const reuse=shareStaticStreams(group);
+      const exporter=new GLTFExporter().register(portablePBR).register(stableImageStreams(reuse));
       const bytes=await exporter.parseAsync(group,{binary:true,onlyVisible:true,trs:true});
-      return { bytes, count, name:only ? include[0].name : '建模场景' };
+      const name=only?include[0].name+(count>1?'等'+count+'件':''):'建模场景';
+      return {bytes,count,reuse,name,selection:{objects:include.map(o=>o.id),origin:anchor,pivot:pivot.toArray()}};
     }finally{bake.dispose();}
   }
   return {
+    workPoint,frameParts,landHit,prepareSun,
+    measureNew:measurePart,
+    setGuide(value){
+      guide=value;drafting.set(value,orbit,controls.target);press=null;
+      gizmo.enabled=!guide&&!locked&&lastCamera===orbit&&!!gizmo.object;
+      request();
+    },
+    projectWork(point){return new THREE.Vector3(...point).project(lastCamera).toArray();},
+    proofHit:(x,y)=>response.pickForProof(parts,shot,x,y),
+    landscape:id=>parts.get(id)?.landscape,
     response,anchor:id=>parts.get(id)?.group.position.toArray(),visibility:id=>qa.check(shot,id),render,glb,focus,dimensions,worldBounds,pose,setOrbit,defaultOrbit,coverage,
-    setLocked(value){locked=value;controls.enabled=!locked&&lastCamera===orbit;gizmo.enabled=controls.enabled&&!!gizmo.object;},
+    setLocked(value){locked=value;controls.enabled=!locked&&lastCamera===orbit;gizmo.enabled=controls.enabled&&!guide&&!!gizmo.object;},
     setMode(mode){gizmo.setMode(mode);request();},
     setWire(value){showWire=!!value;request();},
     setGrid(value){showGrid=!!value;request();},
@@ -546,12 +726,12 @@ export function createModelViewport(canvas, hooks={}) {
       gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
       return pixels;
     },
-    stats(){return { lightCache:{status,active:!!projector},touch:response.stats(),dynamics:dynamics?.stats(),objects:parts.size,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,
-      mode:gizmo.getMode(),wire:showWire,grid:showGrid,solo };},
+    stats(){return { mirror:world.reflectionStats(),skyField:daylight.stats(),terrain:[...parts.values()].flatMap(p=>p.landscape?[p.landscape]:[]),lightCache:{status,active:!!projector},touch:response.stats(),dynamics:dynamics?.stats(),objects:parts.size,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,
+      mode:gizmo.getMode(),wire:showWire,grid:showGrid,solo,orthographic:drafting.active() };},
     dispose(){
       canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointerup',pick);
-      lightCache?.dispose();response.dispose();controls.dispose();gizmo.detach();gizmo.dispose();gizmo.removeFromParent();
-      stage.dispose();world.dispose();waterMirrors.dispose();irradiance.dispose();qa.dispose();medium?.dispose();inkPress?.dispose();wind?.dispose();optics?.dispose();post.dispose();accumulator?.dispose();target.dispose();key.shadow.dispose();wire.dispose();
+      lightCache?.dispose();response.dispose();drafting.dispose();controls.dispose();gizmo.detach();gizmo.dispose();gizmo.removeFromParent();
+      daylight.dispose();stage.dispose();world.dispose();waterMirrors.dispose();irradiance.dispose();qa.dispose();medium?.dispose();inkPress?.dispose();wind?.dispose();optics?.dispose();post.dispose();accumulator?.dispose();opticalLayer?.dispose();target.dispose();key.shadow.dispose();wire.dispose();
       parts.forEach(releasePart);parts.clear();
       disposeTree(content);disposeTree(floor);disposeTree(grid);renderer.dispose();
     }

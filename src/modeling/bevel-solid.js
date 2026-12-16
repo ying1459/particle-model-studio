@@ -41,6 +41,15 @@ function setCaps(rings,d){
   return true;
 }
 
+// Reuse the same inward-offset / hole-expansion guard on each piece of
+// relief. Slivers cut by an opening may have substantially less room.
+export function fittedRings(region,depth) {
+  const rings=[region.outer,...region.holes].map(ringInfo);
+  let d=depth;
+  for(let i=0;!setCaps(rings,d);i++)d=i>=4?0:d*.49;
+  return {rings,depth:d};
+}
+
 export function beveledSolid(o,regions) {
   const shapes=regions.map(r=>[r.outer,...r.holes].map(ringInfo)),rings=shapes.flat();
   const half=.5*o.shape;

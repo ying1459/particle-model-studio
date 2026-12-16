@@ -40,7 +40,15 @@ try {
   await page.waitForFunction(()=>particleStudio.getModelingStats().ready||particleStudio.getModelingStats().error);
   const first=await stats();
   assert(first.ready && !first.error,JSON.stringify(first));
-  assert.equal(first.objects,9);
+  assert.equal(first.objects,0);
+  assert.equal((await doc()).view,'orbit');
+  assert.equal(await el('#modelPreset').count(),0);
+  await snap('00-empty');
+  // Legacy scenes must remain editable when explicitly opened, not loaded
+  // implicitly for everybody who enters the workspace.
+  const loadExample=id=>page.evaluate(template=>particleStudio.automation('scene_apply',{template}),id);
+  await loadExample('sunset');
+  assert.equal((await doc()).objects.length,9);
   assert.equal((await doc()).duration,12);
   await snap('01-sunset');
   await set('#modelFrame',169);
@@ -73,13 +81,15 @@ try {
   assert.equal((await doc()).waves,1.65);
   await page.keyboard.press('Control+z');
   for(const id of ['blue','mist','studio','sunset']){
-    await el('#modelPreset').selectOption(id);
+    await loadExample(id);
     assert.equal((await doc()).preset,id);
     await snap('preset-'+id);
   }
   await btn('model-tab-objects');
   await click('[data-model-id=bicycle]');
   await btn('model-focus');
+  assert.equal((await stats()).solo,false);
+  await btn('model-solo');
   await snap('05-bicycle');
   await btn('model-wire');await snap('06-wire');
   await tab('output');
@@ -125,7 +135,7 @@ try {
   assert.equal(document.scene.model,null);
   assert(!document.operatorGraph && !document.liveComposite && file.length<12000);
   results.checks.push('templates, property edits, undo/redo, transforms, duplicate, delete, add lathe, GLB and shot PNG');
-  await el('#modelPreset').selectOption('studio');
+  await loadExample('studio');
   await page.evaluate(p=>particleStudio.applyProject(p),document);
   assert.deepEqual(await doc(),document.modeling);
   await page.setViewportSize({width:1000,height:720});

@@ -34,6 +34,8 @@ const atmosphere=resolution+`
   uniform vec3 uSun;
   uniform vec2 uStrength;
   uniform float uLens;
+  uniform ivec3 uOpticalTaps;
+  uniform float uFilmPhase;
   float horizon(vec3 p,float random){
     float depth=-p.z;
     if(depth>115.)return 1.;
@@ -48,8 +50,8 @@ const atmosphere=resolution+`
     float worldRange=clamp(depth*.118,.23,1.85);
     float pixelRange=clamp(uLens*worldRange/depth,5.,125.);
     float occ=0.;
-    for(int i=0;i<16;i++){
-      float f=(float(i)+.68)/16.;
+    for(int i=0;i<uOpticalTaps.x;i++){
+      float f=(float(i)+.68)/float(uOpticalTaps.x);
       vec2 uv=v+direction*uTexel*(2.+f*f*pixelRange);
       vec3 delta=pointAt(clamp(uv,0.,1.))-p;
       float d=length(delta);
@@ -57,7 +59,7 @@ const atmosphere=resolution+`
       occ+=similarity*(1.-smoothstep(.1*worldRange,worldRange,d));
       direction=mat2(-.73737,.67549,-.67549,-.73737)*direction;
     }
-    return clamp(exp(-.28*occ*uStrength.x),.17,1.);
+    return clamp(exp(-.28*occ*uStrength.x*16./float(uOpticalTaps.x)),.17,1.);
   }
   float skyPath(vec3 p,float random){
     if(uStrength.y<=0.)return 0.;
@@ -66,20 +68,20 @@ const atmosphere=resolution+`
     vec3 a=(uLightClip*vec4(0.,0.,0.,1.)).xyz;
     vec3 span=(uLightClip*vec4(dir*end,0.)).xyz;
     float seen=0.;
-    for(int i=0;i<24;i++){
-      vec3 q=a+span*((float(i)+random)/24.);
+    for(int i=0;i<uOpticalTaps.y;i++){
+      vec3 q=a+span*((float(i)+random)/float(uOpticalTaps.y));
       if(q.x>.001&&q.x<.999&&q.y>.001&&q.y<.999&&q.z>0.&&q.z<1.){
-        float dist=unpackRGBAToDepth(texture2D(uShadow,q.xy));
+        float dist=unpackRGBAToDepth(textureLod(uShadow,q.xy,0.));
         seen+=smoothstep(-.00055,.0006,dist-q.z);
       }
     }
     float forward=max(dot(dir,uSun),0.);
     float phase=.34+.55*pow(forward,3.)+1.6*pow(forward,24.);
-    return uStrength.y*phase*seen/24.*(1.-exp(-end*.016));
+    return uStrength.y*phase*seen/float(uOpticalTaps.y)*(1.-exp(-end*.016));
   }
   void main(){
     vec3 p=pointAt(v);
-    float random=hash(gl_FragCoord.xy);
+    float random=fract(uFilmPhase+hash(gl_FragCoord.xy));
     float contact=uStrength.x>0.?horizon(p,random):1.;
     gl_FragColor=vec4(contact,skyPath(p,random),-p.z,1.);
   }`;
@@ -90,6 +92,8 @@ const atmosphere=resolution+`
 const indirect=resolution+`
   uniform sampler2D uSource;
   uniform float uLens,uBounceReach;
+  uniform ivec3 uOpticalTaps;
+  uniform float uFilmPhase;
   void main(){
     vec3 p=pointAt(v);
     float d=-p.z;
@@ -98,11 +102,11 @@ const indirect=resolution+`
     vec3 lo=p-pointAt(v-vec2(0.,uTexel.y)),hi=pointAt(v+vec2(0.,uTexel.y))-p;
     vec3 n=normalize(cross(abs(left.z)<abs(right.z)?left:right,abs(lo.z)<abs(hi.z)?lo:hi));
     float radius=clamp(uLens*uBounceReach/d,2.,175.);
-    float rand=hash(gl_FragCoord.xy),theta=rand*6.28318;
+    float rand=fract(uFilmPhase+hash(gl_FragCoord.xy)),theta=rand*6.28318;
     vec2 stepDir=vec2(cos(theta),sin(theta));
     vec3 flux=vec3(0.);
-    for(int i=0;i<22;i++){
-      float arc=(float(i)+rand)/22.;
+    for(int i=0;i<uOpticalTaps.z;i++){
+      float arc=(float(i)+rand)/float(uOpticalTaps.z);
       vec2 delta=stepDir*uTexel*(3.+radius*arc*arc);
       stepDir=mat2(-.73737,.67549,-.67549,-.73737)*stepDir;
       vec2 samplePos=v+delta;
@@ -113,10 +117,10 @@ const indirect=resolution+`
       float hemi=max(0.,dot(n,(q-p)/dist)-.025);
       float mid=eyeDepth(v+.5*delta);
       float open=smoothstep(-.08,.02,mid+.5*(p.z+q.z)+.016*dist);
-      vec3 rad=max(vec3(0.),texture2D(uSource,samplePos).rgb);
+      vec3 rad=max(vec3(0.),textureLod(uSource,samplePos,0.).rgb);
       flux+=min(rad,vec3(4.6))*hemi*open*(1.-smoothstep(.03,1.,dist/uBounceReach));
     }
-    gl_FragColor=vec4(flux/22.,d);
+    gl_FragColor=vec4(flux/float(uOpticalTaps.z),d);
   }`;
 
 const downsample=`
@@ -137,18 +141,19 @@ const downsample=`
   }`;
 
 const grade=resolution+aerialShader+`
+  uniform vec4 uSkyField;
   #include <tonemapping_pars_fragment>
-  uniform float uAgX,uHasMedium,uCalibrated;
+  uniform float uAgX,uHasMedium,uCalibrated,uFilmPass;
   uniform sampler2D uCurve;
   float measured(float radiance){
     float u=clamp((log2(max(3.814697e-6,radiance))+18.)/30.,0.,1.)*1023.;
     int i=int(u);
     return mix(texelFetch(uCurve,ivec2(i,0),0).r,texelFetch(uCurve,ivec2(min(i+1,1023),0),0).r,fract(u));
   }
-  uniform sampler2D uMedium,uIndirect;
+  uniform sampler2D uMedium,uIndirect,uTransmission;
   uniform float uBounceStrength;
   uniform sampler2D uSource,uScatter,uBloom0,uBloom1,uBloom2;
-  uniform vec4 uTone;
+  uniform vec4 uTone,uSplit;
   uniform vec3 uLight;
   uniform vec2 uFinish;
   uniform vec4 uSunDisc;
@@ -207,6 +212,30 @@ const grade=resolution+aerialShader+`
     }
     return total/weight;
   }
+  // Depth-aware reconstruction of *both* radiance and spectral
+  // transmittance. A foreground twig must not borrow a distant cloud.
+  vec3 integrateAir(vec3 source){
+    float depth=eyeDepth(v);
+    ivec2 size=textureSize(uTransmission,0);
+    vec2 pixel=v*vec2(size)-.5;
+    ivec2 center=ivec2(floor(pixel+.5));
+    vec3 sum=vec3(0.);
+    float weight=0.;
+    for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+      ivec2 id=clamp(center+ivec2(i,j),ivec2(0),size-ivec2(1));
+      vec4 T=texelFetch(uTransmission,id,0);
+      vec3 L=texelFetch(uMedium,id,0).rgb;
+      vec2 delta=pixel-vec2(id);
+      float gap=abs(T.w-depth)/max(.12,depth);
+      float w=exp(-1.48*dot(delta,delta))/(1.+gap*gap*2500.);
+      float ratio=clamp(depth/max(T.w,.01),.015,3.);
+      vec3 through=pow(max(T.xyz,vec3(.00001)),vec3(ratio));
+      L*=clamp((1.-through)/max(vec3(.00001),1.-T.xyz),vec3(.0),vec3(2.));
+      sum+=w*(source*through+L);
+      weight+=w;
+    }
+    return sum/max(.00000001,weight);
+  }
   // Luminance-aware shoulder, preserving hue at highly reflective edges.
   vec3 develop(vec3 color){
     vec3 c=max(vec3(0.),color-.003);
@@ -222,9 +251,10 @@ const grade=resolution+aerialShader+`
     return c;
   }
   void main(){
-    vec3 raw=lens();
+    bool developed=uFilmPass>1.5;
+    vec3 raw=developed?texture2D(uSource,v).rgb:lens();
     vec2 visibility=vec2(1.,0.);
-    if(uCalibrated<1.)visibility=filteredLight();
+    if(!developed&&uCalibrated<1.)visibility=filteredLight();
     vec3 scatter=visibility.y*(uLight*vec3(.52,.55,.62));
     vec3 blur=vec3(0.);
     if(uFinish.x>0.)blur=softTap(uBloom0,uTexel*2.)*.34+softTap(uBloom1,uTexel*5.3)*.37+softTap(uBloom2,uTexel*11.)*.29;
@@ -240,13 +270,17 @@ const grade=resolution+aerialShader+`
       raw+=bounce/mass*min(vec3(1.),.28+sqrt(max(raw,vec3(.0))))*uBounceStrength;
     }
     vec3 c=raw;
-    if(uCalibrated<1.)c=airPath(raw*visibility.x)+scatter+diffraction();
-    if(uHasMedium>.5){
+    if(!developed&&uCalibrated<1.)c=(uSkyField.w>.5?raw*visibility.x:airPath(raw*visibility.x))+scatter+diffraction();
+    if(uHasMedium>1.5)c=integrateAir(c);
+    else if(uHasMedium>.5){
       vec4 mist=texture2D(uMedium,v);
       c=c*(1.-mist.w)+mist.rgb;
     }
     // The path-traced samples already include fog and indirect transport.
     c=mix(c,raw,uCalibrated);
+    // A film sub-sample carries its own depth, occlusion, atmosphere
+    // and lens pose. Accumulate HDR *before* bloom, grain and display.
+    if(uFilmPass>.5&&!developed){gl_FragColor=vec4(max(c,vec3(0.)),1.);return;}
     c+=blur*(.133*uFinish.x);
     vec2 p=v-.5;c*=1.-uFinish.y*1.47*dot(p,p);
     c*=uTone.x*mix(vec3(1.),uTone.w>=0.?vec3(1.24,1.,.78):vec3(.8,.97,1.25),abs(uTone.w));
@@ -261,7 +295,14 @@ const grade=resolution+aerialShader+`
       film=.405*pow(max(film/.405,vec3(0.)),vec3(uTone.y));
       c=mix(develop(c),film,uAgX);
     }else c=develop(c);
-    c+=.011*(hash(gl_FragCoord.xy)-.5);
+    float luma=dot(c,vec3(.2126,.7152,.0722));
+    float low=1.-smoothstep(.08,.56,luma),high=smoothstep(.38,.93,luma);
+    // Operate on developed colors. Preserve luminance when splitting the
+    // shadows and highlights, with no change to older shots at neutral.
+    float balance=low*uSplit.x+high*uSplit.y;
+    c+=vec3(.13,-.017,-.214)*balance*min(luma,.74);
+    c+=uSplit.z*low;
+    c+=.011*uSplit.w*(hash(gl_FragCoord.xy)-.5);
     gl_FragColor=vec4(clamp(c,0.,1.),1.);
   }`;
 
@@ -269,10 +310,10 @@ function target(filter=THREE.LinearFilter) {
   return new THREE.WebGLRenderTarget(8,8,{depthBuffer:false,type:THREE.HalfFloatType,minFilter:filter,magFilter:filter});
 }
 const pair=()=>({value:new THREE.Vector2()});
-export function createInteriorOptics(){
+export function createInteriorOptics(daylight){
   const indirectBuffer=target(),occlusion=target(THREE.NearestFilter),bloom=[target(),target(),target()];
   const scene=new THREE.Scene(),ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
-  const U={...airUniforms(),uCurve:{value:null},uCalibrated:{value:0},uIndirect:{value:indirectBuffer.texture},uBounceReach:{value:1},uBounceStrength:{value:0},uAgX:{value:0},uMedium:{value:null},uHasMedium:{value:0},toneMappingExposure:{value:1},
+  const U={...daylight.uniforms,...airUniforms(),uFilmPass:{value:0},uOpticalTaps:{value:[16,24,22]},uSplit:{value:new THREE.Vector4()},uCurve:{value:null},uCalibrated:{value:0},uIndirect:{value:indirectBuffer.texture},uBounceReach:{value:1},uBounceStrength:{value:0},uAgX:{value:0},uMedium:{value:null},uTransmission:{value:null},uHasMedium:{value:0},toneMappingExposure:{value:1},
     uSunDisc:{value:new THREE.Vector4()},uIris:pair(),uClip:pair(),uTexel:pair(),uLens:{value:1},uStrength:pair(),uOffset:pair(),uFinish:pair(),uThreshold:{value:0},
     uSource:{value:null},uDepth:{value:null},uShadow:{value:null},uScatter:{value:occlusion.texture},
     uUnproject:{value:new THREE.Matrix4()},uLightClip:{value:new THREE.Matrix4()},uTone:{value:new THREE.Vector4()},
@@ -285,10 +326,24 @@ export function createInteriorOptics(){
   const indirectPass=shader(indirect),lightPass=shader(atmosphere),glarePass=shader(downsample),filmPass=shader(grade);
   const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),lightPass);
   scene.add(quad);
-  function draw(renderer,source,depth,camera,key,model,time=0,medium=null,projector=null,output=null){
+  function queue(renderer,model){
+    const previous=renderer.getRenderTarget();
+    const compile=m=>{quad.material=m;renderer.compile(scene,ortho);};
+    try{
+      compile(lightPass);
+      if(model.bounceLight>0)compile(indirectPass);
+      if(model.bloom>0)compile(glarePass);
+      renderer.setRenderTarget(null);
+      compile(filmPass);
+    }finally{renderer.setRenderTarget(previous);}
+  }
+  function draw(renderer,source,depth,camera,key,model,time=0,medium=null,projector=null,output=null,pass=0,live=false){
+    U.uOpticalTaps.value=live?[10,14,12]:[16,24,22];
+    U.uFilmPass.value=pass;
     U.uCalibrated.value=projector?model.rayLight:0;
     U.uCurve.value=projector?.curve||null;
-    U.uHasMedium.value=medium?1:0;U.uMedium.value=medium;
+    U.uHasMedium.value=medium?.transmission?2:medium?1:0;
+    U.uTransmission.value=medium?.transmission||null;U.uMedium.value=medium?.scatter||medium;
     updateAir(U,camera,model,time);
     U.uAgX.value=model.agx||0;
     const {width,height}=source;
@@ -297,22 +352,23 @@ export function createInteriorOptics(){
     U.uUnproject.value.copy(camera.projectionMatrixInverse);
     U.uDepth.value=depth;
     U.uTexel.value.set(1/width,1/height);
-    U.uStrength.value.set(model.occlusion,model.environment&&key.shadow.map?model.shafts:0);
+    U.uStrength.value.set(model.occlusion,model.environment&&!model.daylight&&key.shadow.map?model.shafts:0);
     U.uSun.value.subVectors(key.position,key.target.position).transformDirection(camera.matrixWorldInverse);
     const uv=U.uSun.value.clone().applyMatrix4(camera.projectionMatrix);
-    const inFrame=model.environment&&U.uSun.value.z<0&&Math.abs(uv.x)<1&&Math.abs(uv.y)<1;
+    const inFrame=(model.environment||model.daylight)&&U.uSun.value.z<0&&Math.abs(uv.x)<1&&Math.abs(uv.y)<1;
     U.uSunDisc.value.set(.5+.5*uv.x,.5+.5*uv.y,inFrame?model.diffraction:0,width/height);
-    U.uIris.value.set(model.defocus,model.focusDistance);
+    U.uIris.value.set(pass&&model.pupilMM?0:model.defocus,model.focusDistance);
     U.uLight.value.copy(key.color);
     U.uLightClip.value.multiplyMatrices(key.shadow.matrix,camera.matrixWorld);
     U.uShadow.value=key.shadow.map?.texture;
+    U.uSplit.value.set(model.shadowTint||0,model.highlightTint||0,model.blackLevel||0,model.filmGrain??1);
     U.uTone.value.set(model.exposure,model.contrast,model.saturation,model.temperature);
-    U.uFinish.value.set(model.bloom,model.vignette);
-    if(U.uCalibrated.value<1){
+    U.uFinish.value.set(pass===1?0:model.bloom,model.vignette);
+    if(pass!==2&&U.uCalibrated.value<1){
       occlusion.setSize(Math.ceil(width/2),Math.ceil(height/2));
       quad.material=lightPass;renderer.setRenderTarget(occlusion);renderer.render(scene,ortho);
     }
-    U.uBounceStrength.value=(model.bounceLight||0)*(1.-U.uCalibrated.value);
+    U.uBounceStrength.value=pass===2?0:(model.bounceLight||0)*(1.-U.uCalibrated.value);
     if(U.uBounceStrength.value>.001){
       U.uBounceReach.value=model.bounceReach;
       indirectBuffer.setSize(Math.ceil(width*.5),Math.ceil(height*.5));
@@ -321,7 +377,7 @@ export function createInteriorOptics(){
     }
     let prev=source;
     quad.material=glarePass;
-    if(model.bloom>0)for(const [i,t] of bloom.entries()){
+    if(pass!==1&&model.bloom>0)for(const [i,t] of bloom.entries()){
       const size=i===0?4:2;
       t.setSize(Math.max(1,Math.ceil(prev.width/size)),Math.max(1,Math.ceil(prev.height/size)));
       U.uSource.value=prev.texture;
@@ -332,7 +388,7 @@ export function createInteriorOptics(){
     U.uSource.value=source.texture;
     quad.material=filmPass;renderer.setRenderTarget(output);renderer.render(scene,ortho);
   }
-  return {draw,dispose(){
+  return {draw,queue,dispose(){
     indirectPass.dispose();indirectBuffer.dispose();occlusion.dispose();bloom.forEach(t=>t.dispose());quad.geometry.dispose();
     for(const m of [lightPass,glarePass,filmPass])m.dispose();
   }};

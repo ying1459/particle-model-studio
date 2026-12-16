@@ -1,0 +1,114 @@
+.mw-make,.mw-placement,.mw-row-base,.mw-draft-actions,.mw-draft-panel label,.mw-draft-panel .mw-select,
+.mw-parts-dialog :is(header,footer,.mp-title,.mp-offset,.mp-offset label,.mp-bulk,.mp-list label) {
+  display:flex;align-items:center;gap:7px;
+}
+.mw-precision{width:min(464px,94vw);color:#e4ebf2;background:#121921;border:1px solid #3c4855;border-radius:9px;padding:0;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;box-shadow:0 18px 64px #0009}
+.mw-precision::backdrop{background:#05090db8}
+.mw-precision :is(header,footer,label,.mp-lengths){display:flex;align-items:center;gap:10px}
+.mw-precision [hidden]{display:none}
+.mw-precision :is(header,footer){padding:11px 16px;background:#1b232e}
+.mw-precision header strong{font-size:15px}
+.mw-precision header span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9eadc0}
+.mw-precision section{padding:5px 18px 12px}
+.mw-precision h4{font-weight:600;margin:14px 0 0}
+.mw-precision label{margin:10px 0;flex:1;min-width:0;justify-content:space-between;color:#bdc9d5}
+.mw-precision .mp-linked{justify-content:flex-start;margin-top:3px}
+.mw-precision input[type=checkbox]{accent-color:#86e1c6}
+.mw-precision :is(input[type=number],select){box-sizing:border-box;min-width:0;max-width:66%;width:66%;background:#0e131a;border:1px solid #364352;color:#e7eef6;border-radius:4px;font:inherit;padding:5px;height:30px}
+.mw-precision .mp-lengths input[type=number]{max-width:none;flex:1}
+.mw-precision output{flex:1;color:#ffb8a3}
+.mw-precision p{font-size:12px;color:#9caec0;line-height:1.7;margin-bottom:7px}
+.mw-precision [data-studio-action=placement-apply]{color:#c7fff0;background:#235a50;border-color:#41897b}
+.mw-unpack{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0;color:var(--studio-sub)}
+.mw-unpack input{width:46px}
+.mw-unpack button{flex:1;white-space:nowrap}
+.mw-copies{color:#95bab6;margin-left:5px;font-size:11px;letter-spacing:.05em}
+.mw-placement {margin:0 0 10px;color:var(--studio-sub);white-space:nowrap}
+.mw-placement select{flex:1}
+.mw-placement input {width:52px}
+.mw-empty-note{
+  position:absolute;bottom:18px;left:50%;transform:translateX(-50%);font-size:12px;
+  padding:6px 13px;border-radius:5px;letter-spacing:.01em;pointer-events:none;
+  color:#cedae5;background:#111821bf;box-shadow:0 1px 6px #04070b2b;
+}
+.mw-draft-types {display:grid;grid-template-columns:1fr 1fr;gap:7px}
+#modelingWorkspace .mw-draft-types .studio-button{height:39px;justify-content:flex-start;padding-left:13px;gap:10px}
+#modelingWorkspace .mw-draft-types .studio-button svg{color:#99cfc6}
+#modelingWorkspace .mw-make [data-studio-action=model-draft]{background:#1e3d3c;color:#bff4e8;border-color:#32615f}
+#modelingWorkspace[data-sketch] .mw-make [data-studio-action=model-draft]{color:#0a2a27;background:#80dac1}
+#modelingWorkspace[data-sketch] :is(.mw-fields,.mw-inspector-nav,.mw-empty-note){display:none}
+#modelingWorkspace[data-sketch] .mw-inspector{grid-template-rows:minmax(0,1fr) auto}
+#modelingWorkspace[data-sketch] .mw-progress{grid-row:2}
+#modelingWorkspace[data-sketch] .mw-stage canvas{cursor:crosshair}
+#modelingWorkspace .mw-draft-panel{grid-row:1;overflow:auto;padding:12px 15px;scrollbar-width:thin}
+.mw-draft-panel label {justify-content:space-between;color:var(--studio-sub);margin:12px 0}
+#modelingWorkspace .mw-draft-panel input[type=number]{width:84px}
+#modelingWorkspace .mw-draft-panel input[type=checkbox],.mw-parts-dialog input[type=checkbox]{accent-color:var(--studio-accent,#88dfc5);cursor:pointer}
+.mw-draft-panel :is(label.mw-more,label.mw-smooth,label.mw-ortho){justify-content:flex-start;}
+.mw-row-base label{flex:1;margin:0;}
+.mw-draft-actions button{flex:1}
+.mw-instructions {padding:10px 0 6px;line-height:1.7;border-top:1px solid var(--studio-line);color:#c0dedb}
+.mw-draft-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden;fill:none;stroke:#a3f3dd;stroke-width:1.6;stroke-linejoin:round}
+.mw-draft-lines:empty{display:none}
+.mw-draft-lines .base{fill:#74eccc17;stroke:#a7f9e3}
+.mw-draft-lines .roof{fill:#9aeeda2a;stroke:#e7fff9}
+.mw-draft-lines circle{fill:#132222}
+.mw-draft-lines circle.cursor{fill:#e6fff8;stroke:#498b80;}
+.mw-draft-coords{position:absolute;background:#0c181ee8;border:1px solid #638f8a;color:#d4fff6;white-space:pre;pointer-events:none;padding:5px 8px;font:12px Consolas,monospace;border-radius:4px}
+.mw-layer-color {justify-content:space-between;color:var(--studio-sub)}
+.mw-layers button[aria-pressed="false"]{color:var(--studio-sub)}
+#modelingWorkspace .mw-button-stack .studio-button{justify-content:flex-start}
+#modelingWorkspace .mw-make,.mw-draft-panel .studio-button{white-space:nowrap}
+@media(max-width:1390px){#modelingWorkspace .mw-make{gap:3px}#modelingWorkspace .mw-make .studio-button{padding-inline:6px}}
+@media(max-width:1280px){#modelingWorkspace .mw-toolbar [data-studio-action=model-parts]{font-size:0;gap:0;min-width:27px}}
+@media(max-width:1130px){#modelingWorkspace .mw-toolbar [data-studio-action=model-frame-all]{display:none}}
+@media(max-width:980px){#modelingWorkspace .mw-toolbar [data-studio-action=model-parts]{display:none}}
+@media(max-width:900px){#modelingWorkspace .mw-toolbar{overflow-x:auto;scrollbar-width:thin}}
+.mw-parts-dialog{
+  --studio-accent:#88dfc5;
+  width:min(1080px,94vw);height:min(700px,90vh);padding:0;overflow:hidden;
+  color:#dce6f1;background:#11171f;border:1px solid #364251;border-radius:10px;
+  box-shadow:0 18px 60px #02060b8c;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif
+}
+.mw-parts-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.mw-parts-dialog::backdrop{background:#03060bbd}
+.mw-parts-dialog *{box-sizing:border-box}
+.mw-parts-dialog [hidden]{display:none!important}
+.mw-parts-dialog :is(header,footer){padding:10px 15px;gap:12px;background:#19212b}
+.mw-parts-dialog header{border-bottom:1px solid #303a47}
+.mw-parts-dialog header strong{font-size:15px;white-space:nowrap}
+.mw-parts-dialog header span,.mw-parts-dialog footer output{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;color:#9aaec2}
+.mw-parts-dialog footer{border-top:1px solid #303a47}
+.mw-parts-dialog footer output.mp-error{color:#ffae98}
+.mw-parts-dialog main{display:grid;grid-template-columns:clamp(222px,27%,310px) minmax(0,1fr);min-height:0}
+.mw-parts-dialog aside,.mw-parts-dialog section{min-height:0;min-width:0;display:flex;flex-direction:column;padding:12px;gap:10px}
+.mw-parts-dialog aside{border-right:1px solid #303a47}
+.mw-parts-dialog .mp-list{overflow:auto;scrollbar-width:thin;flex:1;min-height:0}
+.mw-parts-dialog h4{font-size:12px;color:#9faebe;margin:16px 6px 7px}
+.mw-parts-dialog h4:first-child{margin-top:0}
+.mw-parts-dialog .mp-list label{cursor:pointer;min-height:31px;padding:4px;border-radius:4px}
+.mw-parts-dialog .mp-list label:hover{background:#212b37}
+.mw-parts-dialog .mp-list label:has(:checked){background:#183635;color:#b0f0df}
+.mw-parts-dialog .mp-list span{flex:1;min-width:0;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.mw-parts-dialog .mp-list small{color:#99aabe;margin-right:4px}
+.mw-parts-dialog .mp-auto small{color:#89d7c4}
+.mw-parts-dialog :is(input[type=search],input[type=number]){
+ background:#0c1118;color:inherit;border:1px solid #36414e;border-radius:4px;
+ height:30px;min-width:0;padding:4px 7px;font:inherit
+}
+.mw-parts-dialog .mp-preview{flex:1;min-height:96px;background:#080c11;display:grid;overflow:hidden;place-items:center;color:#98a7b8}
+.mw-parts-dialog .mp-preview canvas{width:100%;height:100%;min-height:0;min-width:0;object-fit:contain}
+.mw-parts-dialog .mp-preview{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+.mw-parts-dialog section{background:#0e141b;overflow:auto}
+.mw-parts-dialog .mp-title{justify-content:space-between}
+.mw-parts-dialog .mp-summary{font-variant-numeric:tabular-nums;color:#a2e4d3;min-height:17px}
+.mw-parts-dialog p {font-size:12px;color:#97a8bc;line-height:1.6;margin:0}
+.mw-parts-dialog .mp-offset{gap:12px;flex-wrap:wrap}
+.mw-parts-dialog .mp-offset input{width:76px}
+.mw-parts-dialog .mp-offset select{font:inherit;color:#d6e4eb;background:#121922;border:1px solid #394957;border-radius:4px;padding:6px 8px;max-width:100%}
+.mw-parts-dialog .mp-offset label{color:#9cb0c6}
+.mw-parts-dialog .studio-button{font-size:12px;min-height:29px;white-space:nowrap}
+.mw-parts-dialog [data-studio-action=parts-apply]:not(:disabled),
+#modelingWorkspace [data-studio-action=draft-apply]:not(:disabled){background:#225d51;border-color:#327d6e;color:#e6fdf8}
+.mw-parts-dialog .mp-bulk button{flex:1}
+@media(max-height:580px){.mw-parts-dialog section p{display:none}}

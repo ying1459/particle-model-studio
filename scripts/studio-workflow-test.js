@@ -121,7 +121,7 @@ test('every template round trips without assets, executable code, or wall-clock 
     assert(!JSON.stringify(doc).includes('data:'));
     assert(JSON.stringify(doc).length<10000);
   }
-  const doc=modelingPreset();
+  const doc=modelingPreset('sunset');
   assert.throws(()=>normalizeModelingRecipe({...doc,schemaVersion:101}));
   assert.throws(()=>normalizeModelingRecipe({...doc,objects:[doc.objects[0],doc.objects[0]]}));
   assert.throws(()=>normalizeModelingRecipe({...doc,objects:Array(MODEL_LIMIT+1).fill({})}));
@@ -161,7 +161,7 @@ test('all parametric parts are finite, non-empty meshes at both shape bounds',()
 });
 
 test('motion is seekable, film mode samples four unique subpixel positions with bounded shutter',()=>{
-  const scene=modelingPreset(),actor=scene.objects.find(o=>o.type==='walker');
+  const scene=modelingPreset('sunset'),actor=scene.objects.find(o=>o.type==='walker');
   assert(actorAt(actor,8).position[0]>actorAt(actor,0).position[0]);
   assert.deepEqual(actorAt(actor,9,0).position,actorAt(actor,0).position);
   for(const t of [0,3.25,scene.duration]){

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { waterOptics } from './water-optics.js';
+import { waterCamera,clipWater } from './lake-radiance.js';
 import { reflectorFor } from './material-patterns.js';
 import { gridSize } from './surface-field.js';
 import { paintGeometry } from './surfaces.js';
@@ -208,8 +209,6 @@ export function createWaterMirrors(scene) {
     part.surface.below(buffer.texture,buffer.depthTexture,vp.multiplyMatrices(top.projectionMatrix,top.matrixWorldInverse),w,h,depth);
   }
   const camera=new THREE.PerspectiveCamera(),vp=new THREE.Matrix4();
-  const plane=new THREE.Plane(),clip=new THREE.Vector4(),corner=new THREE.Vector4();
-  const normal=new THREE.Vector3(0,1,0);
   function reflect(renderer,main,width,height,parts,model,shorePass){
     const levels=new Map(),hidden=[],wet=[];
     for(const part of parts.values())if(part.group.visible)part.group.traverse(node=>{
@@ -256,20 +255,8 @@ export function createWaterMirrors(scene) {
         }
         const scale=Math.min(.79,1640/Math.max(width,height));
         buffer.setSize(Math.max(16,Math.round(width*scale)),Math.max(16,Math.round(height*scale)));
-        camera.copy(main);
-        const direction=main.getWorldDirection(new THREE.Vector3());
-        direction.y*=-1;camera.up.set(0,-1,0);
-        camera.position.y=2*y-main.position.y;
-        camera.lookAt(direction.add(camera.position));camera.updateMatrixWorld();
-        plane.set(normal,-y-.003).applyMatrix4(camera.matrixWorldInverse);
-        clip.set(...plane.normal.toArray(),plane.constant);
-        const m=camera.projectionMatrix.elements;
-        corner.set((Math.sign(clip.x)+m[8])/m[0],(Math.sign(clip.y)+m[9])/m[5],-1,(1+m[10])/m[14]);
-        const denom=clip.dot(corner);
-        if(Math.abs(denom)>.00001&&main.position.y>y+.01) {
-          clip.multiplyScalar(2/denom);m[2]=clip.x;m[6]=clip.y;m[10]=clip.z+1;m[14]=clip.w;
-          camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-        }
+        waterCamera(camera,main,y);
+        if(main.position.y>y+.01)clipWater(camera,y+.003);
         vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
         renderer.setRenderTarget(buffer);
         renderer.render(scene,camera);

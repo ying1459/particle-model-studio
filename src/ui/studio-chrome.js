@@ -2,15 +2,17 @@ import {
   Orbit, Cuboid, Workflow, Layers3, Film, Send, MousePointer2, Move3d,
   Rotate3d, Maximize2, Camera, Lightbulb, Pin, Undo2, Redo2, Search, Save, Plus,
   ChevronUp, ChevronDown, X, ArrowUpRight, StepBack, StepForward, FolderOpen,
-  Waves, Box, SlidersHorizontal, CornerDownLeft
+  Waves, Box, SlidersHorizontal, CornerDownLeft, BookMarked, Clapperboard
 } from 'lucide';
 import { button, icon, createStudioControls, readIds, writeIds } from './studio-controls.js';
 import { rankCommands, rememberCommand } from '../core/studio-commands.js';
 import './studio-chrome.css';
 
 const alias = {
+  'reel-panel': '多镜头 组片 剪辑 交付 配乐 音轨 导出 分镜 reel sequence audio',
+  'effect-shelf': '效果库 复用 对比 配方 调色 试用 look style import',
   capabilities: '能力 查询 核对 技术 支持 参考 capability support pbr gi dlss',
-  'start-modeling': '建模 湖畔 场景 程序化 模型 sunset procedural modeling',
+  'start-modeling': '建模 空白工程 场景 程序化 模型 绘制 procedural modeling blank',
   'new-shot': '镜头 配方 AI 自动运镜 模板 JSON director recipe shot',
   'new-particles': '纯粒子 新建 烟雾 发射 smoke particles new',
   'new-gesture': '手势 水流 跟踪 合成 动作 gesture water',
@@ -182,6 +184,16 @@ export function createStudioChrome(actions) {
   const bar = document.createElement('nav');
   bar.className = 'studio-actions';
   bar.setAttribute('aria-label', '常用命令');
+  function quickAction(id,label,shape){
+    const command=byId(id);
+    if(!command)return;
+    const el=button(id,command.label,()=>run(command),shape);
+    const caption=document.createElement('span');caption.textContent=label;el.append(caption);
+    el.classList.add('studio-quick-action');bar.append(el);
+    return el;
+  }
+  const shelf=quickAction('effect-shelf','效果库',BookMarked);
+  quickAction('reel-panel','组片',Clapperboard);
   const entries = ['undo','redo','save'].map(id => {
     const item = byId(id);
     const el = button(id, item.label + ' · ' + item.shortcut, () => run(item), shapes[id]);
@@ -234,6 +246,7 @@ export function createStudioChrome(actions) {
   let lastStatus = '', lastSource = '';
   function refresh() {
     const state = project();
+    if(shelf)shelf.hidden=!state.modeling&&!state.composite&&!document.body.classList.contains('free-particle-scene');
     const status = [state.name, state.dirty, state.busy, state.scope].join('/');
     if (lastStatus !== status) {
       lastStatus = status;

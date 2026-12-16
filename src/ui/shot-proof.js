@@ -1,4 +1,6 @@
+import { lightVariant,lightWarnings } from '../core/light-study.js';
 import { sceneTimeline } from '../core/studio-transport.js';
+import { shotMoments } from '../core/shot-moments.js';
 import { sceneSummary } from '../core/shot-director.js';
 
 function tones(ctx,x,y,w,h){
@@ -19,7 +21,17 @@ function tones(ctx,x,y,w,h){
 // must not edit the playhead, orbit pose, camera keys or project resolution.
 export function renderShotProof(engine,canvas,recipe,params={}) {
   const grid=sceneTimeline(recipe.duration,recipe.fps);
-  const times=params.frames||[grid.frameAt(recipe.seconds)];
+  let moments;
+  if(params.moments){
+    if(params.frames||params.subject||params.looks)throw Error('动作检查和指定帧、单件或试光请分开使用。');
+    let simulation;
+    if(recipe.objects.some(o=>o.visible&&o.buoy?.release==='ballistic')){
+      engine.render(recipe,grid.lastTime,320,Math.max(2,Math.min(720,Math.round(320*recipe.height/recipe.width))),{output:true});
+      simulation=engine.stats()?.dynamics;
+    }
+    moments=shotMoments(recipe,simulation);
+  }
+  const times=moments?.map(m=>m.frame)||params.frames||[grid.frameAt(recipe.seconds)];
   const frames=params.looks?params.looks.map(()=>times[0]):times;
   const multiple=frames.length>1;
   if (!frames.length || frames.length>9 || frames.some(f=>!Number.isInteger(f)||f<1||f>grid.frames)) {
@@ -40,6 +52,7 @@ export function renderShotProof(engine,canvas,recipe,params={}) {
   const size=Math.max(9,Math.min(18,Math.round(cellW*.035)));
   ctx.font='600 '+size+'px Segoe UI, sans-serif';
   const summary=sceneSummary(recipe,frames);
+  if(params.looks)summary.warnings.push(...lightWarnings(recipe,params.looks));
   const focus=recipe.camera?.follow||recipe.selected;
   const ids=params.subject?[params.subject]:recipe.objects.filter(o=>o.visible&&
     (o.id===focus||o.type==='walker'||o.type==='asset'||o.motion)).map(o=>o.id);
@@ -48,15 +61,15 @@ export function renderShotProof(engine,canvas,recipe,params={}) {
     const time=grid.timeAt(frame);
     const x=(i%columns)*cellW+Math.floor((cellW-innerW)/2);
     const y=Math.floor(i/columns)*cellH+Math.floor((cellH-innerH)/2);
-    const variant=params.looks?{...recipe,...params.looks[i]}:recipe;
-    engine.render(variant,time,innerW,innerH,{output:true,subject:params.subject});
+    const variant=params.looks?lightVariant(recipe,params.looks[i]):recipe;
+    engine.render(variant,time,innerW,innerH,{output:true,subject:params.subject,trial:params.trial});
     const subjects=engine.coverage(ids);
     const physics=engine.stats?.().dynamics;
     ctx.drawImage(canvas,x,y,innerW,innerH);
     const visibility=params.audit&&!params.subject&&focus?engine.visibility?.(focus):null;
     bounds.push({frame,subjects,...(visibility&&{visibility}),tone:tones(ctx,x,y,innerW,innerH),...(physics&&{physics})});
     if (multiple) {
-      const label=params.looks?'L'+(i+1)+'    F'+frame:'F'+frame+'   '+time.toFixed(2)+' s';
+      const label=params.looks?'L'+(i+1)+'    F'+frame:(moments?moments[i].label+'    ':'')+'F'+frame+'   '+time.toFixed(2)+' s';
       ctx.fillStyle='#0d141fd9';ctx.fillRect(x,y,Math.ceil(ctx.measureText(label).width)+16,size+11);
       ctx.fillStyle='#eef4ff';ctx.fillText(label,x+8,y+size+2);
     }
@@ -77,5 +90,5 @@ export function renderShotProof(engine,canvas,recipe,params={}) {
     if(missing.length)summary.warnings.push(subject.name+' 在 '+missing.join('、')+' 出画，请检查机位。');
     if(cropped.length)summary.warnings.push(subject.name+' 在 '+cropped.join('、')+' 可能被裁切。');
   }
-  return {width,height,frames,bounds,subject:params.subject||null,warnings:summary.warnings,dataUrl:plate.toDataURL()};
+  return {width,height,frames,bounds,...(moments&&{moments}),subject:params.subject||null,warnings:summary.warnings,dataUrl:plate.toDataURL()};
 }

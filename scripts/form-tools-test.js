@@ -157,7 +157,7 @@ test('the distributed architecture can be reduced to a kit and a replayable blan
   const kits=['structure','arcade','furniture'].map(f=>file(f+'.pmskit'));
   const m=from(await loadShotInputs({shot:file('gallery.json'),kits}));
   assert(m.objects.length>20&&m.components.length>5);
-  assert(!m.assets);assert.equal(m.preset,'studio');
+  assert(!m.assets);assert(!Object.hasOwn(m,'preset'));
   const {plan,components}=splitShotSource(m);
   assert.equal(plan.blank,true);
   const kit=readKit(kitText(components),makeModelObject);

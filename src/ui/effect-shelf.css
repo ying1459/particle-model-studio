@@ -1,0 +1,89 @@
+.effect-shelf{
+  --es-line:#303946;--es-text:#e3eaf1;--es-sub:#9eacbc;--es-on:#90dfc7;
+  width:min(95vw,1512px);height:min(88vh,862px);max-width:none;max-height:none;
+  margin:auto;padding:0;color:var(--es-text);font:13px/1.45 "Segoe UI","Microsoft YaHei UI",sans-serif;
+  border:1px solid #404c5a;border-radius:10px;background:#141b23;overflow:hidden;box-shadow:0 25px 80px #000a;
+  font-variant-numeric:tabular-nums;
+}
+.effect-shelf::backdrop{background:#03070bcc}
+.effect-shelf[open]{display:grid;grid-template-rows:56px minmax(0,1fr) 58px}
+.effect-shelf :is(*,::before,::after){box-sizing:border-box}
+.effect-shelf :is(header,footer,.es-summary,.es-source,.es-seek,.es-collection){display:flex;align-items:center;gap:9px}
+.effect-shelf :is(header,footer){padding:0 18px}
+.effect-shelf header{border-bottom:1px solid var(--es-line)}
+.effect-shelf header strong{font-size:16px}
+.effect-shelf header i{color:var(--es-on);font-style:normal;background:#1e3734;padding:2px 6px;border-radius:4px;font-size:12px}
+.effect-shelf header span,.effect-shelf footer output{color:var(--es-sub);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.effect-shelf footer{border-top:1px solid var(--es-line)}
+.effect-shelf footer output.es-error{color:#ffb896;white-space:normal;max-height:54px;overflow:auto}
+.effect-shelf .es-work{display:grid;grid-template-columns:clamp(202px,17%,255px) minmax(0,1fr) clamp(244px,21%,304px);min-height:0}
+.effect-shelf aside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--es-line);overflow:auto}
+.effect-shelf .es-store,.effect-shelf .es-import{padding:15px}
+.effect-shelf .es-store{border-bottom:1px solid var(--es-line)}
+.effect-shelf .es-import{margin-top:auto;border-top:1px solid var(--es-line)}
+.effect-shelf :is(.es-import,.es-store) button{width:100%;border-color:#3d4a58;min-height:32px}
+.effect-shelf input:not([type=range],[type=checkbox]){border:1px solid #374350;background:#0b1017;color:inherit;border-radius:4px;font:inherit;min-width:0;padding:6px 8px}
+.effect-shelf .es-store input{display:block;width:100%;margin:8px 0}
+.effect-shelf .es-collection{justify-content:space-between;padding:14px 15px 10px}
+.effect-shelf :is(p,small){color:var(--es-sub);font-size:12px}
+.effect-shelf .es-import small{font-size:11px;margin-top:9px;display:block}
+.effect-shelf .es-list{padding:0 9px 9px;min-height:90px;overflow-y:auto;flex:1}
+.effect-shelf :is(p){margin:13px 6px;line-height:1.75}
+.effect-shelf .es-card{font:inherit;cursor:pointer;color:#d0d8e1;border-radius:5px;background:none;border:1px solid transparent;width:100%;text-align:left;padding:10px 11px;margin:0 0 4px}
+.effect-shelf .es-card :is(strong,small){display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.effect-shelf .es-card small{font-size:11px;margin-top:3px}
+.effect-shelf .es-card:hover{background:#1f2a36}
+.effect-shelf .es-card[aria-pressed=true]{border-color:#385b55;color:#b8efdf;background:#183430}
+.effect-shelf .es-view{min-height:0;min-width:0;display:grid;grid-template-rows:48px minmax(0,1fr) 56px;background:#0f151d}
+.effect-shelf .es-source,.effect-shelf .es-seek{padding:0 13px;min-width:0}
+.effect-shelf .es-source strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.effect-shelf .es-source span{flex:1}
+.effect-shelf .es-wall{display:grid;place-items:center;background:#06090d;overflow:hidden;position:relative;container-type:size}
+.effect-shelf .es-images{position:relative;width:min(100cqw,calc(100cqh * var(--ratio,1.778)));max-height:100%}
+.effect-shelf .es-images img{width:100%;display:block;pointer-events:none}
+.effect-shelf .es-images:not(.es-compare)>:not(.es-a){display:none}
+.effect-shelf .es-b{position:absolute;inset:0;height:100%;clip-path:inset(0 0 0 var(--point))}
+.effect-shelf .es-tag{position:absolute;top:12px;z-index:2;background:#111821dd;border:1px solid #75869752;border-radius:4px;padding:4px 8px;font-size:11px;pointer-events:none}
+.effect-shelf .es-before{left:12px}.effect-shelf .es-after{right:12px;color:#b2eed8}
+.effect-shelf .es-images.es-compare.es-side{display:flex;width:min(100cqw,calc(200cqh * var(--ratio)));aspect-ratio:calc(2 * var(--ratio))!important}
+.effect-shelf .es-images.es-compare.es-side img{position:static;clip-path:none;width:50%;object-fit:contain}
+.effect-shelf .es-side .es-split,.effect-shelf .es-side .es-wipe{display:none}
+.effect-shelf .es-images.es-compare.es-side:after{content:'';position:absolute;left:50%;top:0;bottom:0;border-right:1px solid #31434d}
+.effect-shelf .es-trial{display:flex;flex-direction:column;gap:8px;margin:0 0 12px}
+.effect-shelf .es-trial label{display:flex;align-items:center;color:#c1e7df;font-size:12px;gap:6px}
+.effect-shelf .es-trial label input{accent-color:var(--es-on);margin:0}
+body.workspace-layout .effect-shelf .es-trial button{color:#a9e1d5;border-color:#35615a;background:#1a3533}
+.effect-shelf .es-probing{cursor:crosshair}
+.effect-shelf .es-probing .es-split{pointer-events:none}
+.effect-shelf .es-layout{padding:4px 8px;border:1px solid #32414b;font:inherit;font-size:12px;border-radius:4px;color:#c7d8e3;background:transparent;cursor:pointer;white-space:nowrap}
+.effect-shelf .es-layout:hover{border-color:var(--es-on)}
+.effect-shelf .es-intensity{display:flex;align-items:center;font-size:12px;gap:8px;margin-bottom:12px;white-space:nowrap}
+.effect-shelf .es-intensity input{min-width:0;flex:1;accent-color:var(--es-on)}
+.effect-shelf .es-intensity b{color:var(--es-on);min-width:36px;text-align:right}
+.effect-shelf .es-wipe{position:absolute;top:0;bottom:0;left:var(--point);width:1px;background:#edfffc;box-shadow:0 0 3px #0009;pointer-events:none}
+.effect-shelf .es-wipe b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:32px;height:32px;font:700 15px/30px sans-serif;color:#0b2322;text-align:center;background:#ecfffc;border-radius:50%;box-shadow:0 2px 6px #0005}
+.effect-shelf .es-images .es-split{position:absolute;inset:0;opacity:0;cursor:ew-resize;width:100%;height:100%;margin:0}
+.effect-shelf .es-images:has(.es-split:focus-visible){outline:1px solid var(--es-on)}
+.effect-shelf .es-wait{position:absolute;padding:7px 12px;top:10px;left:50%;transform:translateX(-50%);border-radius:6px;color:#b5eedc;background:#13241ff0;z-index:3;pointer-events:none}
+.effect-shelf .es-seek input[type=range]{flex:1;accent-color:var(--es-on);min-width:0;cursor:pointer}
+.effect-shelf .es-seek{white-space:nowrap;color:#c3cfda}
+.effect-shelf .es-seek span{min-width:55px;color:var(--es-on)}
+.effect-shelf .es-seek input[type=number]{width:70px;margin-left:5px}
+.effect-shelf aside.es-changes{padding:0 14px;border-left:1px solid var(--es-line);border-right:none;background:#151c25}
+.effect-shelf .es-summary{height:48px;flex-shrink:0}
+.effect-shelf .es-fields{flex:1;min-height:0;overflow:auto}
+.effect-shelf .es-changes>p{flex-shrink:0;padding-top:12px;border-top:1px solid var(--es-line);max-height:125px;overflow:auto}
+.effect-shelf .es-row{border-top:1px solid var(--es-line);position:relative}
+.effect-shelf .es-row label{display:flex;align-items:center;gap:6px;position:absolute;height:46px;cursor:pointer}
+.effect-shelf .es-row input[type=checkbox]{accent-color:var(--es-on);width:14px;height:14px;margin:0}
+.effect-shelf .es-row strong{font-size:12px;font-weight:500}
+.effect-shelf .es-row summary{cursor:pointer;text-align:right;color:#a3b7cd;height:46px;line-height:46px;font-size:12px}
+.effect-shelf .es-diff{margin-bottom:9px}
+.effect-shelf .es-diff div{display:grid;grid-template-columns:minmax(0,1fr) auto auto;font-size:11px;gap:8px;padding:5px 1px;color:#c5cfdb}
+.effect-shelf .es-diff span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.effect-shelf .es-diff del{text-decoration:none;color:#8391a5}
+.effect-shelf .es-diff b{font-weight:500;color:var(--es-on)}
+body.workspace-layout .effect-shelf [data-studio-action=look-apply]{background:#265f51;border:1px solid #458675;color:#d9ffef;min-width:111px;height:32px}
+body.workspace-layout .effect-shelf [data-studio-action=look-apply]:hover:not(:disabled){background:#317c65}
+body.workspace-layout .effect-shelf [hidden]{display:none!important}
+@media(max-width:1140px){.effect-shelf .es-work{grid-template-columns:194px minmax(0,1fr) 218px}.effect-shelf .es-source,.effect-shelf .es-seek{gap:4px;padding:0 7px}}

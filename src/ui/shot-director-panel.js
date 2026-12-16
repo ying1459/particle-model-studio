@@ -1,3 +1,6 @@
+import { openLightStudy } from './light-study.js';
+import { evenlySpaced } from '../core/shot-moments.js';
+import { sceneTimeline } from '../core/studio-transport.js';
 import { compactShotPlan } from '../core/shot-director.js';
 import tracking from '../../examples/shots/blue-tracking.json';
 import product from '../../examples/shots/product-turntable.json';
@@ -90,58 +93,74 @@ export function createDirectorPanel({read,apply,inspect,seek,focus}) {
   };
   $('footer').append(button('plan-dry','校验但不修改',()=>check(true),null,'检查配方'),
     button('plan-apply','应用为一步编辑',()=>check(false),Check,'应用镜头'));
-  async function compare(accept) {
-    const {recipe,revision:token}=read();
-    const {sunX:x,sunY:y,lightAngle:a}=recipe;
-    const options=recipe.environment?[
-      {sunX:Math.max(-6,x-.52),sunY:Math.min(4,Math.max(.07,y*.67))},
-      {sunX:Math.min(6,x+.53),sunY:Math.min(4,Math.max(.07,y*1.25))},
-      {sunX:-x,sunY:Math.min(4,y+.22)}
-    ]:[{lightAngle:Math.max(-180,a-67)},{lightAngle:Math.min(180,a+67)},{lightAngle:-a}];
-    const looks=[{},...options.map(set=>({pipeline:'physical',...set}))];
-    const data=await inspect({looks,width:1920});
-    const img=proof.querySelector('img'),note=proof.querySelector('output');
-    proof.querySelector('strong').textContent='同帧试光';
-    proof.querySelector('header span').textContent='L1 为当前，点击其他画面应用布光';
-    const cell=e=>{
-      const b=img.getBoundingClientRect();
-      return Math.min(3,Math.floor((e.clientY-b.top)*2/b.height)*2+Math.floor((e.clientX-b.left)*2/b.width));
-    };
-    img.src=data.dataUrl;
-    img.onmousemove=e=>{
-      const i=cell(e),tone=data.bounds[i].tone;
-      note.textContent='L'+(i+1)+' · 平均亮度 '+(tone.mean*100).toFixed(1)+'% · 接近纯白 '+(tone.white*100).toFixed(2)+'% · 接近纯黑 '+(tone.black*100).toFixed(2)+'%';
-    };
-    img.onclick=e=>{
-      if(token!==read().revision){note.textContent='工程有更新，请重新试光。';return;}
-      const i=cell(e);proof.close();if(i)accept(looks[i]);focus();
-    };
-    note.textContent='移动到画面上查看亮度。按 Esc 保持当前设置。';
-    proof.showModal();
+  function compare(accept,initial) {
+    return openLightStudy(proof,{read,inspect,accept,focus,initial});
   }
-  async function contact(subject) {
-    const {frames,recipe}=read();
-    const sampleFrames=Array.from({length:6},(_,i)=>subject ?
-      Math.min(frames,Math.max(1,Math.round(recipe.seconds*recipe.fps)+1+Math.round(i*recipe.fps*.18))) :
-      1+Math.round((frames-1)*i/5));
-    if(subject && sampleFrames.at(-1)===frames) {
-      const step=Math.max(1,Math.min(Math.floor((frames-1)/5),Math.round(recipe.fps*.18)));
-      for(let i=0;i<6;i++)sampleFrames[i]=Math.max(1,frames-(5-i)*step);
+  async function contact(subject,mode='moments'){
+    const {frames,recipe,revision:token}=read();
+    const grid=sceneTimeline(recipe.duration,recipe.fps);
+    const count=Math.min(6,frames);
+    const detail=!!subject||mode==='near';
+    let selected;
+    if(detail){
+      const step=Math.max(1,Math.min(Math.floor((frames-1)/Math.max(1,count-1)),subject?Math.round(recipe.fps*.18):1));
+      const center=grid.frameAt(recipe.seconds);
+      const first=Math.min(frames-(count-1)*step,Math.max(1,center-(subject?0:Math.floor((count-1)/2))*step));
+      selected=Array.from({length:count},(_,i)=>first+i*step);
+    }else if(mode==='even')selected=evenlySpaced(frames);
+    const nav=proof.querySelector('nav'),img=proof.querySelector('img'),note=proof.querySelector('output');
+    const refresh=proof.open;
+    if(refresh){
+      nav.inert=true;img.inert=true;note.textContent='正在检查镜头…';
     }
-    const data=await inspect({frames:sampleFrames,width:1560,subject,audit:!subject});
-    const img=proof.querySelector('img');
-    proof.querySelector('strong').textContent='镜头检查';
-    proof.querySelector('header span').textContent='点击一帧定位时间轴';
-    img.onmousemove=null;
-    img.src=data.dataUrl;
-    img.onclick=e=>{
-      const rect=img.getBoundingClientRect();
-      const i=Math.min(5,Math.floor((e.clientY-rect.top)/rect.height*2)*3+Math.floor((e.clientX-rect.left)/rect.width*3));
-      proof.close();seek(sampleFrames[i]);focus();
+    let data;
+    try{
+      data=await inspect({...(selected?{frames:selected}:{moments:true}),width:1560,subject,audit:!subject});
+    }finally{nav.inert=false;img.inert=false;}
+    if(refresh&&!proof.open)return;
+    const samples=data.frames,cols=Math.ceil(Math.sqrt(samples.length)),rows=Math.ceil(samples.length/cols);
+    proof.querySelector('strong').textContent=subject?'单件动作检查':'镜头检查';
+    proof.querySelector('header span').textContent='点击画面定位到对应帧';
+    const jump=i=>{
+      if(i<0||i>=samples.length)return;
+      if(token!==read().revision){note.textContent='工程已变化，请重新检查。';return;}
+      proof.close();seek(samples[i]);focus();
     };
-    const note=proof.querySelector('output');
-    note.textContent=data.warnings.join(' ') || (subject?'单件检查 · 对照脚底、跨步与动作关节':'六帧全景 · 检查取景、遮挡与首尾位置');
-    proof.showModal();
+    const indexAt=e=>{
+      const r=img.getBoundingClientRect();
+      return Math.floor((e.clientY-r.top)/r.height*rows)*cols+Math.floor((e.clientX-r.left)/r.width*cols);
+    };
+    nav.replaceChildren();
+    const message=data.warnings.join(' ') || (subject?'对照脚底、跨步与关节':mode==='near'?'检查当前帧附近的连续动作':mode==='even'?'按时长等距取样':'优先检查入水、消散与时间转折，无事件时均匀取样');
+    if(!subject)for(const [key,name] of [['moments','动作优先'],['even','等距'],['near','当前帧附近']]){
+      const item=button('proof-'+key,name,()=>{
+        if(key!==mode)contact(null,key).catch(e=>{note.textContent=e.message;});
+      },null,name);
+      item.setAttribute('aria-pressed',String(mode===key));nav.append(item);
+    }
+    const download=button('proof-save','保存当前检查图',()=>{
+      const link=document.createElement('a');link.href=data.dataUrl;link.download='镜头检查_F'+samples[0]+'–'+samples.at(-1)+'.png';link.click();
+    },Download,'保存检查图');
+    nav.append(download);
+    const steps=document.createElement('div');steps.className='proof-steps';
+    samples.forEach((f,i)=>{
+      const mark=data.moments?.[i];
+      const caption=(mark?mark.label+' · ':'')+'F'+f;
+      const who=recipe.objects.find(o=>o.id===mark?.source);
+      steps.append(button('proof-jump',(who?who.name+' · ':'')+caption,()=>jump(i),null,caption));
+    });
+    nav.append(steps);
+    img.onclick=e=>jump(indexAt(e));
+    img.onmousemove=e=>{
+      const i=indexAt(e),b=data.bounds[i];
+      if(!b)return;
+      const t=b.tone;
+      note.textContent='F'+b.frame+'　亮度 '+(t.mean*100).toFixed(1)+'%　近白 '+(t.white*100).toFixed(2)+'%　近黑 '+(t.black*100).toFixed(2)+'%'+
+        (b.visibility?'　主体可见 '+(b.visibility.ratio*100).toFixed(1)+'%':'');
+    };
+    img.onmouseleave=()=>{note.textContent=message;};
+    img.src=data.dataUrl;note.textContent=message;
+    if(!proof.open)proof.showModal();
   }
   return {
     open(){revision=read().revision;compact();panel.showModal();query.focus();query.setSelectionRange(0,0);query.scrollTop=0;},

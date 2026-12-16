@@ -1,4 +1,5 @@
-import { STATIC_TYPES } from '../core/form-tools.js';
+import { COURSE_FIELDS,courseStart } from '../core/cladding.js';
+import { regionData,STATIC_TYPES } from '../core/form-tools.js';
 import { componentFromObjects, normalizeDefinitions } from '../core/assembly-kit.js';
 import { makeModelObject, SHAPE_FIELDS } from '../core/modeling-recipe.js';
 import { button } from './studio-controls.js';
@@ -80,7 +81,10 @@ function targets(part) {
   for(const [field,label] of [['position','位置'],['rotation','旋转'],['scale','缩放']]){
     for(const axis of 'xyz')opts.push([field+'.'+axis,label+' '+axis.toUpperCase()]);
   }
-  if(part.type==='extrude')opts.push(['bevel','倒角']);
+  if(part.type==='extrude'){
+    opts.push(['bevel','倒角'],['rake','纵倾 ΔZ / Y']);
+    if(part.courses)for(const [k,[name]] of Object.entries(COURSE_FIELDS))opts.push(['courses.'+k,'铺砌 · '+name]);
+  }
   if(part.type==='sweep')opts.push(['twist','扭转'],['endScale','末端倍率']);
   for(let i=0;i<(part.repeat||[]).length;i++){
     const stem='repeat.'+i+'.';
@@ -114,6 +118,29 @@ export function editDefinition(host,source){
       const values=element('div','kit-inputs');content.append(values);
       input(values,SHAPE_FIELDS[active.type][0],active.shape,v=>active.shape=v,'number');
       for(let k=0;k<3;k++)input(values,'位置 '+'XYZ'[k],active.position[k],v=>active.position[k]=v,'number');
+      if(active.type==='extrude'){
+        const row=element('div','kit-inputs');content.append(row);
+        input(row,'倒角 / 米',active.bevel,v=>active.bevel=v,'number');
+        input(row,'纵倾 ΔZ / Y',active.rake??0,v=>active.rake=v,'number');
+        select(row,'实体铺砌',[['off','关闭'],['on','正面 +Z']],active.courses?'on':'off',mode=>{
+          if(mode==='off')delete active.courses;else active.courses=courseStart(regionData(active));
+          draw();
+        });
+        const c=active.courses;
+        if(c){
+          const details=element('details','kit-courses');
+          details.append(element('summary','','砌块尺寸、损耗与灰缝'));content.append(details);
+          input(row,'灰缝',c.jointColor,v=>c.jointColor=v,'color');
+          input(row,'砌块次色',c.accent,v=>c.accent=v,'color');
+          select(details,'排布方式',[['running','平行错缝'],['radial','放射拱券']],c.bond,bond=>{c.bond=bond;draw();content.querySelector('.kit-courses').open=true;});
+          const fields=Object.entries(COURSE_FIELDS).filter(([k])=>c.bond==='radial'||!k.startsWith('center'));
+          let group;
+          for(const [i,[k,[label,min,max,step]]] of fields.entries()){
+            if(i%4===0){group=element('div','kit-inputs');details.append(group);}
+            const field=input(group,label,c[k],v=>c[k]=v,'number');Object.assign(field,{min,max,step});
+          }
+        }
+      }
       const nav=element('div','kit-nav');content.append(nav);
       for(const [i,c] of copy.controls.entries()){
         const item=button('kit-param-'+i,c.label,()=>{panel=i;draw();},null,c.label);
@@ -143,7 +170,7 @@ export function editDefinition(host,source){
         select(row,'目标零件',choices,t.part,id=>{t.part=id;t.field='shape';draw();});
         const opts=targets(part);
         if(!opts.some(([field])=>field===t.field))opts.push([t.field,t.field]);
-        select(row,'驱动属性',opts,t.field,k=>{t.field=k;t.round=k.endsWith('count');});
+        select(row,'驱动属性',opts,t.field,k=>{t.field=k;t.round=k.endsWith('count')||k==='courses.seed';});
         select(row,'方式',[['linear','线性'],['reciprocal','倒数']],t.reciprocal?'reciprocal':'linear',mode=>{t.reciprocal=mode==='reciprocal';});
         input(row,'倍率',t.factor,v=>t.factor=v,'number');
         input(row,'偏移',t.offset,v=>t.offset=v,'number');

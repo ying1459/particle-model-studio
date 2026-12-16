@@ -12,7 +12,7 @@ Buffer.from('89504e470d0a1a0a', 'hex').copy(png);
 png.writeUInt32BE(16, 16); png.writeUInt32BE(16, 20);
 const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
 
-async function fixture(t, { backpressure = false } = {}) {
+async function fixture(t, { backpressure = false, settings = {} } = {}) {
   await mkdir(root, { recursive: true });
   const directory = await mkdtemp(path.join(root, 'run-'));
   const child = new EventEmitter();
@@ -20,10 +20,10 @@ async function fixture(t, { backpressure = false } = {}) {
   child.stdin.write = () => !backpressure;
   child.endCalls=0;child.stdin.end = () => { child.endCalls++; };
   child.kill = () => { child.emit('close', null); return true; };
-  const encoder = new CompositeVideoExport('test-encoder', { spawnProcess: () => child });
+  const encoder = new CompositeVideoExport('test-encoder', { spawnProcess: (_cmd,args) => {child.args=args;return child;} });
   const destination = path.join(directory, 'movie.mp4');
   await writeFile(destination, 'original-video');
-  const { id } = encoder.begin('editor', { width: 16, height: 16, fps: 24, frames: 1, format: 'mp4', path: destination });
+  const { id } = encoder.begin('editor', { width: 16, height: 16, fps: 24, frames: 1, format: 'mp4', path: destination,...settings });
   const job = encoder.get('editor', id);
   await writeFile(job.temporary, 'encoded-video');
   t.after(async () => {
@@ -33,6 +33,22 @@ async function fixture(t, { backpressure = false } = {}) {
   });
   return { encoder, child, job, id, directory, destination };
 }
+
+test('high-detail MP4 keeps one quality mode per codec and never changes an alpha composite',async t=>{
+  for(const nvenc of [true,false]){
+    const settings={opaque:true,raw:true,nvenc,videoDetail:true};
+    const {child:{args}}=await fixture(t,{settings});
+    const option=name=>args[args.indexOf(name)+1];
+    assert.equal(option('-c:v'),nvenc?'h264_nvenc':'libx264');
+    assert.equal(option('-qp'),'14');assert.equal(option('-bf'),'0');
+    assert(!args.includes('-crf'));assert(!args.includes('-cq'));
+    const standard=await fixture(t,{settings:{...settings,videoDetail:false}});
+    assert(standard.child.args.includes(nvenc?'-cq':'-crf'));
+    assert(!standard.child.args.includes('-qp'));
+    const alpha=await fixture(t,{settings:{...settings,opaque:false}});
+    assert(!alpha.child.args.includes('-qp'));assert(alpha.child.args.some(a=>a.includes('premultiply')));
+  }
+});
 
 test('cancelling after encoder exit but before commit preserves the original video', async t => {
   const { encoder, child, id, directory, destination } = await fixture(t);

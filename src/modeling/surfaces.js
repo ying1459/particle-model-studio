@@ -41,6 +41,7 @@ function decorate(material,key,code) {
   };
 }
 export function paintGeometry(g,color){
+  if(g.userData.courseCount&&g.hasAttribute('color'))return g;
   const c=new THREE.Color(color);
   const colors=new Float32Array(g.attributes.position.count*3);
   for(let i=0;i<colors.length;i+=3)c.toArray(colors,i);

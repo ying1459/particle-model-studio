@@ -445,13 +445,15 @@ export function createLiveCompositeWorkspace(actions = {}) {
     state.time=compositeFrameTime(frame,state.duration,state.fps);updateTime();dirty=true;
   }
   let prepared;
-  async function renderAt(time,width,height,target=getTarget(),preview=false,inspect=false){
+  async function renderAt(time,width,height,target=getTarget(),preview=false,inspect=false,variant=null){
     const renderer=ensureEngine();
-    if(!prepared||prepared.target!==target||prepared.revision!==revision) {
-      const plan=compileCompositeGraph(state.graph,target);
-      prepared={target,revision,plan,demanded:{nodes:plan.order}};
+    let input=prepared;
+    if(variant||!input||input.target!==target||input.revision!==revision){
+      const plan=compileCompositeGraph(variant||state.graph,target);
+      input={target,revision,plan,demanded:{nodes:plan.order}};
+      if(!variant)prepared=input;
     }
-    const {plan,demanded}=prepared;
+    const {plan,demanded}=input;
     await renderer.prepare(demanded,state.assets);
     if(preview && playing && playDirection === 1){
       const origin=playStarted;
@@ -479,9 +481,36 @@ export function createLiveCompositeWorkspace(actions = {}) {
       .then(stats=>{if(version!==revision){dirty=true;return;}clearError();status.textContent=`GPU 合成 · 更新 ${stats.computedNodes}/${stats.nodes} 节点 · 缓存 ${stats.cacheHits} · ${stats.width} × ${stats.height} · 提交 ${stats.milliseconds.toFixed(1)} ms · ${stats.time.toFixed(2)} s`;})
       .catch(message).finally(()=>{rendering=null});
   }
-  async function renderFrame(time=state.time,width=state.width,height=state.height,target='output'){
+  function effectContext(){
+    if(exporting)throw Error('请先结束合成输出。');
+    const part=sourceNode(selected);
+    const brush=part?.type==='waterbrush'?part:state.graph.nodes.find(n=>n.type==='waterbrush');
+    if(!brush)throw Error('请先导入带水流笔刷的工程，或在合成图中添加水流节点。');
+    playing=false;engine?.stopPlayback();btn('play').textContent='▶ 播放';
+    const grid=compositeTimeline(state.duration,state.fps,state.time);
+    const zoom=Math.min(1,1280/state.width,800/state.height);
+    const before=brush.params;
+    const check=()=>{
+      if(!active||sourceNode(brush.id)?.params!==before)throw Error('水流节点已改变，请重新打开效果库。');
+    };
+    return {
+      target:{kind:'water',id:brush.id,params:before},title:brush.name||'水流笔刷',
+      frame:grid.frame+1,frames:grid.frames,fps:state.fps,
+      preview(diff,frame){
+        check();
+        // Render a detached graph at the same plate frame. The reference is
+        // never a replacement for the active mask, plate or tracked gesture.
+        const graph=diff?.count?{...state.graph,nodes:state.graph.nodes.map(n=>n===brush?
+          {...n,params:normalizeCompositeParams(n.type,{...before,...diff.water})}:n)}:state.graph;
+        return renderFrame(compositeFrameTime(frame-1,state.duration,state.fps),
+          Math.round(state.width*zoom),Math.round(state.height*zoom),'output',graph);
+      },
+      apply(diff){check();api.setNodeParams(brush.id,diff.water);}
+    };
+  }
+  async function renderFrame(time=state.time,width=state.width,height=state.height,target='output',variant=null){
     if(exporting)throw new Error('当前正在导出。');playing=false;btn('play').textContent='▶ 播放';setBusy(true);btn('cancel').hidden=true;
-    try{await rendering;await renderAt(time,width,height,target);clearError();return ensureEngine().png();}finally{setBusy(false);updateTime();markDirty();}
+    try{await rendering;await renderAt(time,width,height,target,false,false,variant);clearError();return ensureEngine().png();}finally{setBusy(false);updateTime();markDirty();}
   }
   async function exportPng(){try{const dataUrl=await renderFrame(state.time,state.width,state.height,getTarget());if(window.electronAPI?.saveCompositePng){const r=await window.electronAPI.saveCompositePng({dataUrl});$('.lc-export-status').textContent=r.cancelled?'已取消':`已保存：${r.path}`;}else{const a=make('a');a.download='实景合成.png';a.href=dataUrl;a.click();}}catch(e){message(e)}}
   let packing=false;
@@ -717,7 +746,7 @@ export function createLiveCompositeWorkspace(actions = {}) {
     package(){return exportVideo({pack:true,alpha:this.includeAlpha,player:this.includePlayer})}
   });
   renderGraph();updateTime();
-  const api={root,
+  const api={root,effectContext,
     activate(){active=true;root.hidden=false;if(!fitted)fit();markDirty();cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);},
     deactivate(){studio.onPause();active=false;root.hidden=true;playing=false;engine?.stopPlayback();btn('play').textContent='▶ 播放';cancelAnimationFrame(raf);blur();},
     getDocument(){const used=new Set(state.graph.nodes.filter(n=>n.type==='media').map(n=>n.params.asset));return clone({...state,openOnLoad:active,keepAudio:$('.lc-video-format').value==='mp4-audio',videoFormat:$('.lc-video-format').value,previewOnly:root.classList.contains('lc-preview-only'),assets:state.assets.filter(a=>used.has(a.id)),viewport:view});},
