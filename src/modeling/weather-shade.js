@@ -7,6 +7,7 @@ export function updateShade(uniform,model,enabled,time){
 }
 export const weatherGLSL=latticeUniform+`
 uniform vec4 uWeatherShade,uWeatherBanks;
+uniform vec2 uCloudSlide;
 uniform highp sampler2D uDayWeather;
 float profileAt(vec4 tau,float x){
   if(x<1.)return mix(tau.x,tau.y,x);
@@ -21,7 +22,12 @@ float atmosphericLight(vec3 p){
   vec2 uv=(q.xy+.999999)*vec2(.5,.16666667);
   float result=1.;
   if(uWeatherBanks.x>0.){
-    vec4 t=textureLod(uDayWeather,uv+vec2(0.,2./3.),0.);
+    // Preserve the native coordinate expression for stopped and output
+    // samples. Adding even a zero uniform changed the driver's floating
+    // point evaluation order and broke otherwise identical frame hashes.
+    vec4 t;
+    if(uCloudSlide.x==0.&&uCloudSlide.y==0.)t=textureLod(uDayWeather,uv+vec2(0.,2./3.),0.);
+    else t=textureLod(uDayWeather,uv+vec2(0.,2./3.)+uCloudSlide,0.);
     float f=4.*clamp((p.y-uWeatherBanks.z)/uWeatherBanks.w,.0,1.);
     float tau=f<3.?profileAt(t,f):mix(t.w,0.,f-3.);
     result*=mix(1.,exp(-tau),uWeatherBanks.x);

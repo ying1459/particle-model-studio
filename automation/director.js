@@ -45,7 +45,7 @@ const usage=`Particle Model Studio · 镜头批处理
   --asset ID=FILE  在独立进程导入自带 GLB，可重复使用
   --looks FILE     同机位对比 2～9 组布光。输入参数数组或 looks.json，结果可在同帧试光重新打开
   --subject ID     额外检查一个部件
-  --video          生成 MP4（无音频）
+  --video          生成 MP4（角色配乐按工程静音设置输出）
   --glb            烘焙当前帧全部可见部件；加 --selected 仅输出所选部件
   --objects A,B    GLB 仅烘焙这些可见 ID，保留相对位置。与 --selected 二选一
   --origin base    GLB 原点：base 底部中心、center 几何中心、world 保留世界坐标。多件默认 base

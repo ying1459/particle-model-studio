@@ -1,5 +1,5 @@
 const groups = {
-  project: ['pms'], model: ['blend','glb','gltf','obj','stl','fbx'],
+  project: ['pms'], motion:['pmx','vmd'], model: ['blend','glb','gltf','obj','stl','fbx'],
   image: ['jpg','jpeg','png','webp'], video: ['mp4','mov','m4v','webm'],
   world: ['hdr','exr'], splat: ['ply','splat','ksplat','spz']
 };
@@ -14,6 +14,13 @@ export function planFileDrop(files,{workspace='layout',zone='main'}={}) {
   if(entries.some(e=>e.kind==='project')){
     if(entries.length!==1)throw new Error('工程文件请单独拖入，避免覆盖刚导入的其他素材。');
     return {mode:'project',accepted:entries,rejected:[]};
+  }
+  if(zone==='main'&&(entries.some(e=>e.kind==='motion')||
+    workspace==='modeling'&&files.length===1&&/\.wav$/i.test(files[0].name))){
+    if(files.filter(f=>/\.pmx$/i.test(f.name)).length>1||files.filter(f=>/\.wav$/i.test(f.name)).length>1||
+      files.some(f=>f.isDirectory||!/\.(pmx|vmd|wav|bmp|png|webp|jpe?g)$/i.test(f.name)))
+      throw Error('每次选择一个 PMX，可同批添加 VMD、贴图和一份 WAV。');
+    return {mode:'motion',accepted:entries.map(e=>({...e,kind:'motion'})),rejected:[]};
   }
   if(workspace==='modeling'&&zone==='main'&&entries.length>1&&files.some(f=>/\.blend$/i.test(f.name)))
     throw Error('Blender 文件包含整套场景，请单独拖入。');

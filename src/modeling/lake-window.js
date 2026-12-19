@@ -53,7 +53,7 @@ function occludes({grid,eye,axes},x,y,dx,dy,near,far){
           lo=Math.min(lo,low[index]);hi=Math.max(hi,high[index]);
         }
       }
-      if(above&&eye.y+t*(b+v)<lo-.003)return true;
+      if(above&&eye.y+t*(b+v)<lo-.003)return t;
       if(eye.y+t*(b-v)>hi+.003)above=true;
     }
     if(t>=far)break;
@@ -114,6 +114,42 @@ export function waterWindow(camera,level,occluders,waves,width,height){
   const x=Math.max(0,Math.floor(width*x0/cols)-padx),y=Math.max(0,Math.floor(height*y0/rows)-pady);
   return {x,y,width:Math.min(width,Math.ceil(width*x1/cols)+padx)-x,
     height:Math.min(height,Math.ceil(height*y1/rows)+pady)-y};
+}
+
+// Screen tiles are *upper bounds* on the first opaque intersection,
+// not HZB samples at tile centres. This makes a proof reusable for all
+// animation phases inside a plant's complete swept box.
+export function hillHorizon(camera,meshes,cols=64,rows=36){
+  const g=camera.projectionMatrix.elements;
+  if(!camera.isPerspectiveCamera||g[1]||g[4]||g[2]||g[6]||g[11]!==-1||g[0]<=0||g[5]<=0)return null;
+  const tiles=meshes.map(m=>receiver(m,camera)).filter(Boolean);
+  if(!tiles.length)return null;
+  const near=camera.near,far=camera.far;
+  const dx=1/(cols*g[0]),dy=1/(rows*g[5]);
+  const limit=new Float64Array(rows*cols);
+  for(let j=0,k=0;j<rows;j++){
+    const y=((2*j+1)/rows-1+g[9])/g[5];
+    for(let i=0;i<cols;i++,k++){
+      const x=((2*i+1)/cols-1+g[8])/g[0];
+      let depth=Infinity;
+      for(const tile of tiles){
+        const crossing=occludes(tile,x,y,dx,dy,near,Math.min(depth,far));
+        if(crossing)depth=Math.min(depth,crossing);
+      }
+      // Keep a depth-buffer and floating-point margin behind every ridge.
+      limit[k]=depth+.06+depth*depth/Math.max(.001,near)/1500000;
+    }
+  }
+  return function hidden(x0,y0,x1,y1,w){
+    if(!(w>near))return false;
+    const left=Math.max(0,Math.floor((.5+.5*x0)*cols-.01));
+    const top=Math.max(0,Math.floor((.5+.5*y0)*rows-.01));
+    const right=Math.min(cols-1,Math.floor((.5+.5*x1)*cols+.01));
+    const bottom=Math.min(rows-1,Math.floor((.5+.5*y1)*rows+.01));
+    if(!(left<=right&&top<=bottom))return false;
+    for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++)if(w<=limit[j*cols+i])return false;
+    return true;
+  };
 }
 
 export function applyMirrorWindow(camera,region,width,height){

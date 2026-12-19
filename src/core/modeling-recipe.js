@@ -1,3 +1,5 @@
+import { normalizeTake } from './rig-motion.js';
+import { normalizePoseKeys } from './pose-keys.js';
 import { normalizeLand } from './landform.js';
 import { resolveLegacy, legacyDefaults } from './legacy-scenes.js';
 import { WORLD_DEFAULTS, normalizeWorld, worldLayers } from './world-layers.js';
@@ -13,6 +15,9 @@ import { normalizeRoute, normalizeShotCamera, linkTracks } from './scene-motion.
 // Coordinates use metres, +Y up, and degrees in the project/UI.
 export const MODEL_VERSION = 1;
 export const MODEL_LIMIT = 96;
+export const streamedRig=value=>typeof value==='string'&&/^pms-rig:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
+import { isMotionData } from './motion-package.js';
+
 export const EMBEDDED_GLB_CHARS = 134_217_728; // 96 MiB before base64
 export const MODEL_TYPES = Object.freeze({
   pier: '木栈桥', lamp: '岸灯', bicycle: '自行车', sailboat: '帆船', skiff: '小艇', walker: '行人',
@@ -100,7 +105,10 @@ export function makeModelObject(type, id, options = {}) {
   } : type==='asset' ? {
     asset:options.asset,clip:Math.trunc(bounded(options.clip,-1,199,0)),
     rate:bounded(options.rate,0,4,1),stride:bounded(options.stride,0,8,0),
-    inPlace:options.inPlace!==false
+    inPlace:options.inPlace!==false,...(options.secondary===false&&{secondary:false}),
+    ...(options.take&&{take:normalizeTake(options.take)}),
+    ...(options.poseKeys!==undefined&&{poseKeys:normalizePoseKeys(options.poseKeys)}),
+    ...(options.contacts===false&&{contacts:false}),...(options.grounding===false&&{grounding:false})
   } : {};
   return {
     ...(type==='terrain'&&{terrain:normalizeLand(options.terrain)}),
@@ -164,6 +172,7 @@ export function normalizeModelingRecipe(input) {
     ids.add(id);
     model.objects.push(makeModelObject(value.type,id,value));
   }
+  if(typeof input.muteScore==='boolean')model.muteScore=input.muteScore;
   if(input.lightCache!==undefined)model.lightCache=normalizeLightCache(input.lightCache);
   if(input.curves!==undefined){
     const curves=normalizeCurves(input.curves,CURVE_FIELDS);
@@ -194,13 +203,14 @@ export function normalizeModelingRecipe(input) {
     let total=0;
     model.assets=assets.filter(a=>references.has(a?.id)).map(a=>{
       if (!a || typeof a.id!=='string' || !/^[\w-]{1,80}$/.test(a.id) || used.has(a.id) ||
-          typeof a.dataUrl!=='string' || !a.dataUrl.startsWith('data:model/gltf-binary;base64,') ||
-          a.dataUrl.length>45_000_000)throw Error('请使用内嵌的 GLB 素材。');
+          typeof a.dataUrl!=='string' || (!streamedRig(a.dataUrl)&&(isMotionData(a.dataUrl)?a.dataUrl.length>130_000_000:
+            !a.dataUrl.startsWith('data:model/gltf-binary;base64,')||a.dataUrl.length>45_000_000)))
+        throw Error('请使用内嵌的 GLB 或 PMX 动作素材。');
       used.add(a.id);
       total+=a.dataUrl.length;
       return {id:a.id,name:String(a.name||'模型.glb').slice(0,100),dataUrl:a.dataUrl};
     });
-    if(total>EMBEDDED_GLB_CHARS || references.size!==used.size)throw Error('建模工程缺少 GLB 或素材总量超过 96 MiB。');
+    if(total>EMBEDDED_GLB_CHARS || references.size!==used.size)throw Error('建模工程缺少模型或素材总量超过 96 MiB。');
   }
   if (own(MODEL_PRESETS,input.preset)) model.preset = input.preset;
   model.atmosphere=own(SKIES,input.atmosphere)?input.atmosphere:own(SKIES,model.preset)?model.preset:'sunset';
@@ -236,6 +246,8 @@ export function normalizeModelingRecipe(input) {
   model.view = input.view === 'orbit' ? 'orbit' : 'shot';
   if (Array.isArray(input.orbit?.position) && Array.isArray(input.orbit?.target)) {
     model.orbit = {position:vector(input.orbit.position,6400,0),target:vector(input.orbit.target,6400,0)};
+    if(Array.isArray(input.orbit.up))model.orbit.up=vector(input.orbit.up,1,0);
+    if(Number.isFinite(input.orbit.fov))model.orbit.fov=bounded(input.orbit.fov,12,85,42);
   }
   return model;
 }

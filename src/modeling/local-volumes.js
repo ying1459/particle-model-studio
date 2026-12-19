@@ -111,7 +111,7 @@ export function createLocalVolumes(daylight){
   const U={...daylight?.uniforms,...airUniforms(),uFar:{value:1},uWeatherShade:four(),...density.uniforms,uSpotDepth:{value:null},uKeyDepth:{value:null},uDepth:{value:null},
     uViewToScene:mat(),uInverse:mat(),uSpotClip:mat(),uKeyClip:mat(),
     uBeam:four(),uKey:four(),uSource:four(),uBeamAxis:vec(),uSkyFill:vec(),uLamp:vec(),
-    uSoft:{value:0},uSteps:{value:0}};
+    uWorkTiles:{value:null},uEdit:{value:false},uSoft:{value:0},uSteps:{value:0}};
   const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
     uniforms:U,depthTest:false,depthWrite:false,
     vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',fragmentShader:shader
@@ -121,7 +121,7 @@ export function createLocalVolumes(daylight){
     vertexShader:classic.vertexShader,fragmentShader:media+solarAir});
   quadScene.add(quad);
   const pos=new THREE.Vector3();
-  function render(renderer,model,depth,camera,key,spot,time,width,height,output,live=false){
+  function render(renderer,model,depth,camera,key,spot,time,width,height,output,live=false,tiles=null,work=null){
     const solar=!!model.daylight&&U.uSkyField?.value.w>0;
     const dst=solar?daylightBuffer:buffer;
     const scale=solar?(output?(width>2500?.74:.84):live?.42:.55):.55;
@@ -152,7 +152,31 @@ export function createLocalVolumes(daylight){
       U.uSoft.value=spot.distance>0?spot.distance**-4:0;
     }
     renderer.setRenderTarget(dst);
-    try{renderer.render(quadScene,ortho);}finally{renderer.setRenderTarget(null);}
+    // In the physical path the cloud and sky illumination fields are
+    // fixed over an edit. Only the end of the camera ray can move.
+    const auto=renderer.autoClear;
+    U.uEdit.value=!!(solar&&tiles&&!spot);
+    U.uWorkTiles.value=U.uEdit.value?tiles:null;
+    if(U.uEdit.value)renderer.autoClear=false;
+    try{
+      if(work&&solar&&!spot){
+        renderer.autoClear=false;
+        const {width:w,height:h}=dst;
+        const n=(work.phase+5)%10,start=Math.floor(w*n/10),end=Math.floor(w*(n+1)/10);
+        const rect=(x,y,r,t)=>{
+          if(r<=x||t<=y)return;
+          dst.scissor.set(x,y,r-x,t-y);dst.scissorTest=true;
+          renderer.setRenderTarget(dst);renderer.render(quadScene,ortho);
+        };
+        rect(start,0,end,h);
+        const x=Math.max(0,Math.floor((work.minX+1)*w*.5)-3),r=Math.min(w,Math.ceil((work.maxX+1)*w*.5)+3);
+        const y=Math.max(0,Math.floor((work.minY+1)*h*.5)-3),t=Math.min(h,Math.ceil((work.maxY+1)*h*.5)+3);
+        if(x<start||r>end)rect(x,y,r,t);
+      }else renderer.render(quadScene,ortho);
+    }finally{
+      dst.scissorTest=false;dst.scissor.set(0,0,dst.width,dst.height);
+      renderer.autoClear=auto;renderer.setRenderTarget(null);
+    }
     return solar?{scatter:dst.texture,transmission:dst.textures[1]}:dst.texture;
   }
   function dispose(){quad.geometry.dispose();classic.dispose();sunlit.dispose();density.dispose();buffer.dispose();daylightBuffer.dispose();}

@@ -1,7 +1,8 @@
 import { Check, X, Plus, Copy, Trash2, Undo2, Redo2, Mountain, Camera, Map, Eye, EyeOff } from 'lucide';
 import { button, icon } from './studio-controls.js';
 import { measuredLandBudget } from '../core/elevation.js';
-import { COVER_FIELDS, ZONE_FIELDS, coverZone, remainingShare, GROWTH, LAND_FIELDS, LAND_LIMITS, PAD_FIELDS, PATH_FIELDS, normalizeLand, landCover } from '../core/landform.js';
+import {prepareGround} from '../modeling/ground-images.js';
+import { changeCoverKind, growCover, COVER_FIELDS, GROWTH_FIELDS, LEAF_FORMS, isTree, isBranchingTree, ZONE_FIELDS, coverZone, remainingShare, GROWTH, LAND_FIELDS, LAND_LIMITS, PAD_FIELDS, PATH_FIELDS, normalizeLand, landCover } from '../core/landform.js';
 import { stampHeight, resizeHeights, coverFeedback } from '../core/elevation.js';
 import { SHAPE_FIELDS } from '../core/modeling-recipe.js';
 import { createLandMap } from './land-map.js';
@@ -89,13 +90,27 @@ export function editLand(host,part,initial='heights',selected=0){
       fn();push(before);changed(refresh,keep);
     }catch(e){draft=before.draft;status.textContent=e.message;render(true);}
   }
-  function request(){
+  function checkSource(){
     if(host.state()!==scene||host.current()?.id!==part.id)throw Error('工程已变化，请重新打开地形编辑器。');
+  }
+  function request(){
+    checkSource();
     return {objects:[{id:draft.id,shape:draft.shape,color:draft.color,terrain:normalizeLand(draft.terrain)}]};
   }
-  function commit(){
+  async function commit(){
     if(refreshing||save.disabled)return;
-    try{host.patch(request(),'编辑地形',{raise:true});dlg.close();}catch(e){status.textContent=e.message;}
+    const revision=stamp;
+    try{
+      const plan=request();
+      if(draft.terrain.microDetail){
+        refreshing=true;status.textContent='加载本地地表材质…';
+        await prepareGround(plan);
+        if(!dlg.open||revision!==stamp)return;
+        checkSource();
+      }
+      host.patch(plan,'编辑地形',{raise:true});dlg.close();
+    }catch(e){status.textContent=e.message;}
+    finally{refreshing=false;}
   }
   function setPreview(show){
     preview=show;canvas.hidden=show;screen.hidden=!show;
@@ -187,6 +202,8 @@ export function editLand(host,part,initial='heights',selected=0){
     tools.append(el('span','','俯视图为坡度与高程示意，材质效果请试渲。'));
     title('岩土分层');
     color(draft,'color','基底');color(t,'rock','裸岩');sliders(t,['cliff','grain','strata','dip']);
+    sliders(t,['microDetail','textureScale']);
+    note('实拍肌理为土路、草地和碎岩增加凹凸与粗糙度变化。草地跟随弧叶草甸的实际落点。设为 0 保留原材质。');
     title('积雪');
     toggle(t,'snow','覆盖积雪');
     if(t.snow){color(t,'snowColor','雪色');sliders(t,['snowLine','snowFade','snowSlope','snowDrift']);}
@@ -211,8 +228,10 @@ export function editLand(host,part,initial='heights',selected=0){
         const x=fmt(draft.shape*.18);
         item=normalizeLand({paths:[{id:freshKey(list),points:[[-x,0],[x,0]]}]}).paths[0];
       }else{
-        const tree=kind==='crown'||kind==='spire';
-        item=landCover({kind,size:tree?4:.32,count:tree?32:kind==='blade'?2200:180,seed:list.length+1});
+        const tree=isTree(kind);
+        item=landCover({kind,size:tree?4:.32,count:tree?32:kind==='blade'||kind==='meadow'?2200:180,seed:list.length+1,
+          ...(isBranchingTree(kind)&&{color:'#30402a',accent:'#839451',detail:3}),
+          ...(kind==='meadow'&&{color:'#24471d',accent:'#91a65a',detail:3,size:.37,lean:.38})});
       }
       point=0;index=list.length;list.push(item);
     },true,false);
@@ -242,7 +261,19 @@ export function editLand(host,part,initial='heights',selected=0){
       wrap.append(n,small,toggle);items.append(wrap);
     });
     panel.append(items);
-    if(tab==='layers')panel.append(el('output','le-forecast','计算中…'));
+    if(tab==='layers'){
+      panel.append(el('output','le-forecast','计算中…'));
+      const updated=list.map(growCover);
+      const count=updated.filter((layer,i)=>layer!==list[i]).length;
+      if(count){
+        const grow=make('grow','条叶转弧叶草甸，乔木转 EZ-Tree 分枝。保留落点、精度和颜色，可撤销。',()=>change(()=>{
+          // Read current slider values, not a stale copy from render().
+          draft.terrain.layers=list.map(growCover);
+        }),null,'本地形 · 转为自然树草（'+count+' 层）');
+        grow.classList.add('le-growth');
+        panel.append(grow);
+      }
+    }
     items.scrollTop=Math.max(0,(index-2)*30);
     const input=el('input');input.value=p.name;input.maxLength=40;input.type='text';
     input.onchange=()=>change(()=>{p.name=input.value.trim()||p.name;});label('名称',input);
@@ -305,15 +336,23 @@ export function editLand(host,part,initial='heights',selected=0){
     }
     note('范围宽或深为 0 时，使用整块地形对应的尺寸。羽化在范围内侧生效。');
     title('覆盖与尺度');
-    combo('生成类型',GROWTH,layer.kind,kind=>change(()=>{layer.kind=kind;}));
+    combo('生成类型',GROWTH,layer.kind,kind=>change(()=>{
+      getList()[index]=changeCoverKind(layer,kind);
+    }));
     color(layer,'color','暗色');color(layer,'accent','亮色');
     sliders(layer,['count','seed','size','variation','spread','detail','sink'],COVER_FIELDS);
-    if(['spire','crown'].includes(layer.kind)){
+    if(isTree(layer.kind)){
       color(layer,'barkColor','树皮');
       sliders(layer,['trunk','fullness','leafSize','crownBias','breakup'],COVER_FIELDS);
+      if(isBranchingTree(layer.kind)){
+        title('分枝生长');
+        combo('叶片形态',LEAF_FORMS,layer.leafStyle,v=>change(()=>{layer.leafStyle=v;}));
+        sliders(layer,Object.keys(GROWTH_FIELDS),GROWTH_FIELDS);
+        note('张角控制主枝展开；向光生长让枝梢上扬。修改分枝不会重新散布树根。');
+      }
     }
     note('精度 1–2 用于远景，3 用于中近景，4 用于特写。高精度尽量只覆盖镜头前方的小范围。');
-    if(layer.kind==='reed')sliders(layer,['leafSize','fullness'],COVER_FIELDS);
+    if(layer.kind==='reed'||layer.kind==='meadow')sliders(layer,['leafSize','fullness'],COVER_FIELDS);
     if(layer.kind==='bloom')sliders(layer,['leafSize'],COVER_FIELDS);
     if(layer.kind!=='crag')sliders(layer,['wind','windAngle'],COVER_FIELDS);
     sliders(layer,['lean'],COVER_FIELDS);

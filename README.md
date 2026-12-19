@@ -1,14 +1,24 @@
 # Particle Model Studio · 粒子模型工作室
 
-**Windows x64 · v1.9.0**　从空白工程搭建三维场景，调整日光、材质和云雾，再把选中的部件转成粒子。建模、动画和实景合成都可以在本机完成，也可通过 CLI / MCP 让 AI 读取工程、试调参数和检查渲染结果。
+**Windows x64 · v1.13.0**　从空白工程搭建三维场景，调整日光、材质和云雾，再把选中的部件转成粒子。建模、动画和实景合成都可以在本机完成，也可通过 CLI / MCP 让 AI 读取工程、试调参数和检查渲染结果。
 
-[**完整工具包 ZIP**](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Studio-1.9.0-Windows-x64-Toolkit.zip) · [安装版 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Model-Studio-1.9.0-Windows-x64-Setup.exe) · [便携版 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Model-Studio-1.9.0-Windows-x64-Lite.exe) · [AI 工具 ZIP](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Model-Studio-1.9.0-Director.zip) · [SHA-256](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/SHA256SUMS-1.9.0.txt) · [更新说明](docs/releases/v1.9.0.md)
+[**安装版 EXE**](https://github.com/ying1459/particle-model-studio/releases/download/v1.13.0/Particle-Model-Studio-1.13.0-Windows-x64-Setup.exe) · [便携版 EXE](https://github.com/ying1459/particle-model-studio/releases/download/v1.13.0/Particle-Model-Studio-1.13.0-Windows-x64-Lite.exe) · [AI 工具 ZIP](https://github.com/ying1459/particle-model-studio/releases/download/v1.13.0/Particle-Model-Studio-1.13.0-Director.zip) · [SHA-256](https://github.com/ying1459/particle-model-studio/releases/download/v1.13.0/SHA256SUMS-1.13.0.txt) · [更新说明](docs/releases/v1.13.0.md)
+
+想双击 `.pms` 工程和 `.pmsreel` 组片直接打开，选择安装版。便携版适合免安装试用。[历史示范工程包](https://github.com/ying1459/particle-model-studio/releases/download/v1.9.0/Particle-Studio-1.9.0-Windows-x64-Toolkit.zip) 可选，其中附带的是旧版程序，请用上方新版打开示例。
+
+## 原机位边播边改 · v1.13.0
+
+- **直接改动作**：在原来的成片机位选角色，勾选「运动 → 边播边改」。空格播放，直接拖手脚，松开后动作继续。Esc 取消这一笔，Ctrl+Z 撤销整段拖动。不勾选时仍可用「拖动改姿势」定格微调。改动只写入调整层，不改原片段或绑定。
+- **全景实时**：默认「输出 → 播放预览 → 全景实时 · 原分辨率」。固定机位的大型日光场景把可复用的环境光和逐帧计算的角色分开，不用点「内存试播」。勾选「边播边改」后，停稳的自由视图也可以使用；撤销姿势保留当前取景。不缩小画布或贴图，不删部件或关物理。播放中的远处树冠、云雾和阴影采用分区更新，与每帧全场重算会有差异。要核对时暂停，或选「完整 · 每帧重算」。实际帧率和适用条件见[动作工作流](docs/MOTION.md#大场景与播放)。
+- **自然树草**：选地形 →「造型 → 编辑高程与分区 → 覆盖」，新增可调的 EZ-Tree 树种或弧叶草甸。老场景需主动点「本地形 · 转为自然树草」。切到「岩土与雪」增加实拍肌理，贴图随软件离线提供。详见[地形、覆盖和贴坡布置](docs/LANDFORMS.md)。
+
+桌面版把 **PMX + 动作 VMD + 可选 WAV** 拖进画面，就能播放、倒放、逐帧和区间循环。保留原模型的骨骼父级、蒙皮和材质分组，发梢、衣物与独立挂件的物理在后台计算，动作、材质和配乐可保存到工程。建模区可单独调整预览性能，输出仍按原画幅和质量渲染。详见[角色动画、导入限制与性能测试](docs/MOTION.md)。
 
 ## 在同一帧挑选光照
 
 ![1.9.0 同帧试光：同一面带拱洞的石墙，从四个光向检查真实投影和材质](docs/images/daylight-1.9.0.png)
 
-1. **Ctrl+N → 空白建模工程**。把工具包中 `AI镜头工具包/examples/forge/` 下的 [daylight-wall.json](examples/forge/daylight-wall.json) 拖进建模区，检查后点击「应用镜头」。这份配方从空白开始，请先保存当前作品。
+1. **Ctrl+N → 空白建模工程**。把 AI 工具 ZIP 解压后 `examples/forge/` 下的 [daylight-wall.json](examples/forge/daylight-wall.json) 拖进建模区，检查后点击「应用镜头」。这份配方从空白开始，请先保存当前作品。
 2. 拖入同目录的 [daylight-angles.json](examples/forge/daylight-angles.json)。四格使用同一个机位，观察窗口内侧和地面的阴影。点击画面采用，**Ctrl+Z** 撤销；**Esc** 退出不修改。
 3. 想自己调，打开「环境 → 同帧试光」，选择色温、仰角或雾密度，输入区间生成多档对照。保存的参数可以直接交给 CLI 的 `--looks`，结果报告 `looks.json` 也能拖回软件。[日光与校样操作](docs/DAYLIGHT.md)
 
@@ -16,7 +26,7 @@
 
 ![《风蚀白瓷》第 119 帧，软件中的镜头节点与时间曲线](docs/images/ink-vessel-1.5.1.png)
 
-**从表面化尘，到让时间停住。** 打开工具包的 `示范工程/08_风蚀白瓷/scene.pms`。跳到第 119 帧，点「建模 → 节点」，能看到触点从哪里来、表面如何消散、粒子和云海如何进入最后的画面。点节点可返回对应参数面板，也可以直接导出高清关系图。[感应、水墨与光照手册](docs/TOUCH_AND_OPTICS.md)
+**从表面化尘，到让时间停住。** 打开历史示范工程包的 `示范工程/08_风蚀白瓷/scene.pms`。跳到第 119 帧，点「建模 → 节点」，能看到触点从哪里来、表面如何消散、粒子和云海如何进入最后的画面。点节点可返回对应参数面板，也可以直接导出高清关系图。[感应、水墨与光照手册](docs/TOUCH_AND_OPTICS.md)
 
 - 第 97–131 帧，颗粒停住，机位和云海继续移动。用「镜头 → 时间与光影曲线」修改停驻或倒流。
 - 在副本中清除已录触点，悬停瓶身，移开后看表面复原。给其他刚性部件开启「感应」也能使用，不依赖这只瓶子。
@@ -24,16 +34,16 @@
 
 ![《潮汐泳馆》：可编辑的三维场景，包含滑道、浮球、水面和玻璃顶棚](docs/images/forge-1.3.0.png)
 
-*软件实际输出，1920 × 1080。工具包内的「01_潮汐泳馆」有 79 个顶层部件。移动滑道路径，能看到支撑跟着变；拖动播放头，可以检查球离轨和入水。*
+*软件实际输出，1920 × 1080。示范工程包内的「01_潮汐泳馆」有 79 个顶层部件。移动滑道路径，能看到支撑跟着变；拖动播放头，可以检查球离轨和入水。*
 
 ## 先打开一个能改的镜头
 
-1. 下载完整工具包并解压，打开 `00_开始.html` 看示范。若只想使用编辑器，安装版与便携版任选其一。
-2. 启动同级便携 EXE，按 **Ctrl+O** 打开 `示范工程/01_潮汐泳馆/scene.pms`，按 **Ctrl+Shift+S** 另存副本。
+1. 解压上方的历史示范工程包，打开 `00_开始.html` 看示范。
+2. 启动 v1.13.0 编辑器，按 **Ctrl+O** 打开 `示范工程/01_潮汐泳馆/scene.pms`，按 **Ctrl+Shift+S** 另存副本。
 3. 在建模工作区按 **Ctrl+F** 找到滑道，查看它的下游引用，调整路径或支柱数，再用 **Ctrl+Z** 比较。想从更小的例子开始，可对照「05_参数风扇」和「06_三叶变体」。
 4. 保留 `scene.pms`，其中有参数、物体关系、模拟和机位。`model.glb` 是供其他软件使用的静态模型，`shot.mp4` 是可直接播放的成片。部分 `plan.json` 只记录相对上一版的修改。
 
-> 完整工具包包含便携程序、8 个工程、8 份 GLB、7 段视频、离线导览、能力核对表和 AI 镜头工具。已安装编辑器的用户可以单独下载 AI 工具 ZIP。**GitHub 的 Source code ZIP 不含桌面程序。** Windows 程序未做代码签名，请从[正式发布页](https://github.com/ying1459/particle-model-studio/releases/tag/v1.9.0)下载并核对哈希。
+> 旧版示范工程包包含 8 个工程、8 份 GLB、7 段视频和离线导览。**GitHub 的 Source code ZIP 不含桌面程序。** Windows 程序未做代码签名，请从[正式发布页](https://github.com/ying1459/particle-model-studio/releases/tag/v1.13.0)下载并核对哈希。
 
 ## 选择创作入口
 
@@ -73,7 +83,7 @@
 
 ### 离线生成一个新工程
 
-在完整工具包的 `AI镜头工具包` 目录使用 Node.js 22+ 执行。只下载 AI 工具 ZIP 的用户可将便携版 EXE 放在该文件夹旁边，或用 `--app "程序完整路径"` 指定桌面程序。源码用户先在仓库根目录执行 `npm ci` 和 `npm run build`。输出目录须为新路径。
+解压 AI 工具 ZIP，在含 `automation` 的目录使用 Node.js 22+ 执行。可将便携版 EXE 放在该文件夹旁边，或用 `--app "程序完整路径"` 指定桌面程序。源码用户先在仓库根目录执行 `npm ci` 和 `npm run build`。输出目录须为新路径。
 
 ```powershell
 node automation/director.js --support GI
@@ -109,7 +119,7 @@ node automation/director.js --links "叶轮-01/scene.pms" wheel
 
 | 类别 | 支持内容 |
 | --- | --- |
-| 模型输入 | GLB、GLTF、FBX、OBJ、STL；桌面版可调用本机 Blender 转换 `.blend` |
+| 模型输入 | GLB、GLTF、FBX、OBJ、STL；建模还支持 PMX / VMD；桌面版可调用本机 Blender 转换 `.blend` |
 | 模型与粒子 | 表面采样、贴图颜色继承、实体 / 粒子过渡、消散、扩散与局部逸散 |
 | 场景 | 多模型集合、材质、HDR / EXR、点光、日光、聚光、面光与多摄像机 |
 | 镜头与后期 | 相机路径、参数关键帧、多层辉光、屏幕空间薄透镜景深 |
@@ -128,8 +138,8 @@ node automation/director.js --links "叶轮-01/scene.pms" wheel
 ## 从 1.5.1 升级
 
 - **建模**：首次进入是空工作区。地形、石材铺砌、分区散布、接地风化和雾体可分别编辑。旧场景的读取入口仍保留。
-- **光影**：日光传输用静态遮挡、天光采样和一次间接光改善背光面。它是实时近似，不是完整路径追踪。播放时可降低预览负载，暂停后逐步精修，电影模式每帧 4–32 个样本。
-- **交付**：单镜头 MP4 无声，配乐请用组片。静态 GLB 只保留几何和可烘焙的表面，地表覆盖需要查看器支持 `EXT_mesh_gpu_instancing`。要继续改造型、雾、交互和动作，请保留 `.pms`。新字段请用 1.9 或更新的程序编辑。
+- **光影**：日光传输用静态遮挡、天光采样和一次间接光改善背光面。它是实时近似，不是完整路径追踪。默认预览保持窗口原分辨率，只有手动选「自动」或「流畅」才会降档，暂停后逐步精修，电影模式每帧 4–32 个样本。
+- **交付**：支持角色单镜头 WAV 配乐；多镜头请用组片。静态 GLB 只保留几何和可烘焙的表面，地表覆盖需要查看器支持 `EXT_mesh_gpu_instancing`。要继续改造型、雾、交互和动作，请保留 `.pms`。使用骨骼重映射或姿势修改的工程请用 1.11 或更新的程序编辑。
 
 ## 本地开发
 
@@ -159,7 +169,7 @@ npm run dist:win:release
 | `automation`、`examples` | CLI、MCP、离线镜头与可复用配方 |
 | `scripts`、`docs` | 测试、打包、操作手册和版本记录 |
 
-[打包、同机位对照与回归](docs/FORM_FORGE_DEVELOPMENT.md) · [本机验证记录](docs/releases/v1.9.0-local.md) · [提交问题或建议](https://github.com/ying1459/particle-model-studio/issues)
+[打包、同机位对照与回归](docs/FORM_FORGE_DEVELOPMENT.md) · [动作与全景预览测试](docs/MOTION.md) · [历史验证记录（1.9.0）](docs/releases/v1.9.0-local.md) · [提交问题或建议](https://github.com/ying1459/particle-model-studio/issues)
 
 <details>
 <summary>历史版本与展示素材</summary>

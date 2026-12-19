@@ -1,7 +1,7 @@
 import { fitDaylight,daylightSummary,checkDayFit } from './day-fit.js';
 import { COURSE_FIELDS,COURSE_LIMIT } from './cladding.js';
 import { landChanges } from './elevation.js';
-import { LAND_FIELDS, PAD_FIELDS, PATH_FIELDS, COVER_FIELDS, ZONE_FIELDS, GROWTH, LAND_LIMITS } from './landform.js';
+import { LAND_FIELDS, PAD_FIELDS, PATH_FIELDS, COVER_FIELDS, GROWTH_FIELDS, LEAF_FORMS, ZONE_FIELDS, GROWTH, LAND_LIMITS } from './landform.js';
 import {
   CURVE_FIELDS, MODEL_LIMIT, MODEL_PRESETS, MODEL_TYPES, MODEL_SIZES, validModelSize, ENV_FIELDS, SHOT_FIELDS, SHAPE_FIELDS, STAGE_FIELDS, MODEL_FINISHES, STAGE_LOOKS, SKIES, relight,
   makeModelObject, modelingPreset, blankModel, AIM_FIELD, normalizeModelingRecipe
@@ -64,8 +64,8 @@ export function sceneCatalog() {
       components:{file:KIT_FORMAT,definition:'components:[{id,name,parts:[...static objects],controls:[{key,label,min,max,value,targets:[{part,field,factor,offset,round,reciprocal}]}]}]',instance:'{id,type:"assembly",source:componentId,params:[{key,value}]}',patch:'Use the same component ID to replace its definition across every instance. Patch instance params by key; [] resets.'},
       dynamics:{cloth:'shape=width, XY hangs down from top centre; sim.pin and wind vector. sim.handles:[{target:rigidId,u,v,radius}] moves independent UV patches with a target relative to its frame 1 pose, u/v from upper-left. Rotate X by -90 to drop a sheet. solver xpbd or nedo assisted (<=324 vertices).',cushion:'shape=radius, origin at base. sim.pressure sets volume ratio.',pin:ANCHORS,sim:fields(SIM_FIELDS),collider:'sphere or box proxy on static shapes; follows motion. off clears.',water:'Horizontal XZ plane. shape=width. surface.impulses:[{time,x,z,strength}] in local metres or use moving colliders.',surface:fields(SURFACE_FIELDS)}
     },
-    terrain:{fields:fields(LAND_FIELDS),limits:LAND_LIMITS,cover:fields(COVER_FIELDS),zone:fields(ZONE_FIELDS),kinds:GROWTH,pad:fields(PAD_FIELDS),path:fields(PATH_FIELDS),
-      help:'objects:[{id:"slope",type:"terrain",shape:24,color:"#778456",terrain:{length:20,heights:[[0,1,2],[0,2,1],[0,0,0]]}}]. Shape is X width. Heights in local metres, rows -Z to +Z, columns -X to +X. Surface: rock, snow (bool), snowColor. layers:[{kind, count, color, accent, oval, respect}] scatter on mesh; detail 1–4 (use 4 sparingly at close range), trees also accept barkColor, leafSize, breakup and crownBias; windAngle=degrees in local XZ; width/length 0 inherit tile. Optional layer.zones:[{name,x,z,width,length,oval,angle,share,scale,feather,enabled}]: split the same count by percent (sum <=100); remainder goes to the main region. Disabled shares fall back to the main region. pads:[{x,z,width,length,height,level,clear,oval}] flatten/exclude. paths:[{id,points:[[x,z],...],width,cut,color,clear,paint}]. Drape arbitrary parts or assemblies with along:{track:tileId,path:strokeId,offset:metres,align:"tangent",count,seed,spin,size}. For unstructured scatter add scatter.tile:tileId; world XZ, Y is height above that tile. Full lists replace. To change one entry use terrain.patchLayers or patchPads by unique name, patchPaths by id; op:edit (default), add or remove. terrain.stamps:[{tool:raise|lower|smooth|level,x,z,radius,strength,level}] in local XZ metres; radius in grid cells. place side:terrain with reference:tileId drops a part at its own XZ or at:[worldX,worldZ].'},
+    terrain:{fields:fields(LAND_FIELDS),limits:LAND_LIMITS,cover:fields(COVER_FIELDS),branching:fields(GROWTH_FIELDS),leafStyles:LEAF_FORMS,zone:fields(ZONE_FIELDS),kinds:GROWTH,pad:fields(PAD_FIELDS),path:fields(PATH_FIELDS),
+      help:'objects:[{id:"slope",type:"terrain",shape:24,color:"#778456",terrain:{length:20,heights:[[0,1,2],[0,2,1],[0,0,0]]}}]. Shape is X width. Heights in local metres, rows -Z to +Z, columns -X to +X. Surface: rock, snow (bool), snowColor. layers:[{kind, count, color, accent, oval, respect}] scatter on mesh; detail 1–4 (use 4 sparingly at close range), trees also accept barkColor, leafSize, breakup and crownBias; deciduous and evergreen grow EZ-Tree skeletons with forkAngle, branchDensity, sinuosity, upturn and leafStyle (oak, ash, pine, blade); windAngle=degrees in local XZ; width/length 0 inherit tile. Optional layer.zones:[{name,x,z,width,length,oval,angle,share,scale,feather,enabled}]: split the same count by percent (sum <=100); remainder goes to the main region. Disabled shares fall back to the main region. pads:[{x,z,width,length,height,level,clear,oval}] flatten/exclude. paths:[{id,points:[[x,z],...],width,cut,color,clear,paint}]. Drape arbitrary parts or assemblies with along:{track:tileId,path:strokeId,offset:metres,align:"tangent",count,seed,spin,size}. For unstructured scatter add scatter.tile:tileId; world XZ, Y is height above that tile. Full lists replace. To change one entry use terrain.patchLayers or patchPads by unique name, patchPaths by id; op:edit (default), add or remove. terrain.stamps:[{tool:raise|lower|smooth|level,x,z,radius,strength,level}] in local XZ metres; radius in grid cells. place side:terrain with reference:tileId drops a part at its own XZ or at:[worldX,worldZ].'},
     output:'Use set.width and set.height as a pair. Even dimensions 128–3840 × 128–2160. fps=1..60, duration=.25..120 s. quality=standard|fine|cinema. Use videoDetail:true for fixed-QP, no-B MP4 at increased bitrate. Cinema: filmSamples 4..32; sensorAA 0..1 filters leaf and wire shimmer in the sample pattern; shutterAngle 0..360 degrees (0 freezes exposure); physical cinema: pupilMM is aperture diameter, focusDistance in metres. Zero pupil keeps screen defocus. retime:true scales existing camera and object paths when changing duration.',
     compose:{styles:COMPOSITIONS,help:'Optional instead of camera. Set subject to a visible ID, fill to a fraction 0.15..0.95. Generates editable camera keys from measured geometry. angle, tilt and orbit arc in degrees.'},
     motion:'position = start; motion.to = absolute endpoint. bend = sideways metres. start/end in seconds, spin in degrees. ease=gravity uses downhill timing; roll:true spins a sphere with anchor=center by its travelled distance. Or motion.track is a static sweep ID, position becomes a world offset; clear track with an empty string. Set motion.enabled=false to remove.',
@@ -108,7 +108,7 @@ export function compactShotPlan(recipe) {
 // Export a native project as a reusable component library and a small shot
 // file. Keep individual component members sparse and human-editable.
 export function splitShotSource(recipe){
-  if(recipe.objects.some(o=>o.type==='asset'))throw Error('含 GLB 的镜头请保留 .pms 底稿，用 --project + 差量继续编辑。');
+  if(recipe.objects.some(o=>o.type==='asset'))throw Error('含外部模型的镜头请保留 .pms 底稿，用 --project + 差量继续编辑。');
   const {components=[],...plan}=compactShotPlan(recipe);
   const defs=components.map(d=>({...d,parts:d.parts.map(o=>{
     const defaults=makeModelObject(o.type,o.id);
@@ -210,7 +210,7 @@ export function applyShotPlan(current,plan={},measure,measurePart) {
   }
   if (plan.look)relight(next,plan.look);
   const settings=plan.set||{};
-  assertFields(settings,{...ENV_FIELDS,aimHeight:1,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS,...AIR_FIELDS,pipeline:1,probe:1,atmosphere:1,backdrop:1,width:1,height:1,fps:1,duration:1,hardware:1,videoDetail:1,quality:1,environment:1,horizon:1,floor:1},'场景参数');
+  assertFields(settings,{...ENV_FIELDS,aimHeight:1,...SHOT_FIELDS,...STAGE_FIELDS,...LENS_FIELDS,...AIR_FIELDS,pipeline:1,probe:1,atmosphere:1,backdrop:1,width:1,height:1,fps:1,duration:1,muteScore:1,hardware:1,videoDetail:1,quality:1,environment:1,horizon:1,floor:1},'场景参数');
   if (plan.retime) {
     if (!Number.isFinite(settings.duration))throw Error('等比伸缩需要指定时长。');
     retimeShot(next,settings.duration);
@@ -239,7 +239,7 @@ export function applyShotPlan(current,plan={},measure,measurePart) {
     if(drawings.has(edit.id)&&edit.type!==undefined&&drawings.get(edit.id)!==edit.type)
       throw Error('同一次编辑中请保留所绘部件的类型：'+edit.id);
     assertFields(edit,{id:1,type:1,terrain:1,name:1,position:1,rotation:1,scale:1,color:1,finish:1,visible:1,shape:1,variant:1,motion:1,
-      touch:1,sculpt:1,asset:1,clip:1,rate:1,stride:1,inPlace:1,bag:1,...Object.fromEntries(formKeys.map(k=>[k,1]))},'部件');
+      touch:1,sculpt:1,asset:1,clip:1,rate:1,stride:1,inPlace:1,secondary:1,bag:1,...Object.fromEntries(formKeys.map(k=>[k,1]))},'部件');
     const id=edit.id;
     if(!id||seen.has(id)||removals.has(id))throw Error('部件 ID 缺失、重复或同时删除：'+id);
     seen.add(id);
@@ -271,7 +271,7 @@ export function applyShotPlan(current,plan={},measure,measurePart) {
     if(type==='walker' && edit.stride!==undefined && (edit.stride<.56 || edit.stride>1.36))throw Error('行人的双步距离需在 0.56～1.36 米之间。');
     if(type!=='walker' && edit.bag!==undefined) throw Error('背包选项仅适用于行人。');
     if(!['walker','asset'].includes(type) && edit.stride!==undefined)throw Error('步幅选项仅适用于行人或 GLB。');
-    if(type!=='asset' && ['asset','clip','rate','inPlace'].some(k=>Object.hasOwn(edit,k)))throw Error('动画片段设置只适用于 GLB 部件。');
+    if(type!=='asset' && ['asset','clip','rate','inPlace','secondary'].some(k=>Object.hasOwn(edit,k)))throw Error('动画片段设置只适用于 GLB 或 PMX 部件。');
     if (edit.shape!==undefined) {
       const [,min,max,step]=SHAPE_FIELDS[type];
       if (!Number.isFinite(edit.shape)||edit.shape<min||edit.shape>max||(step===1&&!Number.isInteger(edit.shape))) {

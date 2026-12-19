@@ -14,6 +14,7 @@ import { actorAt } from '../core/scene-motion.js';
 import { relativeBounds } from '../core/shot-composition.js';
 import { buildPedestrian } from './pedestrian.js';
 import { buildAsset } from './glb-actor.js';
+import {releaseShapeLayout} from './morph-span.js';
 import { modelPose, seedSequence } from '../core/modeling-recipe.js';
 
 const vec = a => new THREE.Vector3(...a);
@@ -181,7 +182,7 @@ export function buildObject(object,asset,model) {
     if(object.finish||object.pbr)moving.traverse(node=>finishSurface(node,object));
   }
   let motion=actorAt(object,0);
-  return { group,flex,surface,landscape:moving.userData.landscape,
+  return { group,flex,surface,landscape:moving.userData.landscape,motionRig:asset?.mmd?animate:null,rigStats:animate?.rigStats,handles:animate?.handles,
     setTransform(o,seconds=0,pace=1) {
       group.name=o.name;
       motion=actorAt(o,seconds,pace);
@@ -192,11 +193,11 @@ export function buildObject(object,asset,model) {
       group.scale.fromArray(o.scale);
       group.visible=o.visible;
     },
-    update(o, seconds, recipe) {
+    update(o, seconds, recipe, continuous=false,frame) {
       const pose=modelPose(o,seconds,recipe.pace);
       moving.position.set(pose.x,pose.y,0);
       moving.rotation.z=pose.roll;
-      return animate?.(seconds,recipe,motion,o);
+      return animate?.(seconds,recipe,motion,o,continuous,frame);
     }
   };
 }
@@ -206,10 +207,17 @@ export function buildObject(object,asset,model) {
 // obey the exact same ownership rule as the real viewport.
 export function releasePart(part) {
   if (!part.asset) return disposeTree(part.group);
+  part.motionRig?.dispose();
   for(const mat of part.lightingMaterials||[])mat.dispose();
   part.group.traverse(node=>{
+    releaseShapeLayout(node);
     node.skeleton?.dispose();
     if(node.userData.mediumCard)node.material.dispose();
+    if(node.userData.studioStrain)node.geometry.dispose();
+    if(node.userData.studioRigMaterial){
+      node.customDepthMaterial?.dispose();node.customDistanceMaterial?.dispose();
+      if(!node.userData.studioModified)for(const m of [].concat(node.material))m.dispose();
+    }
     if(node.userData.studioModified){
       node.geometry?.dispose();
       for(const m of [].concat(node.material||[]))m.dispose();

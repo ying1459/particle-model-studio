@@ -41,7 +41,7 @@ const shared=`
   uniform highp sampler3D uSkyNoise;
   vec3 vaporNoise(vec3 p){
     vec3 t=fract(p);
-    return texture(uSkyNoise,(floor(p)+t*t*(3.-2.*t)+.5)/64.).rgb;
+    return textureLod(uSkyNoise,(floor(p)+t*t*(3.-2.*t)+.5)/64.,0.).rgb;
   }
   float hazePhase(float mu,float g){
     float d=max(.001,1.+g*g-2.*mu*g);
@@ -54,7 +54,7 @@ const shared=`
 export const skyDensity=shared+`
   uniform vec4 uCloudLayer;
   float cellEdge(vec3 p){
-    return texture(uSkyNoise,(p+.5)/64.).a;
+    return textureLod(uSkyNoise,(p+.5)/64.,0.).a;
   }
 
   float cloudFrequency(){return 1./max(.16,worldOptics.x*1.98);}
@@ -96,6 +96,7 @@ export const skyDensity=shared+`
 export const outdoorSky=skyDensity+`
   uniform vec4 uSolarSky;
   uniform float uCloudPhase,uSkyProbe;
+  uniform int uViewCloudSteps;
   vec3 spectralSky(vec3 ray){
     const float R=6371.;
     float h0=max(0.,cameraPosition.y*.001);
@@ -141,11 +142,13 @@ export const outdoorSky=skyDensity+`
     float T=1.;
     vec3 color=vec3(0.);
     if(d.y>.012&&clouds>.015&&first<last){
-      float stride=(last-first)/32.;
+      int count=uSkyProbe>.5?32:uViewCloudSteps;
+      float stride=(last-first)/float(count);
       float j=.03+.94*fract(hash(gl_FragCoord.xy)+(uSkyProbe>.5?.0:uCloudPhase));
       vec3 drift=skyDrift();
       float freq=cloudFrequency();
       for(int i=0;i<32;i++){
+        if(i>=count)break;
         float t=first+(float(i)+j)*stride;
         vec3 p=eye+d*t;
         float level=(p.y-low)/span;
@@ -192,10 +195,10 @@ export const solarAir=shared+sunDepthGLSL+weatherGLSL+`
   float mediumVisibility(vec3 p){
     vec3 q=(p-uSkyOrigin)*uSunAxes;
     float edge=max(max(abs(q.x),abs(q.y)),abs(q.z)*.65)*uSkyField.x;
-    float farShade=solarShadow(p,uSkyField.y,1.,.00008);
-    if(edge>=.97)return farShade;
+    if(edge>=.97)return solarShadow(p,uSkyField.y,1.,.00008);
     float localShade=solarShadow(p,uSkyField.x,0.,.00011);
-    return mix(localShade,farShade,smoothstep(.79,.97,edge));
+    if(edge<=.79)return localShade;
+    return mix(localShade,solarShadow(p,uSkyField.y,1.,.00008),smoothstep(.79,.97,edge));
   }
   uniform vec3 uAirSpan;
   uniform vec2 uAirProfile;
@@ -238,7 +241,10 @@ export const solarAir=shared+sunDepthGLSL+weatherGLSL+`
     }
     return exp(-optical*prm.x*len*.33333);
   }
+  uniform sampler2D uWorkTiles;
+  uniform bool uEdit;
   void main(){
+    if(uEdit&&texelFetch(uWorkTiles,ivec2(v*vec2(textureSize(uDepth,0)))/16,0).r<.5)discard;
     vec4 q=uInverse*vec4(v*2.-1.,texture2D(uDepth,v).x*2.-1.,1.);
     vec3 endpoint=q.xyz/q.w;
     float surface=length(endpoint);

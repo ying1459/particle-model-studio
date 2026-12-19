@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {isTree,isBranchingTree} from '../core/landform.js';
+import {detailSurface} from './ground-surface.js';
+import {leafAtlas,attachAtlas} from './leaf-atlas.js';
+import {botanicalTree} from './botanical-tree.js';
+import {windReference} from './radiance-write.js';
+import {coverEnvelope,shadowClip,shadowRestore} from './cover-window.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { sprig,coverageMips } from './leaf-sprig.js';
 import { pigmentGLSL,pigmentLattice } from './pigment-lattice.js';
@@ -45,6 +51,85 @@ function builder(){
     }
   }
   return {vertex,indices,geo,branch,twig};
+}
+
+// Ribbons follow an arc-length spine. Older outer leaves bow over,
+// the tight younger leaves grow nearly upright. Bending does not stretch
+// the centre line. No camera-facing vertices or texture-card grass.
+function meadow(layer,random){
+  const b=builder();
+  const counts=[[2,2,2,2],[3,3,3,2],[4,3,3,3,3],[6,5,5,4,4,4,3,3]][layer.detail-1];
+  const offset=random()*tau;
+  for(let i=0;i<counts.length;i++){
+    const segments=counts[i],age=i/(counts.length-1);
+    const az=offset+i*2.39996323+(random()-.5)*.93;
+    const curl=(.115+1.21*age*age+random()*.37)*(.63+1.74*layer.lean);
+    const slope=.044+(age+.17)*(.07+layer.lean*.43)*random();
+    const length=(.69+random()*.49)*(1-.21*age);
+    const twist=(random()-.5)*1.66;
+    const width=(.0061+.0089*random())*layer.leafSize;
+    const tint=.62+.67*random(),dry=age*age*random()*.92;
+    const foot=polar(az,-.047,(.025+random()*.146)*age);
+    const p=foot.clone(),dir=polar(az,0,1);
+    let prev;
+    for(let j=0;j<=segments;j++){
+      const f=j/segments;
+      if(j){
+        const a=slope+curl*((j-.5)/segments)**1.57;
+        p.addScaledVector(dir,Math.sin(a)*length/segments);
+        p.y+=Math.cos(a)*length/segments;
+      }
+      const ang=slope+curl*f**1.57;
+      const n=polar(az+twist*f,Math.sin(ang)+.23,-Math.cos(ang)).normalize();
+      const right=polar(az+Math.PI*.5+twist*f,0,1);
+      const edge=width*(1-.39*f-.61*f*f)*(.7+.3*Math.sin(f*3.5))*Math.max(.4,layer.fullness);
+      const y=tint*(.16+1.28*Math.sqrt(f))*(.84+.21*Math.sin(f*3.1));
+      const warm=dry*f*f;
+      const color=[y*(.85+.24*f+.49*warm),y*(1.03-.15*warm),y*(1.15-.36*f-.23*warm)];
+      if(j===segments){
+        const tip=b.vertex(p,n,.5,1,color);
+        b.indices.push(prev,prev+1,tip);
+      }else{
+        const k=b.vertex(p.clone().addScaledVector(right,-edge),n.clone().addScaledVector(right,-.33).normalize(),0,f,color);
+        b.vertex(p.clone().addScaledVector(right,edge),n.clone().addScaledVector(right,.33).normalize(),1,f,color);
+        if(j)b.indices.push(prev,prev+1,k,k,prev+1,k+1);
+        prev=k;
+      }
+    }
+  }
+  return b.geo();
+}
+
+function meadowSurface(material){
+  material.customProgramCacheKey=()=>'meadow-v1';
+  material.onBeforeCompile=shader=>{
+    const vary='varying vec2 vBlade;varying float vSeason;\n';
+    shader.vertexShader=vary+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      vBlade=uv;vSeason=.5;
+      #ifdef USE_INSTANCING
+        vec2 origin=instanceMatrix[3].xz;
+        float slope=cos(dot(origin,vec2(.49,.31)));
+        vSeason=.5+.24*sin(dot(origin,vec2(1.5,2.7))+1.65*slope)
+          +.18*cos(dot(origin,vec2(-.85,.29)))+.08*slope;
+      #endif
+    `);
+    shader.fragmentShader=vary+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      float mid=abs(vBlade.x-.5);
+      float ridge=1.-smoothstep(.008,.058+min(.32,fwidth(vBlade.x)),mid);
+      float edge=smoothstep(.385,.5,mid);
+      float tip=smoothstep(.61,.99,vBlade.y);
+      // Light is transmitted through the thinner edges, while the
+      // longitudinal rib stays pale. Keep the root in the tuft's shade.
+      diffuseColor.rgb*=mix(vec3(.64,.81,1.13),vec3(1.22,1.02,.80),vSeason);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.25,.61,.14))),.094);
+      diffuseColor.rgb*=1.+.072*ridge+.094*edge-.074*tip;
+    `).replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      roughnessFactor=clamp(.72-.17*vBlade.y+.068*vSeason+.037*ridge,.43,.89);
+    `);
+  };
 }
 
 function plants(layer,random){
@@ -151,7 +236,7 @@ function leafBlade(seed,cut){
 // Hierarchical crowns: the biggest forks establish the silhouette. Smaller
 // lateral shoots compete for light and vary independently of tree height.
 function broadleaf(layer,random){
-  const branches=builder(),leaves=builder(),hero=layer.detail===4;
+  const branches=builder(),leaves=builder(),interactive=builder(),hero=layer.detail===4;
   const phase=random()*tau,bend=polar(phase,0,layer.lean*(.35+.63*random()));
   const base=.034+layer.trunk*.75,sparse=layer.breakup;
   const stem=h=>polar(phase+h*4.1,h,.019*h).addScaledVector(bend,h*h);
@@ -187,6 +272,17 @@ function broadleaf(layer,random){
       normal.lerp(polar(phi,.8,.77).normalize(),.46).normalize();
       const tip=pos.clone().addScaledVector(dir,length);
       const baseWidth=width*(.8+.24*random()),endWidth=width*(.56+.3*random());
+      // Flatten adjacent pairs into one wider leaf on the same shoot.
+      // Keep the exact major branches, individual trees and wind anchors.
+      // No extra RNG calls: the full-detail mesh stays bit-identical.
+      if(i%2===0){
+        const tipFar=tip.clone().lerp(pos,-.19),a=baseWidth*1.61,b=endWidth*1.61;
+        const k=interactive.vertex(pos.clone().addScaledVector(transverse,-a),normal,0,0,light*.61);
+        interactive.vertex(pos.clone().addScaledVector(transverse,a),normal,1,0,light*.78);
+        interactive.vertex(tipFar.clone().addScaledVector(transverse,b),normal,1,1,light*1.37);
+        interactive.vertex(tipFar.clone().addScaledVector(transverse,-b),normal,0,1,light*1.28);
+        interactive.indices.push(k,k+1,k+2,k,k+2,k+3);
+      }
       const edge=(p,n,u,v,color)=>leaves.vertex(p,n,u,v,color);
       if(hero){
         const index=edge(pos,normal,.5,0,light*.67);
@@ -251,7 +347,7 @@ function broadleaf(layer,random){
       }
     }
   }
-  return {wood:branches.geo(),crown:leaves.geo()};
+  return {wood:branches.geo(),crown:leaves.geo(),interactive:interactive.geo()};
 }
 
 function fir(layer,random){
@@ -413,6 +509,7 @@ function outcrop(layer,random){
 
 const motion=`
 uniform vec2 uGrowthTime;
+uniform bool uWindReference;
 uniform vec2 uWindAxis;
 uniform vec2 uGust;
 vec3 sway(vec3 local){
@@ -428,7 +525,7 @@ vec3 sway(vec3 local){
     vec3 air=vec3(uWindAxis.x,0.,uWindAxis.y);
     vec2 axis=vec2(dot(normalize(instanceMatrix[0].xyz),air),dot(normalize(instanceMatrix[2].xyz),air));
     float flutter=uGust.y*sin(a*4.27+dot(local,vec3(18.,17.,24.))+along*4.)*weight;
-    local.xz+=axis*uGrowthTime.y*uGust.x*weight*weight*(b+flutter);
+    local.xz+=axis*uGrowthTime.y*uGust.x*weight*weight*(uWindReference?.48:b+flutter);
   #endif
   return local;
 }
@@ -440,6 +537,7 @@ function animate(material,wind,amplitude,leaves,layer){
   material.onBeforeCompile=(shader,renderer)=>{
     prior.call(material,shader,renderer);
     shader.uniforms.uGrowthTime=wind;
+    shader.uniforms.uWindReference=windReference;
     shader.uniforms.uGust={value:new THREE.Vector2(amplitude,leaves?.115:.02)};
     shader.uniforms.uWindAxis={value:new THREE.Vector2(Math.cos(angle),Math.sin(angle))};
     shader.vertexShader=motion+shader.vertexShader.replace('#include <begin_vertex>',
@@ -449,6 +547,24 @@ function animate(material,wind,amplitude,leaves,layer){
     if(leaves)shader.fragmentShader=shader.fragmentShader
       .replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal*=faceDirection;')
       .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance+=diffuseColor.rgb*.012;');
+  };
+}
+
+// Photographed sprays contain their own pigment and veins. Separate
+// luminance detail from saturation so a chosen leaf colour is not
+// multiplied by a second oversaturated coat of green.
+function leafSurface(material){
+  material.customProgramCacheKey=()=>'leaf-tissue-v1';
+  material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+      vec4 pigment=texture2D(map,vMapUv);
+      float tissue=dot(pigment.rgb,vec3(.2126,.7152,.0722));
+      pigment.rgb=mix(vec3(tissue),pigment.rgb,.51);
+      diffuseColor*=pigment;
+    `).replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      roughnessFactor=clamp(.775-.33*tissue,.52,.80);
+    `);
   };
 }
 
@@ -603,11 +719,22 @@ export function cullCoverBatch(mesh,windMargin){
     }
   };
   mesh.onBeforeRender=(_renderer,_scene,camera)=>clip(camera);
-  mesh.onBeforeShadow=(_renderer,_object,_camera,light)=>clip(light);
-  mesh.onAfterShadow=mesh.onAfterRender=restore;
+  mesh.onBeforeShadow=(_renderer,_object,eye,light)=>{
+    clip(light);if(mesh.count)shadowClip(light,mesh,eye);
+  };
+  mesh.onAfterShadow=(_renderer,_object,_camera,light)=>{shadowRestore(light);restore();};
+  mesh.onAfterRender=restore;
 }
 
-function instances(layer,geometry,material,poses,colors,parent,wind,amplitude,leaves){
+// The prototype, not the instance matrices, has an optional interactive
+// LOD. Share it across spatial buckets and release it with the full mesh.
+const previewMeshes=new WeakMap();
+export function previewCover(geometry){return previewMeshes.get(geometry);}
+function instances(layer,geometry,material,poses,colors,parent,wind,amplitude,leaves,lod){
+  if(lod){
+    previewMeshes.set(geometry,lod);
+    geometry.addEventListener('dispose',()=>lod.dispose());
+  }
   let depth;
   if(amplitude>0){
     animate(material,wind,amplitude,leaves,layer);
@@ -633,13 +760,15 @@ function instances(layer,geometry,material,poses,colors,parent,wind,amplitude,le
     const windMargin=amplitude*maxSize*Math.max(1,geometry.boundingBox.max.y**2)*5;
     mesh.boundingSphere.radius+=windMargin;
     if(mesh.count*faces>10000)cullCoverBatch(mesh,windMargin);
+    if(amplitude||mesh.count*faces>10000)coverEnvelope(mesh,amplitude,layer.windAngle*Math.PI/180);
     parent.add(mesh);
   }
 }
 
 export function buildCover(part,layer,parent,sampler,heights,wind){
   const {kind,count}=layer;
-  const tree=kind==='crown'||kind==='spire',rock=kind==='crag';
+  const tree=isTree(kind),botanical=isBranchingTree(kind),rock=kind==='crag';
+  const atlas=botanical&&leafAtlas(layer);
   const rootSeed=coverSeed(part,layer);
   // Small variations in the prototype are shared across a whole region.
   const groups=Math.min(tree?4:rock?7:3,Math.max(1,Math.ceil(count/27)));
@@ -658,6 +787,15 @@ export function buildCover(part,layer,parent,sampler,heights,wind){
     matrix.toArray(bin.poses,bin.poses.length);
     color.copy(tint).lerp(accent,saturate(.6*v+.22+.44*field));
     color.multiplyScalar((.71+extra*.53)*(.96+.23*field));
+    if(atlas){
+      // The photographed spray already has a spectrum and a base
+      // reflectance. Apply the authored pigment as a tint, not a second
+      // dark albedo, before the colour reaches direct/indirect lighting.
+      const mature=.76+.19*field+.22*v;
+      // Light young tips and cooler sheltered leaves within a stand.
+      color.setRGB(Math.sqrt(color.r)*2.24*mature,Math.sqrt(color.g)*2.01,
+        Math.sqrt(color.b)*2.18*(1.28-.39*mature));
+    }
     color.toArray(bin.colors,bin.colors.length);
   });
   const begin=parent.children.length;
@@ -666,22 +804,33 @@ export function buildCover(part,layer,parent,sampler,heights,wind){
     const rand=rng(rootSeed+i*7103),amp=layer.wind*(tree?.015:.15);
     const common={vertexColors:true,roughness:rock?.87:tree?.705:kind==='reed'?.527:.66};
     if(tree){
-      const {wood,crown}=canopy(layer,rand);
+      const generate=detail=>{
+        const spec=detail===layer.detail?layer:{...layer,detail};
+        return botanical?botanicalTree(spec,rootSeed+i*7103):canopy(spec,rng(rootSeed+i*7103));
+      };
+      const {wood,crown,interactive}=generate(layer.detail);
+      const lod=layer.detail>1&&poses.length>=16*18?generate(1):null;
       const bark=new THREE.MeshStandardMaterial({...common,color:layer.barkColor,roughness:.91});
       if(layer.detail>=2)trunkSurface(bark);
-      instances(layer,wood,bark,poses,null,parent,wind,amp,false);
-      const alphaTest=kind==='spire'?.315:.434;
-      const map=kind==='crown'&&layer.detail>=3?leafBlade(rootSeed+i*269,alphaTest):sprig(rootSeed+i*269,kind==='spire',alphaTest);
+      instances(layer,wood,bark,poses,null,parent,wind,amp,false,lod?.wood);
+      const pine=kind==='spire'||kind==='evergreen',blade=kind==='crown'&&layer.detail>=3||kind==='deciduous'&&layer.detail===4;
+      const alphaTest=atlas?.cut??(pine?.315:.434);
+      const map=atlas?.map||(blade||layer.leafStyle==='blade'?leafBlade(rootSeed+i*269,alphaTest):sprig(rootSeed+i*269,pine,alphaTest));
       const mat=new THREE.MeshStandardMaterial({...common,map,alphaTest,side:THREE.DoubleSide});
       mat.shadowSide=THREE.DoubleSide;
-      instances(layer,crown,mat,poses,colors,parent,wind,amp,true);
+      if(atlas){attachAtlas(mat,atlas);leafSurface(mat);}
+      instances(layer,crown,mat,poses,colors,parent,wind,amp,true,lod?.crown||interactive);
     }else if(rock){
       const mat=new THREE.MeshStandardMaterial(common);groundRock(mat);
+      detailSurface(mat,part.terrain,'rock');
       instances(layer,outcrop(layer,rand),mat,poses,colors,parent,wind,0,false);
     }else{
       const mat=new THREE.MeshStandardMaterial({...common,side:THREE.DoubleSide});
+      const grow=kind==='meadow'?meadow:plants;
+      if(kind==='meadow')meadowSurface(mat);
       mat.shadowSide=THREE.DoubleSide;
-      instances(layer,plants(layer,rand),mat,poses,colors,parent,wind,amp,true);
+      const lod=layer.detail>1&&poses.length>=16*100?grow({...layer,detail:1},rng(rootSeed+i*7103)):null;
+      instances(layer,grow(layer,rand),mat,poses,colors,parent,wind,amp,true,lod);
     }
   });
   const triangles=parent.children.slice(begin).reduce((sum,node)=>

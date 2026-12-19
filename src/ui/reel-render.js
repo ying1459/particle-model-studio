@@ -1,3 +1,4 @@
+import {prepareGround} from '../modeling/ground-images.js';
 import { worldLayers } from '../core/world-layers.js';
 import { createModelViewport } from '../modeling/viewport.js';
 import { loadActor, releaseActor } from '../modeling/glb-actor.js';
@@ -23,6 +24,7 @@ export function createReelRenderer(){
   async function attach(model){
     if(closed)throw Error('组片预览已关闭。');
     if(model===current)return;
+    await prepareGround(model);
     const fresh=new Map();
     try{
       for(const a of model.assets||[]){
@@ -31,6 +33,7 @@ export function createReelRenderer(){
       }
       for(const o of model.objects){
         const actor=fresh.get(o.asset)||library.get(o.asset);
+        if(o.visible&&actor?.mmd)await actor.mmd.prepare(o);
         if(o.touch?.enabled&&actor&&(actor.deformed||actor.clips[o.clip]))throw Error(o.name+'：感应需要静态网格。');
       }
     }catch(e){fresh.forEach(releaseActor);throw e;}

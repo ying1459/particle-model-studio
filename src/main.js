@@ -1163,6 +1163,7 @@ function setupWorkspaceLayout() {
   let taskPanel = null;
   const setWorkspaceMode = (mode) => {
     if (!['layout', 'graph', 'composite', 'modeling', 'animation', 'output'].includes(mode)) return;
+    if (activeWorkspaceMode === 'modeling' && mode === 'animation' && modelingWorkspace.focusAnimation()) return;
     if (activeWorkspaceMode === 'modeling' && mode !== 'modeling' && modelingWorkspace.busy()) {
       showStatusToast('建模正在处理，请完成或取消后再切换');
       return;
@@ -22399,13 +22400,13 @@ const fileDropUi=installFileDrop({
     if(projectOperation||fileDropBusy||!initialModelReady||undoHistory.restoring||controlsUi.exportMov.disabled||modelingWorkspace?.busy()||liveCompositeWorkspace?.getStats().exporting)return '正在加载、导入或导出，请等待完成后再拖入。';
     if(dropZoneKind(target)==='world')return 'HDR / EXR → 环境灯光；PMS → 打开工程';
     if(dropZoneKind(target)==='morph')return '模型 → 变形目标；PMS → 打开工程';
-    if(document.body.dataset.workspaceView==='modeling')return 'PMS → 打开工程；多份建模 PMS → 组片\nSVG → 轮廓；PMSKIT → 组件；GLB → 动画；JSON → 配方或试光表';
+    if(document.body.dataset.workspaceView==='modeling')return 'PMX + VMD + WAV → 角色动画；PMS → 打开工程或组片\nSVG → 轮廓；PMSKIT → 组件；GLB → 模型；JSON → 配方或试光表';
     if(document.body.dataset.workspaceView==='composite'){
       const card=target?.closest?.('.lc-node');
       if(card?.querySelector('.lc-node-head small')?.textContent==='MEDIA')return `图片 / 视频将替换：${card.querySelector('.lc-node-head strong').textContent}\n拖到空白处则作为新素材导入。`;
       return 'PMS → 打开工程；模型 → 3D 布局\n图片 / 视频 → 合成素材；拖到媒体节点可替换该素材，空白处导入并叠加。';
     }
-    return 'PMS → 打开工程；模型 → 追加到场景\n图片 → 图片点云；视频 → 视频平面；HDR / EXR → 环境灯光';
+    return 'PMS → 打开工程；PMX + VMD → 角色动画；模型 → 追加到场景\n图片 → 图片点云；视频 → 视频平面；HDR / EXR → 环境灯光';
   },
   async onDrop(files,{target,directories}){
     if(fileDropBusy){showStatusToast('上一批文件仍在导入，请稍后再试。','warning');return;}
@@ -22424,6 +22425,10 @@ const fileDropUi=installFileDrop({
       if(!plan.accepted.length)throw new Error(`没有可导入的文件。请拖入 PMS、模型、图片或视频，目录需先展开。${plan.rejected.length?' 未导入：'+plan.rejected.map(f=>f.name).join('、'):''}`);
       fileDropBusy=true;
       fileDropUi.setBusy(true,plan.accepted.map(entry=>entry.name).join('、'));
+      if(plan.mode==='motion'){
+        await modelingWorkspace.importMotion(files);
+        lastFileDropResult={ok:true,mode:'motion',count:files.length};return;
+      }
       if(plan.mode==='form-design'){
         const ok=await modelingWorkspace.importDesign(files[0]);
         lastFileDropResult={ok,mode:'form-design',count:1,name:files[0].name};return;

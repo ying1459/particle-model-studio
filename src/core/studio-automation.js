@@ -1,5 +1,5 @@
 import { COURSE_FIELDS } from './cladding.js';
-import { LAND_FIELDS, PAD_FIELDS, PATH_FIELDS, COVER_FIELDS, ZONE_FIELDS, GROWTH, LAND_LIMITS } from './landform.js';
+import { LAND_FIELDS, PAD_FIELDS, PATH_FIELDS, COVER_FIELDS, GROWTH_FIELDS, LEAF_FORMS, ZONE_FIELDS, GROWTH, LAND_LIMITS } from './landform.js';
 import { CURVE_LIMIT } from './shot-curves.js';
 import { WORLD_FIELDS, WORLD_COLORS, WORLD_TOGGLES, SKY_TYPES, WORLD_SURFACES } from './world-layers.js';
 import { ALIGNMENT } from './placement.js';
@@ -95,7 +95,7 @@ const region={name:form.name,enabled:boolean};
 const pad={...region,...numericFields(PAD_FIELDS),oval:boolean,level:boolean,clear:boolean};
 const stroke={...region,id:subjectId,paint:boolean,...numericFields(PATH_FIELDS),points:array(array(number(-1000,1000),2,2),2,64),
   clear:boolean,color:form.color};
-const cover={...region,...numericFields(COVER_FIELDS),kind:choice(Object.keys(GROWTH)),color:form.color,
+const cover={...region,...numericFields(COVER_FIELDS),...numericFields(GROWTH_FIELDS),leafStyle:choice(Object.keys(LEAF_FORMS)),kind:choice(Object.keys(GROWTH)),color:form.color,
   accent:form.color,barkColor:form.color,oval:boolean,respect:boolean,
   zones:array(object({...region,...numericFields(ZONE_FIELDS),oval:boolean}),0,LAND_LIMITS.zones)};
 const op=choice(['edit','add','remove']);

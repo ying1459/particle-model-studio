@@ -2,9 +2,11 @@ import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } fr
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, readdirSync, statSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { createReadStream, createWriteStream, existsSync, readdirSync, statSync, rmSync } from 'node:fs';
+import { textureMemory } from './texture-memory.js';
+import { rigAssets } from './rig-assets.js';
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile, open as openStreamHeader } from 'node:fs/promises';
+import { homedir, tmpdir, freemem, totalmem } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,6 +14,7 @@ import ffmpegStaticPath from 'ffmpeg-static';
 import { injectSphericalMetadata } from './spatial-metadata.js';
 import { documentScope } from '../src/core/studio-session.js';
 import { importBlendScene } from '../automation/blend-scene.js';
+import { localPmx } from '../automation/motion-source.js';
 import { bakeBlendLight } from '../automation/blend-light.js';
 import { normalizeModelingRecipe } from '../src/core/modeling-recipe.js';
 import { compositeTimeline } from '../src/core/live-composite-timeline.js';
@@ -35,6 +38,7 @@ const appIconPath = path.join(appRoot, 'build', 'app-icon.png');
 let exportModelDir = '';
 const runtimeAssetDirs = new Set();
 const runtimeAssetMap = new Map();
+const rigFiles=rigAssets(registerRuntimeAsset,runtimeAssetDirs);
 const videoProxyCache = new Map();
 const projectPaths = new Map();
 const sceneJobs = new SceneJobs();
@@ -132,8 +136,13 @@ app.on('before-quit', (event) => {
 
 app.on('will-quit', () => {
   void automationServer?.close().catch(() => {});
-  for (const dir of runtimeAssetDirs) {
-    rm(dir, { recursive: true, force: true }).catch(() => {});
+  // will-quit does not await promises. Only remove private, per-session
+  // directories created by this process, and finish before Electron exits.
+  for(const dir of runtimeAssetDirs){
+    if(path.dirname(path.resolve(dir))!==path.resolve(tmpdir())||
+       !/^(?:particle-(?:project-open|video-runtime|blend-runtime|sharp-runtime)|studio-(?:motion|rig))-[a-zA-Z0-9]{6}$/.test(path.basename(dir)))continue;
+    try{rmSync(dir,{recursive:true,force:true,maxRetries:2,retryDelay:40});}
+    catch(e){console.warn('Temporary files are still in use:',e.code);}
   }
   runtimeAssetDirs.clear();
   runtimeAssetMap.clear();
@@ -141,8 +150,10 @@ app.on('will-quit', () => {
 });
 
 function createMainWindow() {
+  const background=process.env.PARTICLE_STUDIO_BACKGROUND==='1';
+  const unattended=background&&process.env.PARTICLE_STUDIO_NO_DIALOGS==='1';
   const window = new BrowserWindow({
-    show: !batchMode && process.env.PARTICLE_STUDIO_BACKGROUND !== '1',
+    show: !batchMode && !background,
     width: 1440,
     height: 920,
     minWidth: 1000,
@@ -152,6 +163,11 @@ function createMainWindow() {
     backgroundColor: '#090a0c',
     webPreferences: {
       ...(batchMode && {partition:batchPartition}),
+      // A hidden window's JavaScript dialog is a *separate*, visible
+      // native window. Unattended profiling must never interrupt the
+      // desktop. Interactive confirmations are deliberately unchanged.
+      disableDialogs: unattended,
+      ...(unattended&&process.platform==='win32'&&{offscreen:{useSharedTexture:true}}),
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
@@ -159,6 +175,12 @@ function createMainWindow() {
     }
   });
   mainWindow = window;
+  if(window.webContents.isOffscreen()){
+    // Drive rAF without a transparent or focused desktop window. Return
+    // the compositor surfaces immediately instead of retaining copies.
+    window.webContents.on('paint',event=>event.texture?.release());
+    window.webContents.setFrameRate(120);
+  }
   window.on('close',event=>{
     if(batchMode||!window.reelState?.dirty&&!window.reelState?.busy)return;
     const result=dialog.showMessageBoxSync(window,{
@@ -565,6 +587,9 @@ function registerIpc() {
       options.nvenc = payload.hardware !== false && await canEncodeModel(width,height,options.videoDetail);
       if(event.sender.isDestroyed())return {cancelled:true};
     }
+    if (payload.source==='modeling'&&options.opaque&&payload.soundtrack) {
+      return compositeExporter.beginReel(owner,options,payload.soundtrack);
+    }
     if (!payload.plateAudio) return compositeExporter.begin(owner,options);
     return compositeExporter.beginWithAudio(owner, options, localSource(payload.plateAudio));
   });
@@ -637,6 +662,44 @@ function registerIpc() {
       return {ok:true,cache};
     }catch(e){return {ok:false,error:e.message||'光照烘焙失败。',cancelled:task.signal.aborted};}
     finally{event.sender.off('destroyed',stop);illuminationJob=null;}
+  });
+  ipcMain.handle('import-rig-file',async(event,file)=>{
+    if(!owner(event))throw Error('请在建模工作区导入角色。');
+    return rigFiles.importFile(file,/\.blend$/i.test(file)?await findBlenderExecutable():null);
+  });
+  ipcMain.handle('motion-source-project',async(event,file)=>{
+    if(!owner(event)||typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.pms')
+      throw Error('请选择包含动作的本机工程。');
+    const {document}=await readProjectDocument(file);
+    validateProjectDocument(document);
+    if(!document.modeling)throw Error('工程没有可用的建模动作。');
+    return {modeling:normalizeModelingRecipe(document.modeling)};
+  });
+  ipcMain.handle('model-rig-url',async(event,handle)=>{
+    if(!mainWindow||event.sender!==mainWindow.webContents)throw Error('角色读取会话无效。');
+    return (await rigFiles.resolve(handle)).url;
+  });
+  ipcMain.handle('preview-memory',event=>{
+    if(!owner(event))return null;
+    return {total:totalmem(),free:freemem(),measured:true};
+  });
+  ipcMain.handle('texture-memory',async event=>{
+    if(!mainWindow||event.sender!==mainWindow.webContents)return null;
+    return textureMemory(app);
+  });
+  ipcMain.handle('motion-stage',(event,message)=>{
+    if(!owner(event))throw Error('请在建模工作区操作。');
+    return rigFiles.storeMotion(message);
+  });
+  ipcMain.handle('pmx-images',async(event,file,large)=>{
+    if(!mainWindow||event.sender!==mainWindow.webContents||batchMode)throw Error('请在建模工作区导入。');
+    if(!file)return [];
+    const pack=await localPmx(file,[],48*1048576);
+    if(pack.images.some(v=>v.source)){
+      if(!large)throw Error('大贴图请用桌面版的角色导入入口。');
+      return {handle:await rigFiles.pmxSource(pack)};
+    }
+    return pack.images;
   });
   ipcMain.handle('import-blend-scene',async(event,payload)=>{
     if(!mainWindow||event.sender!==mainWindow.webContents||batchMode)throw Error('请在建模工作区导入。');
@@ -780,8 +843,12 @@ async function openProjectFile(event, payload) {
 
 async function readProjectDocument(inputPath) {
   const size = statSync(inputPath).size;
-  if (size > LARGE_PROJECT_STREAM_THRESHOLD_BYTES) {
-    return streamLargeProjectDocument(inputPath);
+  const file=await openStreamHeader(inputPath,'r');
+  const prefix=Buffer.alloc(32);
+  try{await file.read(prefix,0,prefix.length,0);}finally{await file.close();}
+  const hasRigs=prefix.toString('utf8').startsWith('{"rigStreams":1,');
+  if (hasRigs||size > LARGE_PROJECT_STREAM_THRESHOLD_BYTES) {
+    return streamLargeProjectDocument(inputPath,hasRigs&&size<=LARGE_PROJECT_STREAM_THRESHOLD_BYTES);
   }
 
   try {
@@ -802,7 +869,7 @@ function isProjectStringTooLargeError(error) {
     /Cannot create a string longer/i.test(String(error?.message || error));
 }
 
-async function streamLargeProjectDocument(inputPath) {
+async function streamLargeProjectDocument(inputPath,onlyRigs=false) {
   const runtimeDir = await mkdtemp(path.join(tmpdir(), 'particle-project-open-'));
   const slimPath = path.join(runtimeDir, 'project.slim.pms');
   const input = createReadStream(inputPath, { highWaterMark: 1024 * 1024 });
@@ -861,9 +928,17 @@ async function streamLargeProjectDocument(inputPath) {
 
           dataHeader += buffer.subarray(0, commaIndex + 1).toString('ascii');
           buffer = buffer.subarray(commaIndex + 1);
-          activeAsset = createLargeProjectAsset(runtimeDir, dataHeader, recentText, extractedAssets.length);
+          const motion=dataHeader==='data:application/x-pms-motion;base64,'&&recentText.endsWith('"storage":"rig-motion",');
+          const rig=motion||dataHeader==='data:model/gltf-binary;base64,'&&recentText.endsWith('"storage":"rig-glb",');
+          if(!rig&&(onlyRigs||dataHeader==='data:application/x-pms-motion;base64,')){
+            await writeRaw(Buffer.from('"dataUrl":"'+dataHeader,'utf8'));
+            state='scan';continue;
+          }
+          activeAsset = createLargeProjectAsset(runtimeDir, dataHeader, motion?'{"name":"actor.pmsm"}':rig?'{"name":"rig.glb"}':recentText, extractedAssets.length);
           extractedAssets.push(activeAsset.summary);
-          await writeStreamChunk(output, Buffer.from(createLargeProjectAssetReplacement(activeAsset), 'utf8'));
+          const replacement=rig?'"dataUrl":'+JSON.stringify(rigFiles.remember(activeAsset.summary.path,activeAsset.summary.url,motion)):
+            createLargeProjectAssetReplacement(activeAsset);
+          await writeStreamChunk(output, Buffer.from(replacement, 'utf8'));
           state = 'base64';
         }
 
@@ -1021,6 +1096,7 @@ function inferLargeProjectAssetExtension(recentText, mime, name) {
 function extensionFromMime(mime) {
   const values = {
     'model/gltf-binary': 'glb',
+    'application/x-pms-motion': 'pmsm',
     'model/gltf+json': 'gltf',
     'image/jpeg': 'jpg',
     'image/png': 'png',
@@ -1117,7 +1193,8 @@ async function prepareProjectDocumentForSave(document) {
     for (const asset of document.liveComposite.assets) assets.push(await prepareProjectAsset(asset, streamedAssets));
     embedded.liveComposite = { ...document.liveComposite, assets };
   }
-  return { document: embedded, streamedAssets };
+  const prepared=await rigFiles.stage(embedded,streamedAssets);
+  return { document: prepared, streamedAssets };
 }
 
 async function prepareProjectAsset(descriptor, streamedAssets) {
@@ -2365,7 +2442,17 @@ async function findBlenderFromRegistry() {
     return '';
   }
 
+  // Portable installs can register the .blend handler without creating
+  // an uninstall entry. Read the directory only; never execute the handler.
   const command = [
+    "$classes = 'Registry::HKEY_CLASSES_ROOT';",
+    "$prog = (Get-ItemProperty -LiteralPath ($classes + '\\.blend') -ErrorAction SilentlyContinue).'(default)';",
+    "if($prog -match '^Blender([.][0-9]+)*$'){",
+    "  $handler=(Get-ItemProperty -LiteralPath ($classes+'\\'+$prog+'\\shell\\open\\command') -ErrorAction SilentlyContinue).'(default)';",
+    "  if($handler -match '^\"([A-Za-z]:\\\\[^\"]+\\\\)blender(-launcher)?[.]exe\"'){",
+    "    Join-Path $Matches[1] 'blender.exe';",
+    "  }",
+    "};",
     "$roots = @(",
     "'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',",
     "'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',",

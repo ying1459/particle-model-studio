@@ -124,6 +124,6 @@ export function partSignature(o,model){
   const drape=o.scatter?.tile&&[o.position[0],o.position[2],tileShape(model.objects.find(p=>p.id===o.scatter.tile))];
   const surface=o.terrain&&{...o.terrain,layers:undefined};
   const extra=o.type==='assembly'?model?.components?.find(c=>c.id===o.source):null;
-  return JSON.stringify([o.type,o.color,o.finish,o.variant,o.shape,o.stride,o.bag,o.clip,o.rate,o.inPlace,!!o.motion,
+  return JSON.stringify([o.type,o.color,o.finish,o.variant,o.shape,o.type==='asset'?null:o.stride,o.bag,o.clip,o.take&&!o.take.off?o.take.id:null,o.inPlace,o.secondary,!!o.motion,
     o.courses,o.rake,o.anchor,o.buoy,o.graphic,o.pbr,o.profile,o.bevel,o.detail,o.rail,o.twist,o.endScale,o.smooth,o.frame,o.repeat,o.repeat?.some(m=>m.space==='assembly')||o.scatter||o.along?o.scale:null,o.scatter,o.along,o.along?.align==='span'?o.position[1]:null,o.along&&tileShape(model.objects.find(p=>p.id===o.along.track)),(o.scatter||o.along)&&o.rotation,o.params,extra,o.sim,o.surface,o.sculpt,surface,drape]);
 }

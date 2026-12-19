@@ -9,6 +9,7 @@ export const LAND_FIELDS={
   warp:['扭曲',0,2,.01,.22],stretch:['拉伸',.1,12,.05,1],bearing:['走向 / °',-180,180,.5,0],
   erosion:['水蚀强度',0,1,.01,0],talus:['碎石休止角 / °',9,90,.5,42],
   strata:['岩层间距 / 米',.03,50,.01,1.65],dip:['岩层倾角 / °',-84,84,.5,14],snowDrift:['背风积雪',-1,1,.01,0],
+  microDetail:['实拍肌理',0,1,.01,0],textureScale:['纹理尺度',.2,6,.01,1],
   grain:['表面颗粒',0,2,.01,.55],cliff:['露岩坡度 / °',0,90,.5,43],
   snowLine:['雪线高度',-500,500,.1,20],snowFade:['过渡 / 米',.01,150,.01,6],snowSlope:['积雪坡度 / °',0,90,.5,46]
 };
@@ -24,6 +25,13 @@ export const PATH_FIELDS={
 };
 export const ZONE_FIELDS={...REGION_FIELDS,
   share:['分区占比 / %',.1,100,.1,10],scale:['分区倍率',.1,3,.01,1]};
+export const LEAF_FORMS={oak:'栎叶枝簇',ash:'羽状复叶',pine:'针叶枝簇',blade:'单片弯叶'};
+export const GROWTH_FIELDS={
+  forkAngle:['主枝张角 / °',10,88,.5,52],branchDensity:['分枝密度',.28,1,.01,.9],
+  sinuosity:['枝条弯曲',0,2,.01,1],upturn:['向光生长',0,3,.01,1]
+};
+export const isBranchingTree=kind=>kind==='evergreen'||kind==='deciduous';
+export const isTree=kind=>kind==='spire'||kind==='crown'||isBranchingTree(kind);
 export const COVER_FIELDS={
   ...REGION_FIELDS,count:['投放上限',1,300000,1,800],seed:['散布种子',1,99999,1,1],detail:['几何精度',1,4,1,1],
   size:['高度 / 米',.005,120,.005,.32],variation:['高低变化',0,.98,.01,.38],spread:['横向倍率',.05,10,.01,1],
@@ -34,11 +42,11 @@ export const COVER_FIELDS={
   crownBias:['上部扩冠',-1,1,.01,0],windAngle:['风向 / °',-180,180,.5,22],
   lean:['倾斜',0,1,.01,.12],sink:['埋入比例',0,1,.01,0]
 };
-export const GROWTH={blade:'条叶',bloom:'花序',reed:'分枝穗',spire:'针叶分枝',crown:'阔叶分枝',crag:'碎岩'};
+export const GROWTH={blade:'条叶',meadow:'弧叶草甸',bloom:'花序',reed:'分枝穗',deciduous:'阔叶树 · EZ-Tree',evergreen:'针叶树 · EZ-Tree',spire:'针叶分枝',crown:'阔叶分枝',crag:'碎岩'};
 export const LAND_LIMITS={axis:33,pads:32,paths:16,segments:160,layers:32,zones:16,
   samples:1500000,attempts:520000,triangles:15600000,tiles:12,groups:80};
 // Upper bounds per placement, including leaf sprays, independent of masks.
-export const COVER_COST={blade:[12,18,27,60],bloom:[9,18,27,72],reed:[13,25,45,67],spire:[66,362,1440,11200],crown:[72,640,23600,62000],crag:[20,80,320,1280]};
+export const COVER_COST={blade:[12,18,27,60],meadow:[12,18,27,60],bloom:[9,18,27,72],reed:[13,25,45,67],spire:[66,362,1440,11200],crown:[72,640,23600,62000],deciduous:[96,960,12000,62000],evergreen:[96,576,1440,8960],crag:[20,80,320,1280]};
 const color=(v,fallback)=>{
   if(v===undefined)return fallback;
   if(typeof v!=='string'||!/^#[a-f0-9]{6}$/i.test(v))throw Error('地形颜色使用 #rrggbb。');
@@ -65,7 +73,14 @@ export function remainingShare(zones=[]){
   return Math.round((100-zones.reduce((sum,p)=>sum+p.share,0))*1e8)/1e8;
 }
 export function landCover(input){
-  const props=checked(input,COVER_FIELDS,['kind','color','accent','barkColor','oval','name','enabled','respect','zones'],'覆盖层');
+  const botanical=isBranchingTree(input?.kind);
+  const specs=botanical?{...COVER_FIELDS,...GROWTH_FIELDS}:COVER_FIELDS;
+  const props=checked(input,specs,['kind','color','accent','barkColor','oval','name','enabled','respect','zones',...(botanical?['leafStyle']:[])],'覆盖层');
+  if(botanical){
+    const style=input.leafStyle===undefined?(input.kind==='evergreen'?'pine':'oak'):input.leafStyle;
+    if(typeof style!=='string'||!Object.hasOwn(LEAF_FORMS,style))throw Error('请选择有效的叶片形态。');
+    props.leafStyle=style;
+  }
   const {kind}=input;
   if(typeof kind!=='string'||!Object.hasOwn(GROWTH,kind))throw Error('请选择有效的生长类型。');
   if(props.minY>props.maxY)throw Error('覆盖层最低标高高于最高标高。');
@@ -74,6 +89,26 @@ export function landCover(input){
   if(zones.some(z=>props.size*z.scale>120))throw Error('分区倍率与覆盖层高度的乘积超过 120 米。');
   return {...named(input,GROWTH[kind]),kind,...props,...(zones.length&&{zones}),oval:flag(input.oval,false),respect:flag(input.respect,true),
     color:color(input.color,'#566837'),accent:color(input.accent,'#aeb361'),barkColor:color(input.barkColor,'#594433')};
+}
+// A kind switch changes only the prototype. All scatter, placement,
+// exclusion, growth and colour edits still belong to the same layer.
+export function changeCoverKind(layer,kind){
+  if(kind===layer.kind)return layer;
+  const next={...layer,kind};
+  if(isBranchingTree(kind)){
+    next.leafStyle=kind==='evergreen'?'pine':'oak';
+    for(const [field,spec] of Object.entries(GROWTH_FIELDS))next[field]??=spec[4];
+  }else{
+    delete next.leafStyle;
+    for(const field of Object.keys(GROWTH_FIELDS))delete next[field];
+  }
+  return next;
+}
+
+// Explicit, reversible migration; opening an old file never changes it.
+export function growCover(layer){
+  const kind=layer.kind==='blade'?'meadow':layer.kind==='spire'?'evergreen':layer.kind==='crown'?'deciduous':null;
+  return kind?changeCoverKind(layer,kind):layer;
 }
 function landPad(p){
   const props=checked(p,PAD_FIELDS,['name','enabled','level','clear','oval'],'整地');

@@ -11,12 +11,20 @@ description: 使用本项目 Particle Model Studio / 粒子模型工作室制作
 
 - 默认在独立进程做副本。以本文件所在的 `.agents/skills/particle-studio-director` 的上三级（含 `automation` 的工程或工具包目录）为工作目录。先看 `node automation/director.js --help`。源码未构建或有源码更新时运行 `npm run build`；随程序提供的工具包无需安装项目依赖。
 - 若用户明确要求在正在编辑的桌面工程上操作，走下方的“实时编辑”。不要一边在交互工程里工作一边用独立进程假定两者状态相同。
-- 若只给出需求而未指定技术细节，默认从空白、已有工程或可调部件起稿。不要把范例布景置入新项目。明确接手旧模板时才使用兼容 ID。实际导入模型需用用户提供或已获许可的本地、自包含 GLB。不要上传项目、安装全局插件、花费生成额度或读取凭据。
+- 若只给出需求而未指定技术细节，默认从空白、已有工程或可调部件起稿。不要把范例布景置入新项目。明确接手旧模板时才使用兼容 ID。实际导入模型需用用户提供或已获许可的本地素材。不要上传项目、安装全局插件、花费生成额度或读取凭据。
+
+## PMX 角色与动作
+
+- 先看[原生动作入口](../../../docs/MOTION.md)。用 `node automation/motion.js 角色.pmx 动作.vmd 音乐.wav --out 角色.pms` 建立可编辑的动作底稿；音乐可省略。片段依据动态骨名匹配数、缺失数与动作范围选择，不把镜头文件当成骨骼动作。
+- 用 `--inspect` 复核时长、帧率和活动片段，再用 `--project` 续改。验证实际播放、随机跳帧、反向及物理缓存，而不是凭输出帧率估计交互流畅度。不要把模型、动作、音乐、缓存和测试工程加入公开发布。
+
+- 验证即时改动作时保留原成片机位与完整角色，选「输出 → 播放预览 → 全景实时 · 原分辨率」。直接勾选「运动 → 边播边改」，空格播放，拖手脚录入偏移；Esc 取消，Ctrl+Z 撤销一笔。不要先准备试播帧或用自由视图近景代替全景。需逐帧比对环境请用「完整 · 每帧重算」。测试长工程可用 `npm run profile:rig -- 角色.pms 验证目录 60 take`，另测 `play,foot,hand,delta,live,follow` 和 `views,lifecycle`。报告真实画布尺寸、帧间隔、跳帧、物理和打开耗时。区分实时环境分区更新、逐帧重算和成片采样，不把平均提交速度称为锁帧。
 
 ## 空白搭建与地景
 
 - 用户要求不用预设、不取件时，首份配方用 `blank:true`，不读旧工程、模板或组件包。形体、位置、配色、镜头写在用户工程数据里，不能把项目名称或取景参数写成软件分支。几何、材质、采样或编辑器缺能力时，先在软件中补通用操作，再用原生入口重建验证。不用图片冒充建模。
 - 看[地形指令](../../../docs/LANDFORMS.md)。从相机和尺度出发，用 `terrain.heights`、`stamps`、`pads`、`paths` 和 `layers` 分层制作。放置前用 `--survey`，或 `scene_read.survey` 查世界 XZ 高程和法线。任意自建造型可用 `place.side:terrain` 一次落件，用 `along.path` 或 `scatter.tile` 持续贴地。稀疏编辑优先用 `patchLayers/patchPads/patchPaths`。
+- 编辑自然植被时可选 `deciduous`、`evergreen`（EZ-Tree）和 `meadow`（弧叶草甸）。用 `leafStyle/forkAngle/branchDensity/sinuosity/upturn` 调树形；地形 `microDetail/textureScale` 控制本地扫描肌理及尺度。草地材质随实际根部落点分布。只在用户同意时迁移旧工程覆盖层。
 - 先 `--check` 检查真实投放与剔除原因，再渲同机位和不同距离的视图。交付工程、静帧及重建数据；建筑、树木和空气应有各自的空间关系。高密度植被 GLB 保留扩展实例，不把静态 GLB 当作带天气与风的可编辑源文件。
 
 ## 日光、几何和画面定位
@@ -57,7 +65,7 @@ node automation/director.js "@plan.json" --out "检查-01"
 node automation/director.js "@changes.json" --project "检查-01/scene.pms" --out "交付-02" --video
 ```
 
-5. 修正有依据的问题并重复同帧/同机位验证。可复用原生工程用 `--split 交付-02/scene.pms --out 源文件-03`，把镜头和可调部件库分开；带 GLB 的保留 .pms 做底稿。输出总用新目录。需要 MP4 才加 `--video`，需要静态 GLB 加 `--glb`，仅选中再加 `--selected`；组合用 `--glb --objects ID1,ID2 --origin base`。多组回拼时使用 `--origin world`，不要分件居中。每个命名都必须可见；可编辑子工程用取件，不用 GLB 代替。遵守容量和模拟预算，不夸大体积流体、光追或碰撞精度。
+5. 修正有依据的问题并重复同帧/同机位验证。可复用原生工程用 `--split 交付-02/scene.pms --out 源文件-03`，把镜头和可调部件库分开；带 GLB 或 PMX 的保留 .pms 做底稿。输出总用新目录。需要 MP4 才加 `--video`，需要静态 GLB 加 `--glb`，仅选中再加 `--selected`；组合用 `--glb --objects ID1,ID2 --origin base`。多组回拼时使用 `--origin world`，不要分件居中。每个命名都必须可见；可编辑子工程用取件，不用 GLB 代替。遵守容量和模拟预算，不夸大体积流体、光追或碰撞精度。
 
 ## 复用与多镜头交付
 
@@ -70,4 +78,4 @@ node automation/director.js "@changes.json" --project "检查-01/scene.pms" --ou
 1. 优先使用已配置的 MCP：`studio_status`、`studio_scene_catalog`、`studio_scene_read`。也可调用 `node automation/cli.js scene-read` 等价命令。先核对当前工程、活动工作区、revision 和素材 clip。遇到未保存工程时先存副本；打开另一个工程或重建场景要符合用户意愿。
 2. `studio_scene_apply` 先传 `dryRun:true` 和读取的 `revision`。通过后用同一 revision 提交同一组改动。若版本冲突，重新读场景，勿盲目重试。用 `studio_scene_preview` 在 1 到总帧数中选 1–9 帧，传 `audit:true` 检查遮挡；或用单帧加 looks 对比布光；subject 只做隔离检查，不改变交付镜头。
 3. `studio_save_project` 另存绝对路径 .pms；`studio_scene_export` 返回 id 后必须用 `studio_scene_job` 查询至 complete、failed 或 cancelled。取消只针对自己启动的任务。
-4. 用中文交付实际路径和一两句可复用的操作说明，区分可编辑工程、无声 MP4、静态 GLB。内置人物是风格化中远景代用演员，不要承诺真人精度或与参考逐像素一致。
+4. 用中文交付实际路径和一两句可复用的操作说明，区分可编辑工程、MP4（核对配乐）、静态 GLB。内置人物是风格化中远景代用演员，不要承诺真人精度或与参考逐像素一致。

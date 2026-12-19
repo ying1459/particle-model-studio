@@ -20,13 +20,29 @@ const releaseAssets = [
   'studio-demo/observatory.mp4'
 ];
 
+// The Bullet build bundled with this version of Three is a classic
+// Emscripten factory, not an ES module. Wrap it at build time, never eval
+// downloaded JS. The WASM payload is served from the same local bundle.
+function bulletFactory(){
+  return {
+    name:'studio-local-bullet',
+    resolveId(id){if(id==='virtual:studio-bullet')return '\0studio-bullet';},
+    async load(id){
+      if(id!=='\0studio-bullet')return;
+      const source=await readFile(path.join(rootDir,'node_modules/three/examples/jsm/libs/ammo.wasm.js'),'utf8');
+      return source+'\nexport default Ammo;';
+    }
+  };
+}
 export default defineConfig({
+  worker:{format:'es',plugins:()=>[bulletFactory()]},
   root: rootDir,
   base: './',
   // Chrome can still hold an exclusive write handle when Vite sees a download.
   server: { watch: { ignored: ['**/verification/**', '**/release/**'] } },
   build: { copyPublicDir: false },
   plugins: [
+    bulletFactory(),
     {
       name: 'studio-release-assets',
       apply: 'build',

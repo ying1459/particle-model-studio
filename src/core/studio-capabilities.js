@@ -1,7 +1,7 @@
 // A versioned, reviewed inventory, not runtime GPU detection. Rows are
 // application-specific acceptance checks. No external text, network access
 // or executable instructions are loaded at run time.
-export const auditVersion='1.9.0';
+export const auditVersion='1.13.0';
 export const reviewStates={
   "V": {
     "name": "示例已用",
@@ -108,7 +108,14 @@ const areas={
   shutter:["建模","src/core/modeling-recipe.js","shutterSamples","输出 → 电影模式","scripts/daylight-test.js"],
   camera:["建模","src/core/shot-composition.js","composeShot","镜头 → 自动取景与关键帧","scripts/shot-editor-test.js"],
   quality:["布局","src/main.js","normalizeQualityMode","布局 → 预览画质","scripts/electron-smoke-test.js"],
-  actor:["建模","src/modeling/glb-actor.js","buildAsset","部件 → 导入 GLB；运动 → 动画片段","scripts/shot-director-runtime-test.js"],
+  actor:["建模","src/modeling/glb-actor.js","buildAsset","部件 → 导入模型；运动 → 动作片段","scripts/shot-director-runtime-test.js"],
+  rebind:["动画","src/modeling/retarget.js","motionReader","选择角色 → 运动 → 借用动作 · 骨骼重映射","scripts/rig-edit-test.js"],
+  poseLayer:["动画","src/ui/pose-edit.js","createPoseEditor","运动 → 拖动改姿势","scripts/rig-edit-test.js"],
+  feet:["动画","src/modeling/rig-ground.js","footSupport","运动 → 脚底贴地","scripts/rig-edit-test.js"],
+  mmd:["建模","src/modeling/mmd-actor.js","loadMotionActor","导入 PMX / VMD → 运动 → 角色动画","scripts/motion-runtime-test.js"],
+  ik:["建模","src/modeling/mmd-pose.js","createPoseSolver","PMX → 运动 → 动作片段","scripts/motion-test.js"],
+  temporal:["建模","src/modeling/live-resolve.js","createLiveResolve","输出 → 播放预览 → 自动；大场景成片镜头","scripts/profile-playback.js"],
+  budget:["建模","src/core/preview-budget.js","previewBudget","输出 → 播放预览","scripts/profile-playback.js"],
   gait:["建模","src/core/walk-cycle.js","walkPose","部件 → 行人；运动 → 单件动作检查","scripts/shot-editor-test.js"],
   dynamics:["建模","src/modeling/dynamics.js","createDynamics","物理 → 固定点、牵引与接触","04"],
   feedback:["粒子","src/core/gpu-particle-feedback.js","GpuParticleFeedbackManager","图谱 → 粒子反馈","scripts/gpu-flock-runtime-test.js"],
@@ -341,10 +348,10 @@ const reviews=[
     "V waves|涟漪扩散|部件入水或手动事件激起网格波动，可以任意跳帧重放。|ripples"
   ]],
   ["VG","植被与自然",[
-    "V wild|随风摆动的树冠|地形针叶与阔叶分枝按世界风速、每层风响应和顶点高度摆动。独立的旧植株部件保持静态。|foliage wind",
+    "V wild|随风摆动的树冠|地形针叶、阔叶和 EZ-Tree 分枝按世界风速、每层风响应和顶点高度摆动。独立的旧植株部件保持静态。|foliage wind EZ-Tree",
     "V wild|顶点风位移|地形条叶、花序及树枝顶点与投影使用同一随时间变化的位移，非流体求解。|vertex wind",
     "N grove|枝条轴心编码|没有用纹理存储枝条层级轴心的导入和执行工具。|pivot painter",
-    "V wild|成片草叶|条叶、花序与分枝穗在实际网格上分布，同一层可分区分配数量和比例、避让路径与设置风向。|grass",
+    "V wild|成片草叶|条叶、弧叶草甸、花序与分枝穗在实际网格上分布，同一层可分区分配数量和比例、避让路径与设置风向。|grass meadow",
     "N grove|踩踏草地|不响应脚部或交互体弯折。|grass interaction",
     "N grove|远景树替身|枝叶仍是实体几何，未自动切换图像替身。|tree impostor",
     "P canopy|叶片透光|日光方向与观察角形成反向透射瓣，并非按叶厚和内部光路计算吸收。|foliage translucent",
@@ -388,7 +395,7 @@ const reviews=[
     "P grade|白平衡|冷暖偏移是调色近似，没有按灰卡或开尔文标定白点。|white balance"
   ]],
   ["AA","抗锯齿与放大",[
-    "N shutter|时域抗锯齿|同一帧内多采样，不读取上一帧历史颜色。|taa",
+    "P temporal|时域抗锯齿|日光大场景的静态布景在运镜播放时使用亚像素偏移与历史颜色。角色、交互、跳帧及离线输出不叠历史。|taa",
     "N shutter|时序超分辨率|没有跨帧细节重建与历史置信度。|tsr",
     "N gpu|NVIDIA 神经超分|未接相应运行库；NVENC 是视频编码器，不是超分。|dlss",
     "N gpu|AMD 超分|当前渲染管线未接该算法或 SDK。|fsr",
@@ -396,18 +403,18 @@ const reviews=[
     "C gpu|多重采样抗锯齿|视口和建模精细模式设多样本目标；可用样本数受图形环境限制。|msaa",
     "N film|快速边缘后处理抗锯齿|没有独立的 FXAA 通道。|fxaa",
     "N film|形态学抗锯齿|未运行边缘分型与查表混合。|smaa",
-    "N shutter|上一帧重投影|有反射相机坐标变换，没有历史画面的运动校正。|temporal reprojection",
+    "P temporal|上一帧重投影|大场景连续预览按镜头矩阵重投影、检查深度并限制邻域颜色；未接逐物体运动向量。|temporal reprojection",
     "V shutter|亚像素偏移|电影模式混合 4–32 个传感器位置，可调亚像素重建宽度以减轻枝叶闪动；不依赖前帧。|jitter",
     "N shutter|逐像素运动矢量|物体速度与粒子速度存在，但没有摄像机画面的速度贴图。|motion vectors",
-    "P metric|动态分辨率|播放预览可按场景规模调节尺寸与阴影采样；暂停恢复，不按 GPU 帧耗闭环调节。|dynamic resolution",
+    "P budget|动态分辨率|自动档在操作时分档减负。完整档与内存试播保留完整预览几何。无损短区间回放不写帧文件，不等于实时渲染。|dynamic resolution",
     "N shutter|生成中间帧|每帧重算，未用插帧模型生成画面。|frame generation"
   ]],
   ["AN","角色与动作",[
-    "V actor|骨骼片段播放|导入带骨骼的自包含 GLB，选择片段播放并烘当前姿态；不是骨骼制作工具。|skeleton skeleton animation",
-    "N actor|通用角色控制器|没有给任意模型新建控制骨、约束与操纵器的工作区。|rig",
-    "P gait|反向运动学|内置行人按足点解膝部；不向任意导入骨架提供 IK 求解器。|ik",
+    "V mmd|骨骼片段播放|读取独立 GLB、桌面版 Blender 绑定角色或 PMX + VMD。可预览、倒放、烘当前姿态；不是通用绑定工具。|skeleton skeleton animation pmx vmd mmd",
+    "P poseLayer|通用角色控制器|在识别出的人形四肢、头部和腰部直接拖动。不创建新骨骼，不是任意动物或机械绑定编辑器。|rig",
+    "P ik|反向运动学|内置行人及 PMX 的膝关节、脚尖与受限 CCD 链。保留 VMD 开关，不给任意骨架重建约束。|ik pmx",
     "N gait|全身反解|不支持多个末端目标联合解躯干与四肢。|full body ik",
-    "P gait|足部落地|内置步态对平地做支撑和脚跟脚尖过渡，不会探测楼梯和任意地形。|foot ik",
+    "P feet|足部落地|人形根据鞋底蒙皮、地板和建模高程三角形修正脚底，重映射可锁定驻足。并非任意网格或动态楼梯解算。|foot ik",
     "N actor|动作数据库检索|没有基于姿态和路线找最近动作片段的系统。|motion matching",
     "P actor|动画混合|可切换片段、调整步速，内置步态有权重；未开放多片段交叉淡化。|animation blend",
     "N actor|多维动作混合空间|没有按方向和速度插值的动作网格。|blend space",
@@ -415,18 +422,18 @@ const reviews=[
     "P actor|骨架根部位移|入场动画可保留或尝试去除主水平位移；不自动将根轨驱动碰撞角色。|root motion",
     "P actor|路径适配动作|可按路程采样步幅与速率，不会按目标重算全身骨骼姿势。|motion warp",
     "V gait|程序步态与动作|内置行人按行程摆腿、转脚和摆臂；不需导入步行动画。|procedural animation",
-    "N actor|附加姿势层|无基准片段上叠加局部表演的工具。|additive",
-    "N actor|布娃娃|缺少骨骼刚体链、关节限位和碰撞切换。|ragdoll",
+    "V poseLayer|附加姿势层|直接拖手脚等部位，按角色、片段和时间保存带渐变的局部调整。可看全身、按住定格松手续播，或勾选「边播边改」不停播地记录偏移。支持按拖动整段撤销和恢复当前帧。|additive pose 边播边改 跟播记录 调整动作 看全身",
+    "N actor|布娃娃|PMX 的次级链不是全身失控物理，没有主动与布娃娃间的切换。|ragdoll",
     "P dynamics|物理驱动动作|运动件能带动布和软体，未实现骨骼跟随驱动的主动关节。|physical animation",
     "V dynamics|布料模拟|固定步长约束、布料自接触、独立牵引和可选 NeDO 辅助。|cloth xpbd nedo",
     "N actor|毛发梳理|无毛发造型、分区或梳理工具。|groom",
     "N actor|发丝级渲染|没有发丝几何模拟及专用散射。|strand",
-    "A actor|面部表演|已有 GLB 的骨骼或形态轨可能携带表情，未提供面捕和表情编辑。|facial",
+    "A mmd|面部表演|可读 GLB 自带表情及 VMD 中与 PMX 同名的顶点、骨骼表情。无面捕、表情编辑及材质变换。|facial vmd",
     "P actor|形态目标|可读取含形态通道的网格、烘焙姿态；布局另有粒子变形，不是通用表情雕刻。|morph blendshape",
     "N actor|眼球专用着色|没有角膜、虹膜和泪线专用模型。|eye shader",
     "N actor|皮肤专用着色|普通材质能显示肤色，不具备皮肤多层散射。|skin shader",
-    "V dynamics|跟随产生的次级动作|两个独立锚点移动后，布面滞后、鼓动再松弛。|secondary motion",
-    "N actor|骨架动作重定向|没有跨骨架映射与自动姿势校正。|retarget"
+    "V dynamics|跟随产生的次级动作|锚点移动带动布料。PMX 还可由后台刚体链缓存驱动衣摆、发梢，不包含发丝级解算。|secondary motion",
+    "V rebind|骨架动作重定向|借用工程动作或 VMD + 源 PMX。人形按关节方向、掌心、骨长和落脚点映射，列出未对应项。不复制源骨架。|retarget remap 骨骼重映射"
   ]],
   ["VF","特效与模拟",[
     "V particles|粒子系统|可从点、形状、路径或模型采样发射，不以 GLB 为必需输入。|particles",
@@ -462,7 +469,7 @@ const reviews=[
     "D dynamics|动作延续与收势|可用布料滞后帮助表现，节奏仍需逐镜调整。|follow through"
   ]],
   ["AU","声音与空间",[
-    "N audio|按场景位置播放声音|实拍合成可保留底片音轨；建模输出无声，没有三维声源。|spatial audio",
+    "N audio|按场景位置播放声音|合成可保留底片音轨，PMX 可随建模镜头播放并导出 WAV 配乐，没有三维声源。|spatial audio",
     "N audio|双耳定位|不存在头部传递函数处理。|hrtf",
     "N audio|墙体阻隔声音|画面遮挡检查不计算声波路径。|occlusion audio",
     "N audio|房间混响区|几何房间不自动创建声音空间。|reverb zone",

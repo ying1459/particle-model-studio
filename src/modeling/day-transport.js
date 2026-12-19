@@ -38,8 +38,10 @@ vec4 reflector(vec2 uv){
 `;
 export const fieldGLSL=returnField+`
 uniform mat3 uSkyAxes[24];
-uniform float uLeaf,uSkyBend;
+uniform float uSkyBend;
+const float uLeaf=STUDIO_LEAF;
 uniform ivec3 uSunTaps;
+uniform int uDomeStride;
 float shadeAt(vec3 p,vec3 ray);
 uniform vec4 uBounceGrid; // cell count, X offset, tile columns, active mode
 vec4 readBand(vec3 index,float band){
@@ -94,20 +96,23 @@ float distantSun(vec3 p,vec3 n){
   tap=smoothstep(depth-.00022,depth-.000035,tap);
   return mix(mix(tap.x,tap.y,w.x),mix(tap.z,tap.w,w.x),w.y);
 }
-float domeTap(vec2 uv,float receiver,float eps){
-  float hit=textureLod(uDayDepth,uv,0.).r;
-  float gap=(.5-hit)*3.4-receiver;
-  return 1.-smoothstep(eps,eps+.0021,gap);
-}
+// Each texel stores an independent blocker. Fetch the exact neighbours
+// with integer offsets and evaluate the four visibility tests together.
+float domeDepth(ivec2 p){return texelFetch(uDayDepth,p,0).r;}
 float domeVisibility(vec3 p,vec3 n,out vec3 bent){
   bent=n;
   vec3 q=(p-uSkyOrigin)*uSkyField.x;
   float margin=max(max(abs(q.x),abs(q.y)),abs(q.z));
   if(margin>=1.23||uReflectiveSun.x<.001)return 1.;
   vec3 r=q+n*(1.65*uSkyField.z);
+  int tile=textureSize(uDayDepth,0).x/6;
   float available=0.,total=0.;
   vec3 toward=vec3(0.),openDome=vec3(0.);
-  for(int j=0;j<int(uSkyField.w);j++){
+  // The atlas directions follow a golden spiral from horizon to zenith.
+  // Decimate in elevation, never truncate to a low strip of sky. Use a
+  // fixed subset in world space so a camera move cannot reshuffle shadows.
+  int stride=max(1,uSkyField.w>=16.?uDomeStride:(uSkyField.w>=9.?min(2,uDomeStride):1));
+  for(int j=stride/2;j<int(uSkyField.w);j+=stride){
     mat3 m=uSkyAxes[j];
     vec3 view=r*m;
     float dotSun=max(0.,dot(m[2],n));
@@ -116,16 +121,19 @@ float domeVisibility(vec3 p,vec3 n,out vec3 bent){
     float weight=.055+dotSun*(.65+.65*m[2].y);
     float lit=1.;
     if(max(abs(view.x),abs(view.y))<.997){
-      vec2 origin=vec2(mod(float(j),6.),floor(float(j)/6.));
-      vec2 atlas=vec2(6.,7.);
       vec2 pixel=(view.xy*.5+.5)/uSkyField.z-.5;
-      vec2 f=fract(pixel),uv=(origin+(floor(pixel)+.5)*uSkyField.z)/atlas;
-      vec2 delta=uSkyField.z/atlas;
+      vec2 f=fract(pixel);
+      ivec2 base=ivec2(j%6,j/6)*tile+ivec2(floor(pixel));
       float eps=uSkyField.z*(.42+1.43*(1.-dotSun));
-      // Filter visibility, never light-space distances. Depth interpolation
-      // across a silhouette invents a floating blocker at an arbitrary depth.
-      lit=mix(mix(domeTap(uv,view.z,eps),domeTap(uv+vec2(delta.x,0.),view.z,eps),f.x),
-        mix(domeTap(uv+vec2(0.,delta.y),view.z,eps),domeTap(uv+delta,view.z,eps),f.x),f.y);
+      if(uDomeStride>1&&uLeaf>0.){
+        float hit=domeDepth(base+ivec2(step(vec2(.5),f)));
+        lit=1.-smoothstep(eps,eps+.0021,(.5-hit)*3.4-view.z);
+      }else{
+        vec4 hit=vec4(domeDepth(base),domeDepth(base+ivec2(1,0)),
+          domeDepth(base+ivec2(0,1)),domeDepth(base+ivec2(1)));
+        vec4 vis=1.-smoothstep(eps,eps+.0021,(.5-hit)*3.4-view.z);
+        lit=mix(mix(vis.x,vis.y,f.x),mix(vis.z,vis.w,f.x),f.y);
+      }
     }
     total+=weight;available+=lit*weight;
     toward+=m[2]*(lit*weight);openDome+=m[2]*weight;
@@ -145,6 +153,9 @@ float domeVisibility(vec3 p,vec3 n,out vec3 bent){
 // patches, with source and receiver cosines and a finite support radius.
 vec3 gatherSun(vec3 p,vec3 n){
   if(uReflectiveSun.y<=.001)return vec3(0.);
+  #ifdef CROWN_GRID
+    return cachedReturn(p,n);
+  #else
   if(uBounceGrid.w>1.5||(uBounceGrid.w>.5&&uLeaf>0.))return cachedReturn(p,n);
   vec3 q=(p-uSkyOrigin)*uSunAxes;
   vec3 normalSun=n*uSunAxes;
@@ -189,6 +200,7 @@ vec3 gatherSun(vec3 p,vec3 n){
     energy+=info.rgb*info.rgb*angle*sourceLight*(1.-smoothstep(.57,1.54,len/radius))*cosA*cosB;
   }
   return uDaySun*min(energy,vec3(.39))*uReflectiveSun.y;
+  #endif
 }
 `;
 export const receiverGLSL=`

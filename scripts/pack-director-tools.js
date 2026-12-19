@@ -11,15 +11,16 @@ const {version,license,author}=JSON.parse(await readFile(input('package.json'),'
 await mkdir(path.dirname(dest),{recursive:true});
 await mkdir(dest); // explicit new destination only
 const entries=[
-  'LICENSE','docs/releases/v1.9.0-local.md','docs/DAYLIGHT.md','docs/LANDFORMS.md','docs/MODELING.md','docs/PRODUCTION.md','docs/TOUCH_AND_OPTICS.md','docs/FORM_FORGE.md','THIRD_PARTY_NOTICES.md','docs/AI_AUTOMATION.md','docs/STUDIO_WORKFLOW.md',
+  'LICENSE','docs/MOTION.md','docs/releases/v1.13.0.md','docs/releases/v1.9.0-local.md','docs/DAYLIGHT.md','docs/LANDFORMS.md','docs/MODELING.md','docs/PRODUCTION.md','docs/TOUCH_AND_OPTICS.md','docs/FORM_FORGE.md','THIRD_PARTY_NOTICES.md','docs/AI_AUTOMATION.md','docs/STUDIO_WORKFLOW.md',
   '.agents/skills/particle-studio-director/SKILL.md','.agents/skills/particle-studio-director/agents/openai.yaml',
   'automation/reel.js','automation/look.js','automation/blend-scene.js','automation/blend-light.js','electron/blend-static.py','electron/blend-light.py','automation/cli.js','automation/client.js','automation/director.js','automation/shot-runner.js',
   'automation/parts.js','src/core/scene-parts.js',
+  'automation/files.js','automation/motion.js','automation/motion-source.js','src/core/mmd-format.js','src/core/motion-package.js',
   'src/core/day-fit.js','src/core/light-study.js','src/core/frame-survey.js','src/core/field-noise.js','src/core/weathering.js','src/core/cladding.js','src/core/landform.js','src/core/elevation.js','src/core/placement.js','src/core/legacy-scenes.js','src/core/world-layers.js','src/core/draft-tools.js',
   'src/core/reel.js','src/core/studio-session.js','src/core/shot-moments.js',
   'src/core/effect-transfer.js','src/core/free-look-fields.js','src/core/operator-graph.js','src/core/particle-simulation-modifiers.js',
   'src/core/gesture-authoring.js','src/core/live-composite-graph.js','src/core/live-composite-tracking.js','src/core/water-gesture.js',
-  'src/core/studio-automation.js','src/core/modeling-recipe.js','src/core/scene-motion.js',
+  'src/core/studio-automation.js','src/core/modeling-recipe.js','src/core/pose-keys.js','src/core/rig-motion.js','src/core/scene-motion.js',
   'src/core/form-tools.js','src/core/scene-look.js','src/core/surface-response.js','src/core/grain-history.js','src/core/shot-curves.js','src/core/light-cache.js','src/core/graphic.js','src/core/assembly-kit.js','src/core/profile-path.js','src/core/vector-import.js',
   'src/core/studio-capabilities.js','src/core/scene-links.js','src/core/shot-director.js','src/core/shot-composition.js','src/core/studio-transport.js','src/core/live-composite-timeline.js',
   ...(process.argv.includes('--no-examples')?[]:(await readdir(input('examples/forge'))).filter(name=>/^[\w-]+\.(json|pmskit|svg)$/.test(name)).map(name=>'examples/forge/'+name)),
@@ -31,7 +32,7 @@ for (const name of entries) {
 }
 await writeFile(out('package.json'),JSON.stringify({
   name:'particle-studio-director-tools',type:'module',private:true,version,license,author,
-  scripts:{parts:'node automation/parts.js',look:'node automation/look.js',reel:'node automation/reel.js',blend:'node automation/blend-scene.js','blend:light':'node automation/blend-light.js',shot:'node automation/director.js',cli:'node automation/cli.js',mcp:'node automation/mcp-server.js'}
+  scripts:{motion:'node automation/motion.js',parts:'node automation/parts.js',look:'node automation/look.js',reel:'node automation/reel.js',blend:'node automation/blend-scene.js','blend:light':'node automation/blend-light.js',shot:'node automation/director.js',cli:'node automation/cli.js',mcp:'node automation/mcp-server.js'}
 },null,2)+'\n');
 const bundle=await rolldown({
   input:input('automation/mcp-server.js'),platform:'node',

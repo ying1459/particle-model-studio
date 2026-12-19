@@ -18,7 +18,7 @@ export const volumeDensity=`
   uniform mat4 uVolumes[${VOLUME_LIMIT}];
   uniform vec4 uParams[${VOLUME_LIMIT}],uMedia[${VOLUME_LIMIT}],uFogColor[${VOLUME_LIMIT}];
   uniform int uCount;
-  vec4 noise3(vec3 p){return texture(uTurbulence,(p+.5)/48.);}
+  vec4 noise3(vec3 p){return textureLod(uTurbulence,(p+.5)/48.,0.);}
   float cloud(vec3 p,vec3 local,vec4 prm,vec4 media,float detail){
     float shell=1.-dot(local,local);
     if(shell<.0)return 0.;

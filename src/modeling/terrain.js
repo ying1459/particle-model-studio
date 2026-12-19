@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrainSampler } from '../core/elevation.js';
 import { pigmentGLSL,pigmentLattice } from './pigment-lattice.js';
+import {detailSurface,meadowField} from './ground-surface.js';
 import { registerElevation } from './lake-window.js';
 import { buildCover } from './land-cover.js';
 
@@ -76,7 +77,7 @@ const texturize=`
   relief+=min(2.,1./uBedding.w)*cliff*(.036*(fold-.5)-.025*split)*uRock.y*(1.-frost);
 `;
 
-function surface(t){
+function surface(t,sward){
   const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.93,side:THREE.DoubleSide});
   mat.name='Elevation • strata';
   mat.shadowSide=THREE.DoubleSide;
@@ -100,6 +101,7 @@ function surface(t){
       .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\nnormal=lmNormal(normal,-vViewPosition,relief);')
       .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance+=frost*diffuseColor.rgb*vec3(.08,.12,.17);');
   };
+  detailSurface(mat,t,'soil',sward);
   return mat;
 }
 
@@ -118,6 +120,30 @@ function ambient(heights,nx,nz,sx,sz){
     return Math.min(1,Math.max(-1,pocket*.29));
   };
 }
+// Use the exact survey vertices, normals, tints and path masks for a
+// coarser interactive grid. The original heightfield still owns snapping,
+// picking, collision, the sky atlas and every offline pass.
+const lowGrids=new WeakMap();
+export const previewTerrain=geometry=>lowGrids.get(geometry);
+export function simplifyGrid(geo,nx,nz){
+  if(nx*nz<48000)return;
+  const dx=2,dz=2,stride=nx+1;
+  const faces=new geo.index.array.constructor(Math.ceil(nx/dx)*Math.ceil(nz/dz)*6);
+  let k=0;
+  for(let z=0;z<nz;z+=dz)for(let x=0;x<nx;x+=dx){
+    const a=z*stride+x,b=Math.min(z+dz,nz)*stride+x,d=Math.min(dx,nx-x);
+    faces[k++]=a;faces[k++]=b;faces[k++]=a+d;
+    faces[k++]=a+d;faces[k++]=b;faces[k++]=b+d;
+  }
+  const grid=new THREE.BufferGeometry();
+  for(const [id,attr] of Object.entries(geo.attributes))grid.setAttribute(id,attr);
+  grid.setIndex(new THREE.BufferAttribute(faces,1));
+  grid.boundingSphere=geo.boundingSphere;grid.boundingBox=geo.boundingBox;
+  lowGrids.set(geo,grid);
+  geo.addEventListener('dispose',()=>grid.dispose());
+  return grid;
+}
+
 export function buildTerrain(o,parent,dispose){
   const t=o.terrain, sampler=terrainSampler(o);
   const {nx,nz,point,X,Z,paths}=sampler;
@@ -154,7 +180,12 @@ export function buildTerrain(o,parent,dispose){
   geo.setAttribute('cavity',new THREE.BufferAttribute(cavity,3));
   geo.setIndex(new THREE.BufferAttribute(indices,1));
   geo.computeVertexNormals();geo.computeBoundingBox();geo.computeBoundingSphere();
-  const mesh=new THREE.Mesh(geo,surface(t));
+  const roots=t.microDetail>0?new THREE.BufferAttribute(new Float32Array(count),1):null;
+  if(roots)geo.setAttribute('grassRoots',roots);
+  simplifyGrid(geo,nx,nz);
+  const rooted=layers=>!!roots&&layers.some(l=>l.kind==='meadow');
+  let sward=rooted(t.layers);
+  const mesh=new THREE.Mesh(geo,surface(t,sward));
   mesh.name=o.name+' · 高程面';
   registerElevation(mesh,heights,nx,nz,o.shape,t.length);
   mesh.castShadow=mesh.receiveShadow=true;
@@ -182,6 +213,16 @@ export function buildTerrain(o,parent,dispose){
     }
     for(const {group} of pending)dispose(group);
     for(const {group} of next)parent.add(group);
+    const planted=rooted(layers);
+    if(sward!==planted){
+      sward=planted;
+      mesh.material.dispose();
+      mesh.material=surface(t,sward);
+    }
+    if(sward){
+      meadowField(next.map(e=>e.group),nx,nz,o.shape,t.length,roots.array);
+      roots.needsUpdate=true;
+    }
     entries=next;last=signature;
     report.layers=entries.map(e=>e.metric);
     report.placed=report.layers.reduce((s,l)=>s+l.placed,0);
@@ -189,8 +230,8 @@ export function buildTerrain(o,parent,dispose){
     return true;
   }
   sync(t.layers);
-  return (time,recipe,_motion,current)=>{
+  return (time,recipe,_motion,current,continuous)=>{
     wind.value.set(time,recipe.wind);
-    return sync(current.terrain.layers);
+    return !continuous&&sync(current.terrain.layers);
   };
 }

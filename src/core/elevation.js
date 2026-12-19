@@ -1,6 +1,6 @@
 import { fields, list, num } from './form-tools.js';
 import { weatheredSurface } from './weathering.js';
-import { landSteps, LAND_LIMITS, normalizeLand, landBudget, COVER_COST } from './landform.js';
+import { changeCoverKind, landSteps, LAND_LIMITS, normalizeLand, landBudget, COVER_COST } from './landform.js';
 
 export const saturate=x=>Math.max(0,Math.min(1,x));
 const tau=Math.PI*2;
@@ -59,8 +59,12 @@ export function landChanges(input,width){
         target.push(values);
       }else{
         if(hits.length!==1)throw Error('地形差量需要唯一匹配：'+token);
-        if(op==='edit')Object.assign(hits[0],values);
-        else if(op==='remove'&&Object.keys(values).length===1)target.splice(target.indexOf(hits[0]),1);
+        if(op==='edit'){
+          // Drop obsolete branch-only parameters, never unknown fields in
+          // the incoming patch: those are still checked by normalizeLand.
+          const prior=target===result.layers&&Object.hasOwn(values,'kind')?changeCoverKind(hits[0],values.kind):hits[0];
+          target[target.indexOf(hits[0])]=Object.assign(prior,values);
+        }else if(op==='remove'&&Object.keys(values).length===1)target.splice(target.indexOf(hits[0]),1);
         else throw Error('无效的地形差量。删除时只传标识和 op。');
       }
     }

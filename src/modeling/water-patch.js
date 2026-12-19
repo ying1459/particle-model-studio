@@ -238,7 +238,7 @@ export function createWaterMirrors(scene) {
     while(submerged.length>hidden.length)submerged.pop().dispose();
     while(targets.length>levels.size)targets.pop().dispose();
     try {
-      shorePass?.();
+      shorePass?.(levels.size===0);
       let index=0,subIndex=0,wetTexture;
       for(const o of model.objects){
         const part=parts.get(o.id);

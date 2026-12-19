@@ -1,6 +1,8 @@
 # AI 控制：CLI 与 MCP
 
-1.9.0 提供 20 个操作（含 1.0.24 的 11 个原操作）。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+1.11.0 提供 20 个操作（含 1.0.24 的 11 个原操作）。桌面应用、CLI、MCP 共用同一份参数契约；不是模拟鼠标点击，也不开放任意 JavaScript / shell 执行。
+
+**角色动作**：[本地 PMX / VMD 打包](MOTION.md)使用 `node automation/motion.js model.pmx action.vmd music.wav --out motion.pms`。再对工程使用 `--project`、`--render` 或在桌面打开。此离线封装不增加 MCP 方法，也不会让实时接口读取任意外部贴图。
 
 ## 地形与场景构建
 
@@ -83,7 +85,7 @@ CLI 命令使用连字符；MCP 工具使用 `studio_` 前缀和下划线。
 | `set-camera` / `set_camera` | 修改镜头姿态与可选焦距 | `position`, `target`, `focalLength` |
 | `undo` / `redo` | 按活动工作区撤销、重做（也包括人工 UI 编辑） | 无 |
 | `scene-catalog` / `scene_catalog` | 工作面绘制、表面摆放、图层、参数范围、自动机位 | 无 |
-| `scene-read` / `scene_read` | 读取建模配方、帧、revision、GLB 片段、警告，不含素材字节 | 可选 survey（地形 XZ 查询）、probe（画幅定位） |
+| `scene-read` / `scene_read` | 读取建模配方、帧、revision、GLB / PMX 片段、警告，不含素材字节 | 可选 survey（地形 XZ 查询）、probe（画幅定位） |
 | `scene-apply` / `scene_apply` | 一次应用差量，或只校验 | blank 或 template、look、set、world、dayFit、draw、place、unpack、curves、objects、components、fixtures、volumes、remove、removeComponents、removeFixtures、select、camera 或 compose、retime、frame、revision、dryRun |
 | `scene-import` / `scene_import` | 添加自包含 GLB，返回角色 ID 与动画片段 | 绝对 path、id、position、height、revision |
 | `scene-preview` / `scene_preview` | 实际机位或单件近景 PNG；返回投影边界和提示 | frames（1–9 项）、subject、looks（同一帧 2–9 组）、audit、width、height、outputPath、overwrite、revision |

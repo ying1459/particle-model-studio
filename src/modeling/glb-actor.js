@@ -1,5 +1,16 @@
+import {textureSide} from './texture-device.js';
+import {mapDimensions} from '../core/texture-budget.js';
+import { streamedRig } from '../core/modeling-recipe.js';
+import { restoreInfluences,bindInfluences } from './extra-influences.js';
+import { mappingSummary } from './retarget.js';
+import {poseInputs} from './rig-ground.js';
+import { attachStrain } from './skin-strain.js';
+import { glbRig,glbPose } from './glb-pose.js';
+import { isMotionData } from '../core/motion-package.js';
 import { noiseField,saturate } from '../core/elevation.js';
 import * as THREE from 'three';
+import {sharePalettes} from './skin-palette.js';
+import {bindMorphSpan,constantShapes} from './morph-span.js';
 import { finishImportedMesh } from './mesh-finish.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -8,8 +19,8 @@ export const GLB_LIMIT=32*1024*1024;
 
 // This editor accepts self-contained GLB only. Never let a model or a project
 // supply external texture paths for the renderer to resolve.
-export function inspectGlb(bytes) {
-  if(!(bytes instanceof ArrayBuffer)||bytes.byteLength>GLB_LIMIT||bytes.byteLength<28)throw Error('请选择 32 MiB 以内的独立 GLB。');
+export function inspectGlb(bytes,limit=GLB_LIMIT) {
+  if(!(bytes instanceof ArrayBuffer)||bytes.byteLength>limit||bytes.byteLength<28)throw Error('请选择 32 MiB 以内的独立 GLB。');
   const view=new DataView(bytes);
   if(view.getUint32(0,true)!==0x46546c67||view.getUint32(4,true)!==2||view.getUint32(8,true)!==bytes.byteLength||
       view.getUint32(16,true)!==0x4e4f534a)throw Error('请选择有效的 glTF 2.0 二进制文件。');
@@ -38,9 +49,24 @@ export async function describeModelFile(file) {
 }
 
 export async function loadActor(descriptor) {
-  if (!descriptor.dataUrl?.startsWith('data:model/gltf-binary;base64,'))throw Error('缺少可内嵌的 GLB 数据。');
-  const bytes=await (await fetch(descriptor.dataUrl)).arrayBuffer();
-  inspectGlb(bytes);
+  if(isMotionData(descriptor.dataUrl)){
+    const {loadMotionActor}=await import('./mmd-actor.js');
+    return loadMotionActor(descriptor);
+  }
+  const stream=streamedRig(descriptor.dataUrl);
+  if(!stream&&!descriptor.dataUrl?.startsWith('data:model/gltf-binary;base64,'))throw Error('缺少可内嵌的 GLB 数据。');
+  if(stream&&!globalThis.window?.electronAPI?.modelRigURL)throw Error('请在桌面版打开大型绑定工程。');
+  const url=stream?await window.electronAPI.modelRigURL(descriptor.dataUrl):descriptor.dataUrl;
+  const response=await fetch(url);if(!response.ok)throw Error('读取角色数据失败。');
+  const bytes=await response.arrayBuffer();
+  const description=inspectGlb(bytes,stream?384*1024**2:GLB_LIMIT);
+  const maxSide=textureSide(),bin=28+new DataView(bytes).getUint32(12,true);
+  for(const image of description.images||[]){
+    const view=description.bufferViews?.[image.bufferView];
+    if(!view||view.buffer!==0)continue;
+    const size=mapDimensions(new Uint8Array(bytes,bin+(view.byteOffset||0),view.byteLength));
+    if(size&&Math.max(...size)>maxSide)throw Error('GLB 贴图 '+size.join(' × ')+' 超过当前设备的单边上限 '+maxSide+'，未缩小贴图。');
+  }
   const manager=new THREE.LoadingManager();
   manager.setURLModifier(url=>{
     if(url.startsWith('blob:')||url.startsWith('data:image/'))return url;
@@ -48,7 +74,12 @@ export async function loadActor(descriptor) {
   });
   const gltf=await new GLTFLoader(manager).parseAsync(bytes,'');
   gltf.scene.updateMatrixWorld(true);
-  const box=new THREE.Box3().setFromObject(gltf.scene,true);
+  const influences=restoreInfluences(gltf,description,bytes);
+  // A stage or backdrop in the same file is still rendered but does not
+  // determine the scale or pivot of the bound character.
+  let box=new THREE.Box3();
+  gltf.scene.traverseVisible(node=>{if(node.isSkinnedMesh)box.expandByObject(node,true);});
+  if(box.isEmpty())box.setFromObject(gltf.scene,true);
   const height=box.max.y-box.min.y;
   if(!Number.isFinite(height)||height<1e-6)throw Error('GLB 没有可见高度。');
   const midpoint=box.getCenter(new THREE.Vector3());
@@ -56,10 +87,23 @@ export async function loadActor(descriptor) {
   const clips=gltf.animations.map((c,index)=>({index,name:(c.name||'动作 '+(index+1)).slice(0,80),duration:c.duration}));
   let deformed=false;
   gltf.scene.traverse(o=>{if(o.isSkinnedMesh||o.morphTargetInfluences?.length)deformed=true;});
-  return { gltf, height, pivot, clips, deformed, id:descriptor.id, name:descriptor.name, dataUrl:descriptor.dataUrl };
+  const meta=description.asset?.extras?.studioRig;
+  const links=meta?.version===1&&Array.isArray(meta.bindings)?meta.bindings.slice(0,8192)
+    .filter(b=>b&&typeof b.owner==='string'&&typeof b.driver==='string'&&['socket','bend'].includes(b.kind)):[];
+  const binding=deformed?glbRig(gltf.scene,height,pivot,links):null;
+  const mapTake=binding?t=>mappingSummary(binding.model,binding.rig,t):null;
+  const pieces=new Map();
+  gltf.scene.traverse(node=>{if(node.isSkinnedMesh)pieces.set(node.geometry,node);});
+  const rigInfo=binding&&{kind:'glb',joints:binding.model.bones.filter(b=>b.joint).length,skins:description.skins?.length||0,
+    meshes:description.meshes.length,skinned:description.nodes.filter(n=>n.skin!=null&&n.mesh!=null).length,
+    images:description.images?.length||0,shapes:description.meshes.reduce((sum,m)=>sum+(m.primitives[0]?.targets?.length||0),0),
+    influences,sockets:binding.sockets.length,followers:binding.followers.length,
+    twist:binding.followers.filter(link=>link.twist!=null).length};
+  return { gltf, height, pivot, clips, deformed, binding,pieces,rigInfo,contacts:!!binding,rig:binding?.rig,mapTake,influences,id:descriptor.id, name:descriptor.name, dataUrl:descriptor.dataUrl };
 }
 
 export function releaseActor(asset) {
+  if(asset.dispose)return asset.dispose();
   const resources=new Set();
   asset.gltf.scene.traverse(node=>{
     if(node.geometry)resources.add(node.geometry);
@@ -98,7 +142,7 @@ function placedClip(clip,removeTravel) {
 // attach a viewport's shader uniforms to the library or another document.
 // Copy material state once per actor, while maps and meshes stay shared.
 export function isolateActorLight(part){
-  if(part.lightingMaterials)return;
+  if(part.lightingMaterials||part.asset?.mmd)return;
   const local=new Map();
   function material(m){
     if(!m?.isMeshStandardMaterial)return m;
@@ -106,7 +150,7 @@ export function isolateActorLight(part){
     return local.get(m);
   }
   part.group.traverse(node=>{
-    if(!node.isMesh||node.userData.studioModified||node.userData.mediumCard)return;
+    if(!node.isMesh||node.userData.studioModified||node.userData.studioRigMaterial||node.userData.mediumCard)return;
     node.material=Array.isArray(node.material)?node.material.map(material):material(node.material);
   });
   part.lightingMaterials=[...local.values()];
@@ -114,34 +158,75 @@ export function isolateActorLight(part){
 
 export function buildAsset(o,parent,asset) {
   if(!asset)throw Error('请先载入 GLB 部件。');
-  const root=cloneSkeleton(asset.gltf.scene);
   const center=new THREE.Group();
   const ratio=o.shape/asset.height;
   center.scale.setScalar(ratio);
   center.position.fromArray(asset.pivot).multiplyScalar(-ratio);
-  center.add(root);
   parent.add(center);
-  const sheets=[];
+  if(asset.mmd)return asset.mmd.instantiate(o,center);
+  const root=cloneSkeleton(asset.gltf.scene);
+  sharePalettes(root);
+  center.add(root);
+  const sheets=[],protectedMeshes=[];
+  const take=o.take&&!o.take.off?o.take:null;
+  const clip=take?null:asset.gltf.animations[o.clip];
+  const animatedShapes=clip?.tracks.some(track=>track.name.includes('.morphTargetInfluences'));
   root.traverse(node=>{ if(node.isMesh) {
     finishImportedMesh(node,o.sculpt,ratio);
     if(node.userData.mediumCard){sheets.push(node.material);return;}
+    // Only the source glTF vertex path (including our matching skin/strain
+    // depth hooks) is eligible for the camera pre-pass. Sculpted and
+    // procedural replacements may have their own deformation or cut-outs.
+    if(!node.userData.studioModified)node.userData.studioAsset=true;
     const materials=Array.isArray(node.material)?node.material:[node.material];
     // A transparent window/surface is not an opaque blocker in the depth
     // pass. Keep actual masked foliage casting its cut-out silhouette.
     node.receiveShadow=true;
     node.castShadow=materials.some(m=>m.alphaTest>0||(!m.transparent&&!m.transmission));
-    if(node.isSkinnedMesh)node.frustumCulled=false;
+    if(node.isSkinnedMesh){
+      node.frustumCulled=false;bindInfluences(node);
+      if(take&&asset.binding){
+        const solve=attachStrain(node,asset.pieces.get(node.geometry),asset.height);
+        if(solve)protectedMeshes.push(solve);
+      }
+    }
+    if(!animatedShapes&&!node.isInstancedMesh&&!node.userData.studioModified&&node.geometry.morphTargetsRelative)
+      constantShapes(node);
+    else bindMorphSpan(node);
   }});
-  const clip=asset.gltf.animations[o.clip];
   const drift=seconds=>{for(const m of sheets)m.uniforms.uTime.value=seconds;};
-  if(!clip||clip.duration<=0)return sheets.length?drift:undefined;
-  const mixer=new THREE.AnimationMixer(root);
-  const action=mixer.clipAction(placedClip(clip,o.inPlace));
-  action.play();
-  return (seconds,recipe,pose)=>{
-    const phase=pose&&o.stride>0&&o.motion ? pose.distance/o.stride*clip.duration : seconds*recipe.pace;
-    drift(seconds);mixer.setTime((phase*o.rate)%clip.duration);
+  const edit=asset.binding&&glbPose(root,center,asset.binding,take);
+  const mixer=clip?.duration>0?new THREE.AnimationMixer(root):null;
+  if(!mixer&&!edit)return sheets.length?drift:undefined;
+  if(mixer)mixer.clipAction(placedClip(clip,o.inPlace)).play();
+  const samePose=poseInputs();
+  let sampleTime=0,frames=0;
+  const update=(seconds,recipe,pose,current=o,continuous,frame)=>{
+    const duration=take?take.frames/take.fps:clip?.duration;
+    const clock=duration&&pose&&current.stride>0&&current.motion?pose.distance/current.stride*duration:seconds*recipe.pace;
+    const phase=duration?clock*current.rate%duration:seconds;
+    if(samePose(current,recipe,pose,seconds,phase))return;
+    edit?.reset();
+    if(mixer)mixer.setTime(phase);
+    sampleTime=take?phase:mixer?.time??seconds;
+    edit?.apply(current,recipe,seconds,pose,!!mixer,take?sampleTime:0);
+    if(protectedMeshes.length){
+      const active=current.contacts!==false;
+      if(active){center.updateWorldMatrix(true,false);root.updateMatrixWorld(true);}
+      for(const solver of protectedMeshes)solver.update(active,frame);
+    }
+    frames++;drift(seconds);
+    // The strain pass has already propagated the current transforms
+    // through the complete skin hierarchy. A steady shot can reuse them.
+    return protectedMeshes.length>0&&current.contacts!==false;
   };
+  if(edit){
+    update.handles=edit.handles;
+    const mapped=take?asset.mapTake(take):null;
+    update.rigStats=()=>({...asset.rigInfo,time:sampleTime,frames,mapped,
+      strainVertices:protectedMeshes.reduce((n,m)=>n+m.count(),0)});
+  }
+  return update;
 }
 
 // Portable GLB does not execute the landscape shader. Retain the slope,
@@ -165,7 +250,7 @@ export function landPigment(source,t){
     sample.multiplyScalar(cavity.getX(i)*(1+t.grain*grit*.26*(1-.75*cover)));
     color.setXYZ(i,saturate(sample.r),saturate(sample.g),saturate(sample.b));
   }
-  mesh.deleteAttribute('cavity');
+  mesh.deleteAttribute('cavity');mesh.deleteAttribute('grassRoots');
   return mesh;
 }
 
@@ -240,6 +325,8 @@ export function bakeActor(source,prepare,imported=false) {
       geometry.setAttribute('position',new THREE.BufferAttribute(vertices,3));
       geometry.morphAttributes={};
       geometry.deleteAttribute('skinIndex');geometry.deleteAttribute('skinWeight');
+      for(const k of ['pmsPivot','pmsLeft','pmsRight','pmsContactDelta','pmsStrain',...Object.keys(geometry.attributes)
+        .filter(n=>/^(joints|weights)_\d+$/.test(n))])geometry.deleteAttribute(k);
       geometry.computeVertexNormals();geometry.computeBoundingBox();geometry.computeBoundingSphere();
     }
     // Expand the instance transforms as ordinary nodes referencing a shared

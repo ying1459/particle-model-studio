@@ -14,6 +14,9 @@ import { DataTexture,MeshStandardMaterial,Box3,BoxGeometry,BufferAttribute,Group
 import { shareStaticStreams,orderImageViews } from '../src/modeling/glb-streams.js';
 import { waterWindow,applyMirrorWindow,registerElevation } from '../src/modeling/lake-window.js';
 import { coverBuckets,cullCoverBatch } from '../src/modeling/land-cover.js';
+import { coverEnvelope,coverWindow,insideIndices } from '../src/modeling/cover-window.js';
+import { solidVisibility } from '../src/modeling/solid-visibility.js';
+import { BufferGeometry,Color,Matrix4,Scene } from 'three';
 import { clipWater,waterCamera,waterSheets } from '../src/modeling/lake-radiance.js';
 import { sampleEntrance } from '../src/modeling/entrance-pupil.js';
 import { makeModelObject, blankModel, normalizeModelingRecipe,shutterSamples } from '../src/core/modeling-recipe.js';
@@ -366,6 +369,77 @@ test('a batch outside a mirror can still appear on screen and cast shadows into 
   light.lookAt(0,0,-6);light.updateMatrixWorld(true);
   mesh.onBeforeRender(null,null,light);assert.equal(mesh.count,5);
   mesh.onAfterRender();mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();
+});
+
+test('fixed-camera lists preserve visible instance order and tint, displacement margins and the source buffers',()=>{
+  const camera=new PerspectiveCamera(90,1,.1,50),matrix=new Matrix4();
+  camera.updateMatrixWorld(true);
+  const clip=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  const mesh=new InstancedMesh(new BoxGeometry(.2,2,.2),new MeshBasicMaterial(),5);
+  for(const [i,x] of [-9,1,-15,5.35,0].entries()){
+    mesh.setMatrixAt(i,matrix.makeTranslation(x,0,-5));
+    mesh.setColorAt(i,new Color(i/5,0,0));
+  }
+  mesh.updateMatrixWorld(true);mesh.computeBoundingBox();
+  coverEnvelope(mesh,0);
+  assert.deepEqual(insideIndices(mesh,clip),[1,4]);
+  coverEnvelope(mesh,.15); // tips reach back into the frame
+  assert.deepEqual(insideIndices(mesh,clip),[1,3,4]);
+  const marker={geometry:new BufferGeometry()};
+  const panel=coverWindow(marker),poses=mesh.instanceMatrix,tints=mesh.instanceColor;
+  panel.begin(camera);panel.apply(mesh);panel.end();
+  panel.begin(camera);panel.apply(mesh);
+  assert.equal(mesh.count,5,'not yet uploaded');
+  panel.end();
+  for(const a of Object.values(marker.geometry.attributes))a.onUploadCallback();
+  panel.begin(camera);panel.apply(mesh);
+  assert.equal(mesh.count,3);
+  assert.equal(mesh.instanceMatrix.array[12],1);
+  assert.equal(mesh.instanceColor.array[3],tints.array[9]);
+  panel.end();
+  assert.equal(mesh.count,5);assert.equal(mesh.instanceMatrix,poses);assert.equal(mesh.instanceColor,tints);
+  camera.position.x=20;camera.updateMatrixWorld(true);
+  panel.begin(camera);panel.apply(mesh);assert.equal(mesh.count,5);panel.end();
+  panel.dispose();mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();
+});
+
+test('instanced depth is read-only only for fully covered draws and restored even on failure',()=>{
+  const scene=new Scene(),camera=new PerspectiveCamera(),geo=new BoxGeometry(1,1,1);
+  const cover=new InstancedMesh(geo,new MeshStandardMaterial(),2);
+  cover.userData.groundCover=true;
+  const land=new Mesh(geo,new MeshStandardMaterial());land.userData.landMaterial=true;
+  const shared=new Mesh(geo,cover.material);
+  const skipped=new InstancedMesh(geo,new MeshStandardMaterial({alphaToCoverage:true}),2);
+  skipped.userData.groundCover=true;
+  const entry=object=>({object,material:object.material,geometry:geo});
+  const list={opaque:[cover,land,skipped].map(entry),transmissive:[]};
+  const target={},seen=[],pass=solidVisibility(scene);
+  const marker=scene.children[0].children[0];
+  const renderer={
+    getRenderTarget:()=>target,renderLists:{get:()=>list},info:{render:{triangles:0}},
+    renderBufferDirect:(_cam,_scene,_geo,depth,object)=>{
+      assert.equal(depth.colorWrite,false);assert.equal(depth.depthWrite,true);
+      seen.push([object.id,depth.polygonOffset]);renderer.info.render.triangles++;
+    }
+  };
+  const run=()=>{
+    seen.length=0;pass.begin(camera,target,true);marker.onBeforeRender(renderer,scene,camera);
+  };
+  run();
+  assert.deepEqual(seen,[[cover.id,false],[land.id,true]]);
+  assert.equal(cover.material.depthWrite,false);assert.equal(land.material.depthWrite,true);
+  assert.equal(skipped.material.depthWrite,true);
+  assert.equal(pass.end(),2);assert.equal(cover.material.depthWrite,true);
+  list.opaque.push(entry(shared));
+  run();assert.equal(cover.material.depthWrite,true);pass.end();
+  list.opaque.pop();
+  list.transmissive.push(entry(land));run();assert.equal(seen.length,0);pass.end();
+  list.transmissive.length=0;
+  land.onBeforeRender=()=>{throw Error('cancelled draw');};
+  assert.throws(()=>{try{run();}finally{pass.end();}},/cancelled draw/);
+  assert.equal(cover.material.depthWrite,true);assert.equal(land.material.depthWrite,true);
+  pass.dispose();geo.dispose();cover.dispose();skipped.dispose();
+  for(const m of [cover,land,skipped])m.material.dispose();
 });
 
 test('an oblique mirror rejects submerged triangles without breaking the lens shift or above-water projection',()=>{

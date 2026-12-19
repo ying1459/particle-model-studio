@@ -82,7 +82,7 @@ export function createDayField(renderer){
     uSkyField:{value:new THREE.Vector4()},uReflectiveSun:{value:new THREE.Vector4()},
     uDayDepth:{value:null},uDayAlbedo:{value:null},uBarrier:{value:new THREE.Vector3()},uBounceGrid:{value:new THREE.Vector4()},uDaySun:{value:new THREE.Color()},
     uFilmPhase:{value:0},uClimate:{value:new THREE.Vector4()},uBedLevel:{value:-10000},
-    uDayWeather:{value:null},uWeatherBanks:{value:new THREE.Vector4()},
+    uCloudSlide:{value:new THREE.Vector2()},uDayWeather:{value:null},uWeatherBanks:{value:new THREE.Vector4()},
     uSkyBend:{value:0},uDayControls:{value:new THREE.Vector4()}
   };
   const weather=createCloudShadow(renderer,U);
@@ -156,7 +156,7 @@ export function createDayField(renderer){
       capture.children.push(...staticParts);
       for(const group of staticParts)group.traverseVisible(node=>{
         if(!node.isMesh||node.isSkinnedMesh||node.userData.helper||node.userData.mediumCard||
-           ['blade','bloom','reed'].includes(node.userData.coverKind)){
+           ['blade','meadow','bloom','reed'].includes(node.userData.coverKind)){
           if(node.isMesh||node.isSprite||node.isLine||node.isPoints){hidden.push(node);node.visible=false;}
           return;
         }
@@ -221,7 +221,7 @@ export function createDayField(renderer){
     const origin=m.probe||[0,0,0];
     const steady=m.objects.filter(o=>o.visible&&!o.motion&&!o.sim&&!o.buoy&&!o.surface&&!o.touch?.enabled&&
       !['walker','sailboat','skiff','lamp'].includes(o.type)&&
-      !(o.type==='asset'&&parts.get(o.id)?.asset?.gltf.animations[o.clip]));
+      !(o.type==='asset'&&parts.get(o.id)?.asset?.clips[o.clip]));
     const roots=steady.map(o=>parts.get(o.id).group);
     const signature=JSON.stringify([m.skySamples,near,far,origin,steady.map((o,i)=>[roots[i].uuid,o.position,o.rotation,o.scale,o.terrain?.layers])]);
     if((stamp!==signature||sunKey!==sun||climateEnabled(m)&&!exposed||needsBlockers(m)&&!packed)&&!defer){
@@ -248,9 +248,9 @@ export function createDayField(renderer){
     if(m.cloudCast>0&&m.clouds>.015&&['weather','atmosphere'].includes(layers.sky)||
       m.mistCast>0&&m.volumes?.some(v=>v.enabled&&v.density>0))weather.queue();
   }
-  return {uniforms:U,queue,update,weather(m,world,time,ambient,live){
+  return {uniforms:U,queue,update,weather(m,world,time,ambient,live,lens,stage){
       U.uBedLevel.value=world.surface==='none'?-10000:world.level;
-      weather.update(m,world,time,ambient,live);
+      weather.update(m,world,time,ambient,live,lens,stage);
     },dispose:reset,
     stats:()=>({active:U.uSkyField.value.w>0,builds,updates,draws,rainMaps,directions:U.uSkyField.value.w,
       grid:indirect.stats(),blockerBuilds,blockerCells:packed?blockers.n:0,weather:weather.stats(),resolution:atlas?[atlas.width,atlas.height]:null})};

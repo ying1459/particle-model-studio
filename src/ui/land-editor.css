@@ -87,6 +87,7 @@ dialog.land-editor input[type=range]::-webkit-slider-thumb{appearance:none;backg
 .mw-terrain {display:grid;gap:7px;margin:10px 0;color:var(--studio-sub)}
 #modelingWorkspace .mw-terrain .studio-button{background:#1d433e;border-color:#386d62;color:#b9efdf}
 .mw-terrain small{font-size:12px}
+.land-editor .le-growth{width:100%;justify-content:center;background:#183630;color:#b9efda;border-color:#397869;margin-bottom:7px}
 .land-editor .le-forecast{display:block;font-size:12px;color:#a4e9d7;border-left:2px solid #62bda1;padding:5px 9px;margin:9px 0;background:#192c2e}
 .land-editor .le-forecast.le-empty{color:#ffd29c;background:#36281c;border-color:#e2a166}
 #modelingWorkspace .mw-land-layers .le-empty small{color:#ffbd75}

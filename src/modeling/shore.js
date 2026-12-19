@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { waterWindow,applyMirrorWindow } from './lake-window.js';
+import {clearMirror} from './mirror-column.js';
 import { clipWater,waterCamera,waterSheets,waterVertex,waterOptics } from './lake-radiance.js';
 import { updateShade } from './weather-shade.js';
 import { outdoorSky } from './day-atmosphere.js';
@@ -220,6 +221,7 @@ const landFragment=common+`
 const lakeFragment=common+waterOptics+`
   uniform sampler2D reflection;
   uniform mat4 mirrorMatrix;
+  uniform bool uTraceLake;
   uniform vec2 resolution;
   void main(){
     vec3 dir=normalize(cameraPosition-positionW);
@@ -259,7 +261,7 @@ const lakeFragment=common+waterOptics+`
     bounce+=texture2D(reflection,sampleUv+vec2(.001,diffusion)).rgb*.22;
     bounce+=texture2D(reflection,sampleUv-vec2(.001,diffusion)).rgb*.22;
     if(uSkyField.w>.5){
-      gl_FragColor=vec4(lakeRadiance(dir,bounce,sampleUv,bend,ripple,longWave,f3),1.);
+      gl_FragColor=vec4(lakeRadiance(dir,bounce,sampleUv,bend,ripple,longWave,f3),uTraceLake?0.:1.);
       return;
     }
     vec3 refl=pow(max(vec3(0.),bounce),vec3(.4545));
@@ -352,8 +354,8 @@ export function createWorldLayers(scene,day) {
   const world=new THREE.Group();
   scene.add(world);
   const uniforms={
-    ...day?.uniforms,
-    uSkyNoise:day?.uniforms.uSkyNoise||{value:null},uCloudPhase:{value:0},
+    ...day?.uniforms,uTraceLake:{value:false},
+    uSkyNoise:day?.uniforms.uSkyNoise||{value:null},uCloudPhase:{value:0},uViewCloudSteps:{value:32},
     uReflectedDepth:{value:null},uReflectedInverse:{value:new THREE.Matrix4()},
     uWeatherShade:{value:new THREE.Vector4()},uWaterFalloff:{value:1},uWaterAir:{value:new THREE.Vector4()},uWaterSky:{value:new THREE.Color()},
     uSkyProbe:{value:0},uSolarSky:{value:new THREE.Vector4()},uCloudLayer:{value:new THREE.Vector4()},
@@ -386,8 +388,21 @@ export function createWorldLayers(scene,day) {
   // Build only requested layers. Enabling a skyline must not allocate a
   // mountain mesh or trigger an extra camera pass for an absent water plane.
   let city,slope,ridgeSeed,citySeed,lastMirror;
+  const cachedMirror=new THREE.Matrix4(),clipMatrix=new THREE.Matrix4(),frustum=new THREE.Frustum();
+  let cacheTime=-Infinity,cacheRect='',hits=0,waterLens,frozen;
+  function movingInMirror(roots){
+    frustum.setFromProjectionMatrix(clipMatrix.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse));
+    for(const root of roots){
+      let hit=false;
+      root.traverseVisible(node=>{
+        if(node.isMesh&&!hit&&frustum.intersectsObject(node))hit=true;
+      });
+      if(hit)return true;
+    }
+    return false;
+  }
   return {
-    reflectionStats:()=>lastMirror,
+    root:world,lake,sky,reflectionStats:()=>lastMirror,
     queue(renderer,camera){
       if(sky.visible)renderer.compile(skyScene,camera);
       if(lake.visible)renderer.compile(lake,camera,scene);
@@ -455,7 +470,10 @@ export function createWorldLayers(scene,day) {
       }else uniforms.sun.value.set(recipe.sunX,recipe.sunY,-1).normalize();
       uniforms.mood.value.set(recipe.atmosphere==='blue'?1:0,recipe.atmosphere==='mist'?1:0);
     },
-    size(width,height,phase=0){uniforms.resolution.value.set(width,height);uniforms.uCloudPhase.value=phase;},
+    size(width,height,phase=0,level=0){
+      uniforms.resolution.value.set(width,height);uniforms.uCloudPhase.value=phase;
+      uniforms.uViewCloudSteps.value=[32,15,12,10][level]||32;
+    },
     captureSky(renderer,probe){
       const time=uniforms.speed.value;
       const shadows=renderer.shadowMap.enabled;
@@ -465,7 +483,9 @@ export function createWorldLayers(scene,day) {
       try{probe.update(renderer,skyScene);}
       finally{renderer.shadowMap.enabled=shadows;uniforms.uSkyProbe.value=0;uniforms.speed.value=time;}
     },
-    reflect(renderer,camera,width,height,parts,live=false) {
+    reflect(renderer,camera,width,height,parts,live=false,stable=null,visibility=null) {
+      const previous=frozen;
+      frozen=null;
       if(!world.visible||!lake.visible) return;
       waterCamera(mirror,camera,lake.position.y);
       const solar=uniforms.uSolarSky.value.w>.5;
@@ -477,26 +497,64 @@ export function createWorldLayers(scene,day) {
       mirrorMatrix.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
       const scale=Math.min(live?.42:.67,1920/Math.max(width,height));
       const w=Math.max(16,Math.round(width*scale)),h=Math.max(16,Math.round(height*scale));
+      const packet=solar&&visibility?.surface;
+      const held=packet&&waterLens?.key===packet.key;
       const occluders=[];
-      if(solar&&parts)for(const part of parts.values()){
+      if(!held&&solar&&parts)for(const part of parts.values()){
         if(part.landscape&&part.group.visible)part.group.traverseVisible(o=>{
           if(o.userData.landMaterial)occluders.push(o);
         });
       }
-      const window=solar?waterWindow(camera,lake.position.y,occluders,uniforms.waves.value,w,h):
+      const window=held?waterLens.window:solar?waterWindow(camera,lake.position.y,occluders,uniforms.waves.value,w,h):
         {x:0,y:0,width:w,height:h};
+      waterLens=packet?{key:packet.key,window}:null;
       lastMirror={width:w,height:h,window,triangles:0};
       // A fully occluded frame may be the first one at a new resolution.
       // Never bind an unattached depth texture as a material sampler: it
       // can be allocated at its old size and break the next framebuffer.
       uniforms.reflection.value=uniforms.uReflectedDepth.value=null;
-      if(!window)return;
+      if(!window){cacheTime=-Infinity;return;}
+      if(!packet&&visibility?.proof.prepare(renderer,camera,visibility.target,occluders,lake,parts,visibility.held)){
+        cacheTime=-Infinity;lastMirror.occluded=true;return;
+      }
+      const narrow=!packet&&visibility?.proof.crop(window,w,h,uniforms.waves.value);
       dst.setSize(w,h);
+      dst.scissorTest=!!narrow;
+      let crop=null;
+      if(narrow){
+        lastMirror.narrow=narrow;
+        dst.scissor.set(narrow.x,narrow.y,narrow.width,narrow.height);
+        crop={width:window.width,height:window.height,scissorTest:true,
+          scissor:new THREE.Vector4(narrow.x-window.x,narrow.y-window.y,narrow.width,narrow.height)};
+      }
       dst.viewport.set(window.x,window.y,window.width,window.height);
+      if(packet){dst.scissorTest=true;dst.scissor.copy(dst.viewport);}
       applyMirrorWindow(mirror,window,dst.width,dst.height);
-      uniforms.resolution.value.set(dst.width,dst.height);
       uniforms.reflection.value=dst.texture;
       uniforms.uReflectedDepth.value=solar?dst.depthTexture:null;
+      // In a paused gesture neither light nor wind advances. A displaced
+      // hand can miss the reflected view but cast a shadow into it. Check
+      // the whole sun column and only the view the water can actually see.
+      const hold=solar&&!packet&&!live&&!skyOnly&&visibility?.hold;
+      const rect=[w,h,window.x,window.y,window.width,window.height,...(crop?crop.scissor.toArray():[])].join('/');
+      if(hold?.domain){
+        hold.sealed=clearMirror(mirror,hold.light,hold,crop);
+        if(hold.sealed&&previous?.key===hold.domain&&previous.rect===rect&&previous.matrix.equals(mirrorMatrix)){
+          frozen=previous;dst.scissorTest=false;
+          lastMirror.sealed=true;lastMirror.hits=++hits;return;
+        }
+      }
+      // At a fixed lens the same narrow, distant reflection often sees
+      // only scenery. Reuse it for at most 100 ms while sub-pixel wind
+      // moves. The water shading, moving casters and any visible animation
+      // still run every frame. Never carry data across cuts or edits.
+      const fixed=stable&&solar&&live&&!skyOnly&&!movingInMirror(stable.movers);
+      if(fixed&&cacheRect===rect&&cachedMirror.equals(mirrorMatrix)&&Math.abs(cacheTime-stable.time)<.1){
+        lastMirror.reused=true;lastMirror.hits=++hits;
+        return;
+      }
+      cacheTime=-Infinity;
+      uniforms.resolution.value.set(dst.width,dst.height);
       lake.visible=false;
       renderer.setRenderTarget(dst);
       const shadows=renderer.shadowMap.enabled;
@@ -505,11 +563,26 @@ export function createWorldLayers(scene,day) {
         skyScene.background=scene.background;dome.visible=sky.visible;
       }
       try {
-        renderer.render(skyOnly?skyScene:scene,mirror);
-        lastMirror.triangles=renderer.info.render.triangles;
+        if(packet&&!skyOnly){
+          lastMirror.triangles=packet.draw(mirror,dst,visibility.mirror);
+          lastMirror.layered=true;
+        }else{
+          if(!skyOnly)visibility?.mirror.begin(mirror,crop);
+          try{renderer.render(skyOnly?skyScene:scene,mirror);}
+          finally{if(!skyOnly)visibility?.mirror.end();}
+          lastMirror.triangles=renderer.info.render.triangles;
+        }
+        if(hold?.sealed){
+          frozen={key:hold.domain,rect,matrix:mirrorMatrix.clone()};
+          lastMirror.sealed=true;
+        }
+        if(fixed){
+          cacheRect=rect;cacheTime=stable.time;cachedMirror.copy(mirrorMatrix);
+          lastMirror.hits=hits;
+        }
       }finally{
         if(skyOnly){skyScene.background=null;dome.visible=true;}
-        renderer.shadowMap.enabled=shadows;
+        renderer.shadowMap.enabled=shadows;dst.scissorTest=false;
         lake.visible=true;renderer.setRenderTarget(null);uniforms.resolution.value.set(width,height);
       }
     },

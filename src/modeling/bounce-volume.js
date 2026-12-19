@@ -112,8 +112,8 @@ export const barrierGLSL=`
   uniform vec3 uBarrier; // strength, cells per axis, row origin
   float occupiedCell(ivec3 p,int n){
     if(any(lessThan(p,ivec3(0)))||any(greaterThanEqual(p,ivec3(n))))return .0;
-    ivec2 texel=p.xy+ivec2((p.z/4)%16,p.z/64)*n+ivec2(0,int(uBarrier.z));
-    return texelFetch(uDayAlbedo,texel,0)[p.z%4];
+    ivec2 texel=p.xy+ivec2((p.z>>2)&15,p.z>>6)*n+ivec2(0,int(uBarrier.z));
+    return texelFetch(uDayAlbedo,texel,0)[p.z&3];
   }
   float returnVisibility(vec3 pos,vec3 delta,vec3 normalA,vec3 normalB){
     if(uBarrier.x<=.001)return 1.;
@@ -127,24 +127,56 @@ export const barrierGLSL=`
     vec3 b=a+ray+.84*normalB;
     a+=.84*normalA;
     vec3 d=b-a;
-    // Traverse boundaries rather than probing a fixed number of evenly
-    // spaced points: a thin divider must not cast a comb of stripes.
+    // Traverse in ray order. In negative directions a boundary belongs
+    // to the cell just BELOW that boundary. Re-evaluating floor(a+d*t)
+    // alone can round back to exactly the same wall hundreds of times
+    // on a grazing ray. Carry the crossed face explicitly, including ties.
     vec3 inc=step(vec3(0.),d);
-    vec3 inv=(2.*inc-1.)/max(abs(d),vec3(.000001));
-    vec3 start=-a*inv,finish=(uBarrier.y-a)*inv;
-    vec3 lo=min(start,finish),hi=max(start,finish);
-    float t=max(1.15/extent,max(max(lo.x,lo.y),lo.z));
+    vec3 sense=2.*inc-1.,origin=a*sense,speed=abs(d);
+    vec3 inv=1./max(speed,vec3(1.e-9));
+    vec3 lo=((inc-1.)*uBarrier.y-origin)*inv;
+    vec3 hi=(inc*uBarrier.y-origin)*inv;
+    float t=max(1.15/extent,max(max(lo.x,lo.y),lo.z))+.00001;
     float end=min(1.-1.15/extent,min(min(hi.x,hi.y),hi.z));
     int n=int(uBarrier.y);
-    for(int i=0;i<384;i++){
-      t+=.00001;
+    vec3 index=floor(origin+speed*t);
+    // Short local paths fit in a few voxels. Walk them front to back,
+    // issuing two reads independently instead of waiting for a hierarchy
+    // lookup at every boundary. The same endpoint bias applies to both.
+    if(extent<32.){
+      for(int i=0;i<32;i++){
+        if(t>=end)break;
+        vec3 cell=index*sense+(inc-1.);
+        float occ=occupiedCell(ivec3(cell),n);
+        vec3 wall=index+1.;
+        vec3 hit=(wall-origin)*inv;
+        float next=min(min(hit.x,hit.y),hit.z);
+        t=max(t,next)+.00001;
+        index=max(index,floor(origin+speed*t));
+        index=mix(index,wall,lessThanEqual(hit,vec3(next)));
+        float second=occupiedCell(ivec3(index*sense+(inc-1.)),n);
+        if(occ>.83||(t<end&&second>.83))return 1.-uBarrier.x*smoothstep(2.35,4.6,extent);
+        wall=index+1.;hit=(wall-origin)*inv;
+        next=min(min(hit.x,hit.y),hit.z);
+        t=max(t,next)+.00001;
+        index=max(index,floor(origin+speed*t));
+        index=mix(index,wall,lessThanEqual(hit,vec3(next)));
+      }
+      return 1.;
+    }
+    // At most three sets of axis crossings for the largest 192^3 field.
+    for(int i=0;i<576;i++){
       if(t>=end)break;
-      vec3 cell=floor(a+d*t);
+      vec3 cell=index*sense+(inc-1.);
       float occ=occupiedCell(ivec3(cell),n);
       if(occ>.83)return 1.-uBarrier.x*smoothstep(2.35,4.6,extent);
       float span=occ>.5?1.:occ>.16?4.:16.;
-      vec3 next=((floor(cell/span)+inc)*span-a)*inv;
-      t=min(min(next.x,next.y),next.z);
+      vec3 wall=(floor(index/span)+1.)*span;
+      vec3 hit=(wall-origin)*inv;
+      float next=min(min(hit.x,hit.y),hit.z);
+      t=max(t,next)+.00001;
+      index=max(index,floor(origin+speed*t));
+      index=mix(index,wall,lessThanEqual(hit,vec3(next)));
     }
     return 1.;
   }

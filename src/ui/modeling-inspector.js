@@ -1,3 +1,7 @@
+import {previewMemory,previewSize} from '../modeling/preview-cache.js';
+import {motionStorage} from '../modeling/motion-vault.js';
+import {roleLabel,inPlaceOf} from '../core/rig-motion.js';
+import { posePanel } from './pose-edit.js';
 import { createCurvePanel } from './shot-curve-panel.js';
 import { createPartOutliner } from './part-outliner.js';
 import { Box, Cylinder, Pentagon, Spline, FolderInput, PackageOpen, Copy, Trash2, Scan, Plus, Send, Download, RotateCcw, X } from 'lucide';
@@ -175,11 +179,11 @@ export function createModelInspector(aside,host) {
     kind.onchange=()=>host.type(kind.value);
     const create=button('model-add','添加部件',()=>host.add(kind.value),Plus,'添加');
     create.disabled=s.objects.length>=MODEL_LIMIT;
-    add.append(kind,create,button('model-import',host.blender?'导入 GLB 或 .blend 静态场景':'导入独立 GLB 与内置动画',host.pickAsset,null,host.blender?'导入模型':'导入 GLB'));body.append(add);
+    add.append(kind,create,button('model-import',host.blender?'导入 GLB、PMX 角色或 .blend 静态场景':'导入 GLB 或 PMX 角色',host.pickAsset,null,'导入模型'));body.append(add);
     if(s.objects.length){
       const place=line('div','mw-placement');
       const select=document.createElement('select');
-      select.setAttribute('aria-label','新部件位置');select.title='普通添加和 GLB 导入的摆放方式';
+      select.setAttribute('aria-label','新部件位置');select.title='普通添加和模型导入的摆放方式';
       for(const [side,label] of Object.entries(PLACEMENT))select.add(new Option(label,side));
       const tile=host.current();
       const land=tile?.terrain&&tile.visible&&!tile.motion&&!tile.rotation[0]&&!tile.rotation[2];
@@ -216,7 +220,8 @@ export function createModelInspector(aside,host) {
       return;
     }
     const o=current;
-    const head=heading(MODEL_TYPES[o.type]);
+    const character=o.asset&&host.asset(o.asset)?.mmd;
+    const head=heading(character?'PMX 角色':MODEL_TYPES[o.type]);
     head.append(
       button('model-focus','定位部件 · F',()=>host.focus(o.id),Scan),
       button('model-duplicate','复制 · Ctrl+D',host.duplicate,Copy),
@@ -281,7 +286,8 @@ export function createModelInspector(aside,host) {
       more.append(button('model-more-physics',label,()=>switchTo('physics'),null,label));
     }
     if(o.type==='terrain')more.append(button('land-settings','查看覆盖层和地形参数',()=>switchTo('form'),null,'覆盖层'));
-    if(o.type==='asset')more.append(button('mesh-finish','修改静态网格法线与材质',()=>switchTo('form'),null,'网格与材质'));
+    if(character)more.append(button('model-open-motion','管理 VMD 动作与音乐',()=>switchTo('motion'),null,'角色动作'));
+    else if(o.type==='asset')more.append(button('mesh-finish','修改静态网格法线与材质',()=>switchTo('form'),null,'网格与材质'));
     if(!['cloth','cushion','walker','water','grove','terrain'].includes(o.type))more.append(
       button('mesh-touch','局部粒子感应',()=>switchTo('touch'),null,o.touch?.enabled?'感应 · 已开':'感应消散'));
     if(o.visible&&!o.sim&&!o.surface&&!o.buoy)more.append(button('model-place','按实际尺寸缩放、贴地或与另一部件对齐',()=>{
@@ -344,6 +350,120 @@ export function createModelInspector(aside,host) {
     }
     body.append(row);
   }
+  let refreshMotion=null,refreshPose=null;
+  function characterPanel(o,asset){
+    const m=asset.mmd,clip=o.take&&!o.take.off?
+      {duration:o.take.frames/o.take.fps,matched:0,animated:0,expressions:0,missing:[],mapped:true}:asset.clips[o.clip];
+    const head=heading('角色动画',m.bones+' 骨骼  ·  '+m.ik+' IK');
+    head.title=m.vertices.toLocaleString()+' 顶点 · '+m.triangles.toLocaleString()+' 可见三角面 · '+m.batches+' 个材质批次';
+    const row=line('div','mw-object-actions');
+    row.append(button('model-add-motion','添加 VMD 动作或 WAV 配乐',host.pickMotion,null,'添加动作 / 配乐'));
+    if(clip){
+      const fit=button('model-match-motion','按当前动作与速率设置工程时长，最长 120 秒',()=>{
+        const s=host.state();
+        if(!(o.rate*s.pace>0))return report('请先调高动作速率。');
+        host.transport({type:'pause'});
+        host.edit('对齐动作时长',()=>{
+          s.duration=Math.min(120,Math.max(.25,clip.duration/(o.rate*s.pace)));
+          host.clamp();
+        },true);
+      },null,'动作时长');
+      row.append(fit);
+    }
+    body.append(row);
+    if(!clip)hint(asset.clips.length?'选择片段后按空格播放。':'拖入 VMD 动作，可同时带入一份 WAV。');
+    if(m.filteredMaterials)hint('此工程隐藏了原模型的 '+m.filteredMaterials+' 组可见材质。完整绑定测试请重新导入原 PMX。');
+    if(m.missing)hint('缺少 '+m.missing+' 张贴图。可点「添加动作 / 配乐」补选模型贴图。');
+    if(m.textureStats&&m.textures){
+      const {dimensions,resident,limits}=m.textureStats;
+      const sizes=dimensions.map(([x,y])=>x+' × '+y);
+      const details=document.createElement('details'),summary=document.createElement('summary');
+      details.className='mw-mapping';
+      const largest=dimensions.reduce((a,b)=>Math.max(...a)>=Math.max(...b)?a:b);
+      summary.textContent=m.textures+' 张贴图 · 最大 '+largest.join(' × ');
+      details.append(summary,line('p','mw-hint','当前显卡单边上限 '+limits.side+' 像素。含多级贴图约占 '+Math.ceil(resident/1048576)+' MiB。'));
+      for(const size of new Set(sizes)){
+        const row=line('div','mw-map-pair');
+        row.append(line('span','',size),line('span','',sizes.filter(s=>s===size).length+' 张'));details.append(row);
+      }
+      body.append(details);
+    }
+    if(m.qdef)head.title+=' · '+m.qdef.toLocaleString()+' 个 QDEF 顶点';
+    if(clip){
+      const text=line('p','mw-hint',clip.duration.toFixed(2)+' 秒  ·  '+(clip.mapped?'借用动作':'动态骨骼 '+clip.matched+' / '+clip.animated+'  ·  表情 '+clip.expressions));
+      if(clip.missing.length)text.title='无同名骨骼：'+clip.missing.join('、');
+      if(clip.remapped?.length||clip.inactive?.length){
+        const fallback=line('p','mw-hint',[
+          clip.remapped?.length?'另有 '+clip.remapped.length+' 条映射到现有骨骼':'',
+          clip.inactive?.length?clip.inactive.length+' 条无位移或旋转':''
+        ].filter(Boolean).join(' · '));
+        fallback.title=[...(clip.remapped||[]).map(x=>x.from+' → '+x.to),...(clip.inactive||[]).map(x=>x+'（空动作）')].join('、');
+        body.append(fallback);
+      }
+      body.append(text);
+      if(m.bodies&&m.constraints){
+        const label=line('label','mw-hardware');
+        const check=document.createElement('input');
+        check.type='checkbox';check.checked=o.secondary!==false;
+        check.setAttribute('aria-label','衣物与发梢物理');
+        check.onchange=()=>host.edit('角色物理',()=>{if(check.checked)delete o.secondary;else o.secondary=false;},true);
+        label.append(check,'衣物与发梢物理');
+        const info=line('span','mw-dynamics');
+        label.append(info);body.append(label);
+        const storage=document.createElement('details');
+        storage.className='mw-mapping';
+        const title=line('summary','','本机物理缓存');
+        const local=line('label','mw-hardware');
+        const reuse=document.createElement('input');
+        reuse.type='checkbox';reuse.disabled=true;
+        local.append(reuse,'在本机保留计算结果，方便下次打开');
+        const remove=button('clear-motion-storage','清理所有本机角色的次级运动缓存',async()=>{
+          if(!confirm('清除本机所有角色的物理缓存？不会删除模型、动作或工程，已打开的角色仍可播放。'))return;
+          await storageInfo({clear:true});
+        },null,'清除物理缓存');
+        let phase,request=0;
+        async function storageInfo(change){
+          const n=++request;
+          const state=await motionStorage(change);
+          if(request!==n)return;
+          title.textContent=state.unavailable?'物理仅在内存中计算':'本机物理缓存 · '+(state.bytes/1048576).toFixed(1)+' / '+state.limit/1048576+' MiB';
+          reuse.disabled=!!state.unavailable;reuse.checked=state.enabled;
+          remove.disabled=!state.bytes;
+        }
+        reuse.onchange=()=>storageInfo({enabled:reuse.checked});
+        storage.ontoggle=()=>{if(storage.open)storageInfo();};
+        storage.append(title,local,line('p','mw-hint','只保存骨骼变换，不含画面、音频和模型。关闭后不再读写已有结果。'),remove);
+        body.append(storage);
+        refreshMotion=()=>{
+          const status=m.status(o);
+          if((status?.status||'off')!==phase){
+            phase=status?.status||'off';storageInfo();
+          }
+          const value=!status?'关':status.status==='ready'?status.rate+' Hz · 已就绪':status.status==='baking'?
+            '缓存 '+Math.floor(100*status.baked/status.frames)+'%':status.status==='static'?'无链条':
+              status.status==='fallback'?'仅骨骼':'准备中';
+          if(info.textContent!==value)info.textContent=value;
+          info.title=status?.error||(status?'物理姿势 '+status.rate+' Hz · 动态骨骼 '+status.channels+' 根 · 内存 '+previewSize(status.bytes):'固定步长计算，拖动时间轴时直接读取姿势');
+        };
+        refreshMotion();
+      }
+    }
+    if(m.score){
+      const name=line('p','mw-hint mw-track','配乐  ·  '+m.score.name);
+      name.title='从第 1 帧同步播放，反向预览自动静音';
+      const scoreRow=line('div','mw-score-row');
+      const fitAudio=button('model-match-score','按已加载的场景配乐时长设置时间轴，不修改原动作',()=>{
+        const len=host.scoreDuration();
+        if(!(len>0&&Number.isFinite(len)))return report('请等待配乐读入。');
+        host.transport({type:'pause'});
+        host.edit('对齐配乐时长',()=>{
+          host.state().duration=Math.min(120,Math.max(.25,len));
+          host.clamp();
+        },true);
+      },null,'配乐时长');
+      scoreRow.append(name,fitAudio);body.append(scoreRow);
+    }
+  }
   function motion() {
     const s=host.state(),o=host.current();
     if(!o){hint('请先在「部件」里添加或选择一个部件。');return;}
@@ -353,16 +473,65 @@ export function createModelInspector(aside,host) {
     });
     if(o.type==='asset'){
       const asset=host.asset(o.asset);
-      if(asset?.clips.length) {
-        selectRow('动作片段',[[-1,'绑定姿态'],...asset.clips.map(c=>[c.index,c.name])],o.clip,
-          v=>host.edit('动作片段',()=>{o.clip=Number(v);},true));
+      if(asset?.rig)refreshPose=posePanel(body,host,asset,o);
+      if(asset?.rigInfo){
+        const d=asset.rigInfo;
+        const label=line('p','mw-hint',d.joints+' 个关节 · '+d.skinned+' 个蒙皮网格 · 每顶点最多 '+d.influences.max+' 个权重');
+        label.title=d.skins+' 套蒙皮 · '+d.shapes+' 个形变目标 · '+d.images+' 张贴图。'+
+          (d.influences.extended?d.influences.extended+' 个顶点保留超过四个权重。':'');
+        body.append(label);
+      }
+      if(asset?.rig&&asset.rig.limbs.length===4){
+        const options=line('div','mw-button-stack');
+        const pending=host.pendingPair();
+        const pick=button('model-retarget','只借用动作，保留当前角色、材质和骨长',host.pickTake,FolderInput,
+          pending?(pending.vmd?'选择配套的 PMX 骨架':'选择 VMD 动作'):o.take?'更换动作来源':'借用动作 · 骨骼重映射');
+        options.append(pick);
+        if(pending)options.append(button('model-clear-source','取消选择',host.cancelPair,null,'取消'));
+        body.append(options);
+        if(pending)hint('已选：'+(pending.vmd||pending.pmx).name);
+        else if(!o.take)hint('选择 .pms 借用选中角色的动作，或先选 VMD，再选原角色的 PMX。');
+        if(o.take){
+          const mapping=asset.mapTake(o.take);
+          const details=document.createElement('details');
+          details.className='mw-mapping';
+          const summary=document.createElement('summary');
+          summary.textContent='匹配 '+mapping.matched.length+' 个部位'+(mapping.unmatched.length?' · '+mapping.unmatched.length+' 个未对应':'')+' · 查看对应表';
+          details.append(summary);
+          if(mapping.unmatched.length)details.append(line('p','mw-warning','未对应：'+mapping.unmatched.map(roleLabel).join('、')));
+          if(mapping.guessed.length)details.append(line('p','mw-hint','根据骨长和层级推断：'+mapping.guessed.map(roleLabel).join('、')+'。请核对左右侧。'));
+          if(mapping.holds||mapping.palms)details.append(line('p','mw-hint','已校准 '+mapping.palms+' 只手掌 · '+mapping.holds+' 段驻足'));
+          details.append(line('p','mw-hint','身体部位　来源 → 当前角色'));
+          for(const m of mapping.matched){
+            const row=line('div','mw-map-pair');
+            row.append(line('span','',roleLabel(m.role)),line('span','',(m.from?m.from+' → ':'')+m.to));details.append(row);
+          }
+          body.append(details);
+        }
+      }
+      if(asset?.mmd)characterPanel(o,asset);
+      if(asset?.clips.length||o.take) {
+        selectRow('动作片段',[...(o.take?[[-2,'借用 · '+o.take.name]]:[]),[-1,'绑定姿态'],...asset.clips.map(c=>[c.index,c.name])],
+          o.take&&!o.take.off?-2:o.clip,
+          v=>host.edit('动作片段',()=>{
+            if(o.take){if(Number(v)===-2)delete o.take.off;else o.take.off=true;}
+            if(Number(v)!==-2)o.clip=Number(v);
+          },true));
         field(['动作速率',0,4,.01],'rate',o);
         field(['每循环米数',0,8,.01],'stride',o);
-        body.append(button('model-inplace','原地动作',()=>host.edit('原地动作',()=>{o.inPlace=!o.inPlace;},true),null,
-          o.inPlace?'消除动画自身平移 · 开':'消除动画自身平移 · 关'));
+        body.append(button('model-inplace','原地动作',()=>host.edit('原地动作',()=>{const part=o.take&&!o.take.off?o.take:o;part.inPlace=!inPlaceOf(o);},true),null,
+          inPlaceOf(o)?'消除动画自身平移 · 开':'消除动画自身平移 · 关'));
         hint('每循环米数为 0 时按时间播放；大于 0 时按路线行程驱动动作。');
-      }else hint('静态网格，不含自带动画。可给它设置空间移动和转动。');
+      }else if(!asset?.mmd&&!asset?.rig)hint('静态网格，不含自带动画。可给它设置空间移动和转动。');
     }
+    const range=host.reviewRange();
+    heading('循环预览',range?range.first+' – '+range.last+' 帧':'整段');
+    const loop=line('div','mw-object-actions');
+    loop.append(button('model-loop-in','当前帧设为循环起点 · [',()=>host.setReviewRange('first'),null,'[ 起点'),
+      button('model-loop-out','当前帧设为循环终点 · ]',()=>host.setReviewRange('last'),null,'终点 ]'),
+      button('model-loop-clear','取消区间，恢复整段播放 · \\',()=>host.setReviewRange(null),null,'全段'));
+    loop.lastChild.disabled=!range;
+    body.append(loop);
     if(o.type==='walker'){
       field(['双步距离',.56,1.36,.01],'stride',o);
       if(!o.motion)field(SHAPE_FIELDS.walker,'shape',o);
@@ -646,10 +815,15 @@ export function createModelInspector(aside,host) {
     const timing=line('div','mw-timing');
     for (const [key,text,min,max,step] of [['duration','时长 / 秒',.25,120,.25],['fps','帧率',1,60,1]]) {
       const item=line('label','',text);
-      const input=num(min,max,step,s[key],text);
+      // Frame-derived times often repeat in decimal. The input is a
+      // millisecond readout, not a request to round the project timebase.
+      const display=key==='duration'?Number(s.duration.toFixed(3)):s[key];
+      const input=num(min,max,display%step ? .001 : step,display,text);
+      if(key==='duration')input.title=sceneTimeline(s.duration,s.fps).frames+' 帧 · 秒数显示到毫秒，不改变原时长';
       input.id='model-'+key;
       input.onchange=()=>{
-        const value=Math.min(max,Math.max(min,input.valueAsNumber||s[key]));
+        if(!input.value||input.valueAsNumber===display){input.value=display;return;}
+        const value=Math.min(max,Math.max(min,input.valueAsNumber));
         if(key==='duration'&&stretch&&hasTrack(s))return host.retime(value);
         host.edit(text,()=>{
           s[key]=key==='fps'?Math.round(value):value;
@@ -700,10 +874,43 @@ export function createModelInspector(aside,host) {
     select.value=s.quality;
     select.onchange=()=>host.edit('输出质量',()=>{s.quality=select.value;},true);
     quality.append(select);body.append(quality);
-    if(s.pipeline==='physical'&&s.daylight){
-      selectRow('播放预览',[['auto','自动 · 大场景提速'],['fast','流畅优先'],['full','完整光照']],host.playbackPolicy(),host.playbackPolicy);
-      hint('仅播放时调节预览尺寸、阴影与散射采样。暂停恢复完整光照，导出始终使用上方质量。');
+    selectRow('播放预览',[['stage','全景实时 · 原分辨率'],['full','完整 · 每帧重算'],['auto','自动 · 慢时降低预览质量'],['fast','流畅 · 简化预览']],host.playbackPolicy(),host.playbackPolicy);
+    selectRow('内存试播',[['window','无损 · 完整窗口预览'],['output','无损 · 按成片尺寸和采样']],host.previewSource(),host.previewSource);
+    const ram=line('div','mw-ram-row'),ramInfo=line('p','mw-hint mw-ram-info');
+    const amount=num(1,'',1,host.memoryPreference()||'','试播内存（MiB）');
+    amount.id='model-memory-mib';amount.placeholder='自动';
+    const ramLabel=line('label','','试播内存');ramLabel.htmlFor=amount.id;
+    let request=0;
+    async function refreshMemory(){
+      const token=++request,want=host.memoryPreference();
+      const info=await previewMemory(want);
+      if(token!==request)return;
+      const active=host.memoryStats();
+      const mode=want?'手动预算 ':'自动预算 ';
+      const limited=want*1048576>info.maximum;
+      const estimate=(limited?'预留系统余量后可用 ':mode)+previewSize(info.budget);
+      const ready=active&&active.ready===active.frames;
+      const summary=active?(ready?'已备好 '+active.frames+' 帧':'待补算 '+(active.frames-active.ready)+' 帧')+
+        ' · 占用 '+previewSize(active.working)+' / '+previewSize(active.budget):'';
+      ramInfo.textContent=active?summary+(active.budget!==info.budget?'\n下次试播 · '+estimate:''):
+        (info.measured?'系统可用 ':'系统估计可用 ')+previewSize(info.available)+' · '+estimate;
+      ramInfo.title='留空使用自动预算。准备试播时重新检查内存，预算不足仅缩短试播时长。';
     }
+    function setMemory(){
+      const value=amount.value===''?0:amount.valueAsNumber;
+      if(amount.validity.badInput||!Number.isSafeInteger(value)||value<0){
+        amount.value=host.memoryPreference()||'';report('请输入正整数 MiB，留空为自动。',null,true);return;
+      }
+      amount.value=value||'';host.memoryPreference(value);refreshMemory();
+    }
+    amount.onchange=setMemory;
+    amount.onkeydown=e=>{if(e.key==='Enter')amount.blur();};
+    const auto=button('model-memory-auto','按当前可用内存留出系统余量',()=>{amount.value='';setMemory();},null,'自动');
+    ram.append(ramLabel,amount,line('span','','MiB'),auto);
+    body.append(ram,ramInfo);refreshMemory();
+    hint((host.previewSource()==='output'?'与导出使用相同的逐帧计算，耗时较长。':'完整窗口预览不等于成片多采样。')+
+      (host.playbackPolicy()==='stage'?'固定机位大场景：角色逐帧计算，环境光影分区更新。暂停与导出完整重算，无需试播。':
+        host.playbackPolicy()==='full'?'播放和拖动不自动降档。':'当前操作中可能简化预览，停下恢复。')+'内存预算只影响试播时长，不降低清晰度，不写帧文件。');
     if(s.quality==='cinema'){
       field(SENSOR_FIELDS.filmSamples,'filmSamples',s);
       field(SENSOR_FIELDS.shutterAngle,'shutterAngle',s);
@@ -734,7 +941,10 @@ export function createModelInspector(aside,host) {
     }
     hint(Math.max(1,Math.round(s.fps*s.duration))+' 帧 · 从第一帧导出。自由视图、线框和辅助网格不会进入成片。');
     const delivery=line('div','mw-button-stack');
-    const video=button('model-video','导出完整建模镜头',host.exportVideo,Download,host.desktop?'导出 MP4 · 无音频':'视频导出需桌面版');
+    const audible=!s.muteScore&&s.objects.find(o=>o.visible&&host.asset(o.asset)?.mmd?.score);
+    const video=button('model-video','导出完整建模镜头',host.exportVideo,Download,host.desktop?
+      (audible?'导出 MP4 · 含配乐':'导出 MP4 · 无音频'):'视频导出需桌面版');
+    if(audible)video.title='配乐：'+host.asset(audible.asset).mmd.score.name;
     video.disabled=!host.desktop;
     delivery.append(button('model-monitor','成片校样 · 参考图对照与画面定位',host.monitor,Scan,'成片校样 · 对照与定位'),video,button('model-png','导出当前帧',host.exportPng,Download,'当前帧 PNG'));
     body.append(delivery);
@@ -776,7 +986,8 @@ export function createModelInspector(aside,host) {
     const scroll=body.scrollTop;
     const old=body.querySelector('.mw-list')?.scrollTop||0;
     for(const tab of nav.children)tab.setAttribute('aria-pressed',String(tab.dataset.modelTab===active));
-    route=null;envelopes.reset();
+    if(active!=='motion'&&host.poses?.enabled())host.poses.stop();
+    route=null;refreshMotion=refreshPose=null;envelopes.reset();
     controls.clear();
     body.replaceChildren();
     ({objects,form:()=>{surface.modifier(host.current());forge.form();},physics:forge.physics,touch:surface.touch,motion,light:environment,shot,export:output})[active]();
@@ -833,5 +1044,5 @@ export function createModelInspector(aside,host) {
     return items;
   }
   return { refreshDay,refreshLand:forge.refreshLand,findPart:outliner.search,resetSearch:outliner.reset,switchTo,render,updateTransform,report,commands,tab:()=>active,updatePhysics:forge.update,
-    revealLibrary:()=>{body.scrollTop=body.scrollHeight;},showTime:time=>{route?.clock(time);envelopes.clock(time);},lock(value) { nav.inert = body.inert = value; } };
+    motionProgress:()=>refreshMotion?.(),revealLibrary:()=>{body.scrollTop=body.scrollHeight;},showTime:time=>{refreshPose?.();route?.clock(time);envelopes.clock(time);},lock(value) { nav.inert = body.inert = value; } };
 }
